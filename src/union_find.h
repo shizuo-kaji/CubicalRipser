@@ -60,67 +60,35 @@ inline UnionFind::UnionFind(DenseCubicalGrids* _dcg) {
 		present += birth < threshold;
 		++i;
 	};
-    const bool tconstruction = _dcg->config->tconstruction;
-    if (!tconstruction) {
-        if (!_dcg->planar_fastpath_dense.empty()) {
-            for (uint32_t y = 0; y < _dcg->ay; ++y) {
-                const size_t row = static_cast<size_t>(_dcg->img_x) * y;
-                for (uint32_t x = 0; x < _dcg->ax; ++x) {
-                    append_vertex(_dcg->planar_fastpath_dense[row + x]);
-                }
-            }
-            return;
-        }
-        if (_dcg->dim < 4) {
-            for (uint32_t w = 0; w < _dcg->aw; ++w) {
-                (void)w;
-                for (uint32_t z = 0; z < _dcg->az; ++z) {
-                    for (uint32_t y = 0; y < _dcg->ay; ++y) {
-                        for (uint32_t x = 0; x < _dcg->ax; ++x) {
-                            append_vertex((*_dcg->dense)(x + 1, y + 1, z + 1));
-                        }
-                    }
-                }
-            }
-        } else {
-            for (uint32_t w = 0; w < _dcg->aw; ++w) {
-                for (uint32_t z = 0; z < _dcg->az; ++z) {
-                    for (uint32_t y = 0; y < _dcg->ay; ++y) {
-                        for (uint32_t x = 0; x < _dcg->ax; ++x) {
-                            append_vertex((*_dcg->dense)(x + 1, y + 1, z + 1, w + 1));
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        for (uint32_t w = 0; w < _dcg->aw; ++w) {
-            for (uint32_t z = 0; z < _dcg->az; ++z) {
-                for (uint32_t y = 0; y < _dcg->ay; ++y) {
-                    for (uint32_t x = 0; x < _dcg->ax; ++x) {
-                        append_vertex(_dcg->getBirth(x, y, z, w, 0, 0));
-                    }
-                }
-            }
-        }
-    }
+	// Vertex index x + ax * (y + ay * (z + az * w)).  The grid is padded
+	// (`dense`): the planar storage is used only by the 1D/2D path, which
+	// computes H_0 itself.
+	if (!_dcg->config->tconstruction) {
+		for (uint32_t w = 0; w < _dcg->aw; ++w) {
+			for (uint32_t z = 0; z < _dcg->az; ++z) {
+				for (uint32_t y = 0; y < _dcg->ay; ++y) {
+					for (uint32_t x = 0; x < _dcg->ax; ++x) {
+						append_vertex(*_dcg->cell_ptr(x, y, z, w));
+					}
+				}
+			}
+		}
+	} else {
+		for (uint32_t w = 0; w < _dcg->aw; ++w) {
+			for (uint32_t z = 0; z < _dcg->az; ++z) {
+				for (uint32_t y = 0; y < _dcg->ay; ++y) {
+					for (uint32_t x = 0; x < _dcg->ax; ++x) {
+						append_vertex(_dcg->getBirth(x, y, z, w, 0, 0));
+					}
+				}
+			}
+		}
+	}
 }
 
 // find the root of a node x (specified by the index)
 inline uint64_t UnionFind::find(uint64_t x){
-	uint32_t root = static_cast<uint32_t>(x);
-	uint32_t next = parent[root];
-	while (next != root) {
-		root = next;
-		next = parent[root];
-	}
-	uint32_t y = parent[static_cast<uint32_t>(x)];
-	while (root != y) {
-		parent[static_cast<uint32_t>(x)] = root;
-		x = y;
-		y = parent[static_cast<uint32_t>(x)];
-	}
-	return root;
+	return uf_find(parent, static_cast<uint32_t>(x));
 }
 
 // merge nodes x and y (they should be root nodes); older will be the new parent
