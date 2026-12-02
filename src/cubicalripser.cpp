@@ -239,6 +239,23 @@ bool file_exists(const std::string& filename) {
     return f.good();
 }
 
+// The pairs on the console, one per line, with the input-array locations of
+// the output file (-1 on every axis outside the input).
+void print_pairs(const Persistence& persistence, uint8_t dim) {
+    const int num_axes = (dim < 4) ? 3 : 4;
+    for (const auto& pair : persistence.pairs) {
+        const auto b = persistence.input_voxel(pair.birth_x, pair.birth_y, pair.birth_z, pair.birth_w);
+        const auto d = persistence.input_voxel(pair.death_x, pair.death_y, pair.death_z, pair.death_w);
+        std::cout << "dim " << static_cast<unsigned int>(pair.dim) << " [" << pair.birth << ","
+                  << pair.death << ") birth loc. (";
+        for (int a = 0; a < num_axes; ++a) std::cout << (a ? "," : "") << b[a];
+        std::cout << "), death loc. (";
+        for (int a = 0; a < num_axes; ++a) std::cout << (a ? "," : "") << d[a];
+        std::cout << ")\n";
+    }
+    std::cout << std::flush;
+}
+
 void write_output(const Persistence& persistence, uint8_t dim,
                  const Config& config) {
     const std::vector<WritePairs>& writepairs = persistence.pairs;
@@ -354,6 +371,7 @@ int main(int argc, char** argv) {
         Timer timer;
         const Persistence persistence = compute_persistence(
             dcg, image.values.data(), image.fortran_order, config);
+        if (config.print) print_pairs(persistence, dcg.dim);
         std::map<unsigned, uint64_t> pairs_per_dim;
         for (const auto& pair : persistence.pairs) ++pairs_per_dim[pair.dim];
         for (const auto& [dim, count] : pairs_per_dim) {

@@ -157,7 +157,6 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
   dual.tconstruction = !config.tconstruction;
   dual.embedded = !config.embedded;
   dual.maxdim = 0;
-  dual.print = false;
   dual.threshold = DBL_MAX;
   DenseCubicalGrids grid(dual, dcg.dim, dcg.ax, dcg.ay, dcg.az, dcg.aw);
   grid.gridFromArray(values, dual.embedded, fortran_order);
@@ -190,11 +189,11 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
     if (death < config.threshold) {
       pairs[n++] = WritePairs(top, birth, death, p.death_x, p.death_y,
                               p.death_z, p.death_w, p.birth_x, p.birth_y,
-                              p.birth_z, p.birth_w, config.print);
+                              p.birth_z, p.birth_w);
     } else {
       pairs[n++] = WritePairs(top, birth, config.threshold, p.death_x,
                               p.death_y, p.death_z, p.death_w, NO_VOXEL,
-                              NO_VOXEL, NO_VOXEL, NO_VOXEL, config.print);
+                              NO_VOXEL, NO_VOXEL, NO_VOXEL);
     }
   }
   pairs.erase(pairs.begin() + static_cast<std::ptrdiff_t>(n), pairs.end());
@@ -204,12 +203,12 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
       continue;
     const auto b = grid.ParentVoxel(1, edge);
     pairs.emplace_back(top, birth, config.threshold, b[0], b[1], b[2], b[3],
-                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL, config.print);
+                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
   }
   if (config.embedded && open_axes == 1) {
     pairs.emplace_back(top, -DBL_MAX, config.threshold, NO_VOXEL, NO_VOXEL,
                        NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL,
-                       NO_VOXEL, config.print);
+                       NO_VOXEL);
   }
   return result;
 }

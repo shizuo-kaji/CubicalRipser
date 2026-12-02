@@ -34,7 +34,7 @@ C++ CLI. Input file extensions select the loader; see [formats](io.md#cli-input-
 | `--help`, `-h` | Show supported options. |
 | `--maxdim k`, `-m k` | Compute through homology dimension `k`; default 3, bounded by input dimension minus one (by the input dimension with `--periodic`). |
 | `--threshold t`, `-t t` | Include cells with birth below the threshold; default `DBL_MAX`. Classes still alive at `t` are reported with death `t` and no destroyer. |
-| `--print`, `-p` | Print persistence pairs to stdout. |
+| `--print`, `-p` | After the computation, print the persistence pairs to stdout, one per line, with the locations of the output file. |
 | `--output FILE`, `-o FILE` | Output filename; default `output.csv`. Use `none` to suppress file creation. |
 | `--location yes\|none`, `-l yes\|none` | Include or omit coordinates in CSV output; default `yes`. |
 | `--embedded`, `-e` | Use the [Alexander-dual embedded convention](concepts.md#alexander-duality-and-embedding). |

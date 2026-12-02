@@ -202,10 +202,10 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
                     const auto b = dcg->ParentVoxel(0, Cube(birth, bx, by, bz, bw, 0));
                     const auto d = dcg->ParentVoxel(0, Cube(death, dx, dy, dz, dw, 0));
                     wp->emplace_back(0, birth, death,
-                        b[0], b[1], b[2], b[3], d[0], d[1], d[2], d[3], config->print);
+                        b[0], b[1], b[2], b[3], d[0], d[1], d[2], d[3]);
                 } else {
                     wp->emplace_back(0, birth, death,
-                        bx, by, bz, bw, dx, dy, dz, dw, config->print);
+                        bx, by, bz, bw, dx, dy, dz, dw);
                 }
             }
             e->index = NONE;  // Mark edge as processed
@@ -224,7 +224,7 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
             bx = b[0]; by = b[1]; bz = b[2]; bw = b[3];
         }
         wp->emplace_back(0, birth, dcg->threshold, bx, by, bz, bw,
-                         NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL, config->print);
+                         NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
     };
     if (merges > 0 && dset.present == merges + 1) {
         essential(min_idx);

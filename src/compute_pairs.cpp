@@ -470,8 +470,10 @@ void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
         }
         double death = pivot.birth;
         if (birth != death) {
-          local_wp.emplace_back(
-              WritePairs(dim, ctr[i], pivot, dcg, config->print));
+          const auto b = dcg->ParentVoxel(dim, ctr[i]);
+          const auto d = dcg->ParentVoxel(dim + 1, pivot);
+          local_wp.emplace_back(dim, birth, death, b[0], b[1], b[2], b[3],
+                                d[0], d[1], d[2], d[3]);
         }
         break;
       }
@@ -480,7 +482,7 @@ void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
         const auto b = dcg->ParentVoxel(dim, ctr[i]);
         local_wp.emplace_back(
             WritePairs(dim, birth, dcg->threshold, b[0], b[1], b[2], b[3],
-                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL, config->print));
+                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL));
       }
       break;
     }

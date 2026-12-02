@@ -257,7 +257,6 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
     const bool one_dim = (dcg->dim == 1);
     const bool tcon = config.tconstruction;
     const double threshold = dcg->threshold;
-    const bool print = config.print;
     const bool px = Periodic && (config.periodic & 1u) != 0;
     const bool py = Periodic && (config.periodic & 2u) != 0;
 
@@ -689,7 +688,7 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 creator_pixel(static_cast<uint32_t>(i), dx, dy);
                 pairs.emplace_back(0, b, d,
                                    bx, by, 0u, 0u,
-                                   dx, dy, 0u, 0u, print);
+                                   dx, dy, 0u, 0u);
             }
             v_parent[younger] = older;
         }
@@ -706,7 +705,7 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
             vertex_parent_pixel(vx, vy, v_root_birth[i], bx, by);
             pairs.emplace_back(0, v_root_birth[i], threshold,
                                bx, by, 0u, 0u,
-                               NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL, print);
+                               NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
         }
         return pairs;
     };
@@ -820,8 +819,7 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
                                 creator_pixel(static_cast<uint32_t>(i), cx, cy);
                                 pairs.emplace_back(1, e.t, threshold,
                                                    cx, cy, 0u, 0u,
-                                                   NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL,
-                                                   print);
+                                                   NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
                             }
                             break;
                         }
@@ -843,23 +841,20 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 if (dp < threshold) {
                     pairs.emplace_back(1, bp, dp,
                                        cx, cy, 0u, 0u,
-                                       s_max_x[younger], s_max_y[younger], 0u, 0u,
-                                       print);
+                                       s_max_x[younger], s_max_y[younger], 0u, 0u);
                 } else if (Periodic && younger >= outside_id) {
                     // The two sides of a cylinder meet: a class that never
                     // dies.
                     if (bp < threshold) {
                         pairs.emplace_back(1, bp, threshold,
                                            cx, cy, 0u, 0u,
-                                           NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL,
-                                           print);
+                                           NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
                     }
                 } else {
                     // The hole is never filled below the threshold.
                     pairs.emplace_back(1, bp, dp,
                                        cx, cy, 0u, 0u,
-                                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL,
-                                       print);
+                                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
                 }
             }
             if (winding) s_parity[younger] = step;
@@ -891,8 +886,7 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 const uint32_t by = tcon ? static_cast<uint32_t>(last / SH) : sq_maxy[last];
                 writepairs.emplace_back(2, sq_birth[last], threshold,
                                         bx, by, 0u, 0u,
-                                        NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL,
-                                        print);
+                                        NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
             }
         }
     }

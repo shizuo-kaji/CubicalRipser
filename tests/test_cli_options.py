@@ -1,5 +1,7 @@
 """Options of the CLI programs (see cli_helpers)."""
 
+import re
+
 import numpy as np
 import pytest
 from cli_helpers import requires_cli, run_cli, run_cli_process
@@ -30,3 +32,25 @@ def test_threshold_and_maxdim_are_checked_as_in_python(tmp_path, filtration):
                              (["--maxdim", "-1"], "maxdim must not be negative")):
         result = run_cli_process(tmp_path, arr, filtration, *options)
         assert result.returncode == 1 and message in result.stderr
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("shape", [(30, 31), (5, 6, 7), (4, 5, 4, 5)])
+@pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"]])
+def test_print_shows_the_output_table(tmp_path, filtration, shape, options):
+    # --print lists the rows of the output file, with the same locations.
+    arr = datasets.uniform_noise(shape, seed=4)
+    result = run_cli_process(tmp_path, arr, filtration, "--print", *options)
+    result.check_returncode()
+    table = np.loadtxt(tmp_path / "output.csv", delimiter=",", ndmin=2)
+    lines = [line for line in result.stdout.splitlines() if re.match(r"dim \d+ \[", line)]
+    assert len(lines) == len(table) > 0
+    k = 4 if len(shape) == 4 else 3
+    for line, row in zip(lines, table):
+        dim, rest = line[4:].split(" [", 1)
+        values, rest = rest.split(") birth loc. (", 1)
+        birth_loc, death_loc = rest.rstrip(")").split("), death loc. (")
+        assert int(dim) == row[0]
+        np.testing.assert_allclose([float(v) for v in values.split(",")], row[1:3], rtol=1e-5)
+        assert [int(c) for c in birth_loc.split(",")] == list(row[3 : 3 + k])
+        assert [int(c) for c in death_loc.split(",")] == list(row[3 + k : 3 + 2 * k])
