@@ -2,38 +2,14 @@
 
 Computing with --threshold t must give the intervals of the unthresholded
 computation that are born below t, with deaths at or above t replaced by t and
-no destroyer.  The tests run the CLI programs from $CRIPSER_CLI_DIR (default
-build/, as in the development instructions) and are skipped without them.
+no destroyer.  The tests need the CLI programs (see cli_helpers).
 """
-
-import os
-import subprocess
-from pathlib import Path
 
 import numpy as np
 import pytest
+from cli_helpers import requires_cli, run_cli as _run
 
-CLI_DIR = Path(os.environ.get("CRIPSER_CLI_DIR", Path(__file__).parent.parent / "build"))
-PROGRAMS = {"V": CLI_DIR / "cubicalripser", "T": CLI_DIR / "tcubicalripser"}
-
-pytestmark = pytest.mark.skipif(
-    not all(p.exists() for p in PROGRAMS.values()),
-    reason=f"CLI programs not found in {CLI_DIR}",
-)
-
-
-def _run(tmp_path, arr, filtration, *options):
-    src = tmp_path / "input.npy"
-    out = tmp_path / "output.csv"
-    np.save(src, arr)
-    subprocess.run(
-        [str(PROGRAMS[filtration]), *options, "--output", str(out), str(src)],
-        check=True,
-        capture_output=True,
-    )
-    if out.stat().st_size == 0:
-        return np.zeros((0, 9))
-    return np.loadtxt(out, delimiter=",", ndmin=2)
+pytestmark = requires_cli
 
 
 def _pairs(table):

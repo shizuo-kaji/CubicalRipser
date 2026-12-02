@@ -123,7 +123,7 @@ private:
                 if (i + 1 >= argc) throw std::runtime_error("Missing algorithm value");
                 std::string param(argv[++i]);
                 if (param == "link_find") {
-                    config_.method = LINKFIND;
+                    // The only algorithm; --top_dim still applies.
                 }
                 else if (param == "compute_pairs") {
                     throw std::runtime_error(

@@ -9,14 +9,12 @@ cycles, and duality (top_dim, and the embedded other construction).
 """
 
 import itertools
-import os
-import subprocess
 from collections import Counter
 from math import comb
-from pathlib import Path
 
 import numpy as np
 import pytest
+from cli_helpers import requires_cli, run_cli
 
 import cripser
 from cripser import compute_ph, datasets
@@ -357,29 +355,13 @@ def test_compute_ph_torch_passes_periodic():
     assert tensor.grad is not None and tensor.grad.abs().sum() > 0
 
 
-CLI_DIR = Path(os.environ.get("CRIPSER_CLI_DIR", Path(__file__).parent.parent / "build"))
-PROGRAMS = {"V": CLI_DIR / "cubicalripser", "T": CLI_DIR / "tcubicalripser"}
-
-
-@pytest.mark.skipif(
-    not all(p.exists() for p in PROGRAMS.values()),
-    reason=f"CLI programs not found in {CLI_DIR}",
-)
+@requires_cli
 @pytest.mark.parametrize("filtration", FILTRATIONS)
 @pytest.mark.parametrize("shape", [(12,), (7, 8), (5, 4, 6), (3, 4, 3, 3)])
 @pytest.mark.parametrize("options", [[], ["--top_dim"], ["--embedded"]])
 def test_cli_periodic_matches_python(tmp_path, filtration, shape, options):
     arr = datasets.uniform_noise(shape, levels=5, seed=12)
-    src = tmp_path / "input.npy"
-    out = tmp_path / "output.csv"
-    np.save(src, arr)
-    subprocess.run(
-        [str(PROGRAMS[filtration]), "--periodic", *options, "--maxdim", "4",
-         "--output", str(out), str(src)],
-        check=True,
-        capture_output=True,
-    )
-    table = np.loadtxt(out, delimiter=",", ndmin=2)
+    table = run_cli(tmp_path, arr, filtration, "--periodic", *options, "--maxdim", "4")
     fn = cripser.computePH if filtration == "V" else cripser.computePH_T
     expected = fn(arr, maxdim=4, periodic=True, top_dim="--top_dim" in options,
                   embedded="--embedded" in options)
