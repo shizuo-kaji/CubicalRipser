@@ -62,7 +62,7 @@ struct EdgeRec {
 
 // 16-byte (t, idx) sort key. We sort this array instead of the edge
 // records to keep the sort working set small (~32 MB for 2 M edges
-// rather than ~64 MB).
+// rather than ~48 MB).
 struct SortKey {
     double t;
     uint32_t idx;

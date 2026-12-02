@@ -282,8 +282,7 @@ void DensePivotTable::compress_to_clearing_bits() {
 ComputePairs::ComputePairs(DenseCubicalGrids *_dcg,
                            std::vector<WritePairs> &_wp, Config &_config)
     : dcg(_dcg), pivot_column_index(nullptr), dim(1), wp(&_wp),
-      config(&_config) { // Initialize dim to 1 (default method is LINK_FIND,
-                         // where we skip dim=0)
+      config(&_config) { // dim starts at 1: union-find computes H_0
 }
 
 // Standard left-to-right cohomology column reduction, with the heap working
@@ -453,7 +452,7 @@ void ComputePairs::assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim) {
   // V-paired cells from ctr or from the working coboundary is NOT equivalent
   // to xor-ing with a trivial column {tau} when a lower-birth column naturally
   // picks tau up as its pivot.  A correct integration needs a rebuilt Morse
-  // boundary operator over V-paths.  See improvements.md section 10.
+  // boundary operator over V-paths.
   //
   // Under the V-construction the anchor is one of a cell's vertices, so a
   // cell anchored at the threshold never enters: one value decides it.  The

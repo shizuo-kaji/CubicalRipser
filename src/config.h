@@ -28,9 +28,9 @@ struct Config {
 	int min_recursion_to_cache = 0; // num of minimum recursions for a reduced column to be cached
 	uint32_t cache_size = 1 << 31; // the maximum number of reduced columns to be cached
 	bool representatives = false; // direct homology reduction is requested by the Python API
-	// Worker threads for the parallelisable phases (grid scans and sorts).
-	// 1 = sequential (default: identical to the historical code path and safe to
-	// nest inside a caller that already parallelises over images).
+	// Workers for the grid scans and the edge sort of the 1D/2D path
+	// (ph_2d.cpp); the other paths do not read it.  1 = none (default; for
+	// maxdim >= 1, 2D input still has H_0 and H_1 computed on two threads).
 	// 0 = auto (hardware concurrency, or CRIPSER_NUM_THREADS).
 	int num_threads = 1;
 };

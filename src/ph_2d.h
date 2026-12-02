@@ -3,7 +3,9 @@
  * Specialized fast path for effectively 1-D / 2-D persistent homology.
  *
  *  In 2-D, H_1 is computed via the dual union-find using Alexander duality on
- *  S^2. In 1-D, the same code provides a dedicated H_0-only fast path.
+ *  S^2, or with periodic axes on the cylinder or torus they form (on the torus
+ *  with the class of H_2 as well). In 1-D, the same code provides a dedicated
+ *  H_0-only fast path.
  */
 #pragma once
 
@@ -13,14 +15,13 @@
 #include "dense_cubical_grids.h"
 #include "write_pairs.h"
 
-// Compute H_0 (and optionally H_1 in 2-D) directly from a loaded
-// DenseCubicalGrids. Returns true on success.
+// Compute H_0 (and in 2-D the higher dimensions) directly from a loaded
+// DenseCubicalGrids.  Returns false, computing nothing, unless the grid is
+// effectively 1-D or 2-D (az == 1, aw == 1), config.method == LINKFIND, and
+// it is not 1-D with a periodic axis.
 //
-// Preconditions:
-//   - dcg->dim <= 2 and the image is effectively planar (az == 1, aw == 1)
-//   - config.method == LINKFIND
-//   - every value is at most the threshold, and cells at the threshold never
-//     enter (gridFromArray clamps the input)
+// Precondition: every value is at most the threshold, and cells at the
+// threshold never enter (gridFromArray clamps the input).
 bool compute_PH_2d(DenseCubicalGrids* dcg,
                    std::vector<WritePairs>& writepairs,
                    const Config& config);
