@@ -16,7 +16,6 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cfloat>
 #include <vector>
 #include <cstdint>
-#include <stdexcept>
 #include <type_traits>
 #include "cube.h"
 #include "dense_cubical_grids.h"
@@ -101,72 +100,45 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
     };
     // Process cubes in reverse order (starting from the highest birth time)
     for (auto e = ctr.rbegin(); e != ctr.rend(); ++e) {
-        // Calculate the linear index for the union-find structure
-        uint64_t uind, vind;
-
-        // source coordinates
+        // The vertex indices of the edge's two ends (w and its offset are 0
+        // below 4D).
         const uint32_t ex = e->x();
         const uint32_t ey = e->y();
         const uint32_t ez = e->z();
-        const uint32_t ew = (dcg->dim >= 4) ? e->w() : 0u;
+        const uint32_t ew = e->w();
+        const uint64_t uind = static_cast<uint64_t>(ex)
+                            + static_cast<uint64_t>(dcg->ax) * ey
+                            + static_cast<uint64_t>(dcg->axy) * ez
+                            + static_cast<uint64_t>(dcg->axyz) * ew;
 
-        if (dcg->dim == 4) {
-            // 4D indexing
-            uind = ex + dcg->ax * ey + dcg->axy * ez + dcg->axyz * ew;
-
-            const int m = e->m();
-            if (m < 0 || m >= 4) throw std::logic_error("joint_pairs: invalid 4D edge type");
-            const int8_t *off = cubical_cells::edge_offset(static_cast<uint8_t>(m));
-
-            // neighbor coordinates with strict per-axis bounds check
-            int64_t nx = static_cast<int64_t>(ex) + off[0];
-            int64_t ny = static_cast<int64_t>(ey) + off[1];
-            int64_t nz = static_cast<int64_t>(ez) + off[2];
-            int64_t nw = static_cast<int64_t>(ew) + off[3];
-            if (periodic) {
-                if (nx == dcg->ax) nx = 0;
-                if (ny == dcg->ay) ny = 0;
-                if (nz == dcg->az) nz = 0;
-                if (nw == dcg->aw) nw = 0;
-            }
-
-            vind = static_cast<uint64_t>(nx)
-                 + static_cast<uint64_t>(dcg->ax) * static_cast<uint64_t>(ny)
-                 + static_cast<uint64_t>(dcg->axy) * static_cast<uint64_t>(nz)
-                 + static_cast<uint64_t>(dcg->axyz) * static_cast<uint64_t>(nw);
-        } else {
-            // up to 3D indexing (handles 1D/2D/3D uniformly with az,aw possibly 1)
-            uind = ex + dcg->ax * ey + dcg->axy * ez;
-
-            const int m = e->m();
-            if (m < 0 || m >= 3) throw std::logic_error("joint_pairs: invalid edge type");
-            const int8_t *off = cubical_cells::edge_offset(static_cast<uint8_t>(m));
-
-            int64_t nx = static_cast<int64_t>(ex) + off[0];
-            int64_t ny = static_cast<int64_t>(ey) + off[1];
-            int64_t nz = static_cast<int64_t>(ez) + off[2];
-            if (periodic) {
-                if (nx == dcg->ax) nx = 0;
-                if (ny == dcg->ay) ny = 0;
-                if (nz == dcg->az) nz = 0;
-            }
-
-            vind = static_cast<uint64_t>(nx)
-                 + static_cast<uint64_t>(dcg->ax) * static_cast<uint64_t>(ny)
-                 + static_cast<uint64_t>(dcg->axy) * static_cast<uint64_t>(nz);
+        const int8_t *off = cubical_cells::edge_offset(e->m());
+        int64_t nx = static_cast<int64_t>(ex) + off[0];
+        int64_t ny = static_cast<int64_t>(ey) + off[1];
+        int64_t nz = static_cast<int64_t>(ez) + off[2];
+        int64_t nw = static_cast<int64_t>(ew) + off[3];
+        if (periodic) {
+            if (nx == dcg->ax) nx = 0;
+            if (ny == dcg->ay) ny = 0;
+            if (nz == dcg->az) nz = 0;
+            if (nw == dcg->aw) nw = 0;
         }
+        const uint64_t vind = static_cast<uint64_t>(nx)
+                            + static_cast<uint64_t>(dcg->ax) * static_cast<uint64_t>(ny)
+                            + static_cast<uint64_t>(dcg->axy) * static_cast<uint64_t>(nz)
+                            + static_cast<uint64_t>(dcg->axyz) * static_cast<uint64_t>(nw);
 
         u = dset.find(uind);
         v = dset.find(vind);
 
         if (u != v) {  // If u and v are not already connected
             double birth;
-            uint64_t birth_ind, death_ind;
+            uint64_t birth_ind;
+            const uint64_t death_ind =
+                dset.birthtime[uind] > dset.birthtime[vind] ? uind : vind;
             // Determine which component is younger and will be merged
             if (dset.birthtime[u] >= dset.birthtime[v]) {
                 birth = dset.birthtime[u];
                 birth_ind = u;
-                death_ind = dset.birthtime[uind] > dset.birthtime[vind] ? uind : vind;
                 if (dset.birthtime[v] < min_birth) {
                     min_birth = dset.birthtime[v];
                     min_idx = v;
@@ -174,7 +146,6 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
             } else {
                 birth = dset.birthtime[v];
                 birth_ind = v;
-                death_ind = dset.birthtime[uind] > dset.birthtime[vind] ? uind : vind;
                 if (dset.birthtime[u] < min_birth) {
                     min_birth = dset.birthtime[u];
                     min_idx = u;
