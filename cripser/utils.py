@@ -65,6 +65,7 @@ def compute_ph(
     maxdim: int = 3,
     top_dim: bool = False,
     embedded: bool = False,
+    periodic: bool | Sequence[bool] = False,
     location: str = "yes",
     representatives: bool = False,
     n_threads: int = 1,
@@ -76,6 +77,12 @@ def compute_ph(
     Parameters
     - arr: numeric numpy array (1D/2D/3D/4D); non-float64 input is converted as needed
     - maxdim, top_dim, embedded, location: forwarded to the pybind function
+    - periodic: ``True`` identifies the two ends of every axis, so the array is
+      computed on a torus; a sequence of booleans, one per axis, does so along
+      the selected axes only. A periodic axis needs length at least 2. When
+      every axis is periodic, ``maxdim`` can reach ``arr.ndim`` (the top class
+      of the torus); otherwise it is capped at ``arr.ndim - 1``. It cannot be
+      combined with ``embedded`` or ``top_dim``
     - representatives: if ``True``, also return F₂ homology-cycle
       representatives aligned with the rows of the persistence table; it
       cannot be combined with ``top_dim=True``
@@ -110,6 +117,7 @@ def compute_ph(
         maxdim=maxdim,
         top_dim=top_dim,
         embedded=embedded,
+        periodic=periodic,
         location=location,
         representatives=representatives,
         n_threads=n_threads,

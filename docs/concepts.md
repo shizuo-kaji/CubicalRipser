@@ -83,6 +83,47 @@ Creator and destroyer locations follow the conventions below, but with tied
 values they can differ from those of the ordinary computation. `top_dim`
 cannot be combined with representative cycles.
 
+## Periodic boundaries
+
+`periodic=True` / `--periodic` identifies the two ends of every axis, so the
+array is computed on a torus: along each axis, the last entry is adjacent to
+the first. In Python, a sequence with one boolean per axis selects the
+periodic axes; for example, `periodic=[False, True]` computes a 2D array on a
+cylinder.
+
+```python
+field = cripser.datasets.gaussian_random_field((64, 64), sigma=3, seed=0)
+ph = cripser.compute_ph(field, maxdim=2, periodic=True)
+```
+
+Along a periodic axis of length `n`, the V-construction has `n` vertices,
+with an edge from the last to the first, and the T-construction has `n`
+top-dimensional cells, with the last and the first sharing a face. Connectivity
+across the identified ends is the same as inside the array (4- or
+8-neighborhood in 2D).
+
+When every axis of a `d`-dimensional array is periodic, the domain is the
+`d`-torus, with `C(d, k)` independent `k`-dimensional classes. The full
+filtration therefore ends with essential classes in every dimension up to
+`d`: one H₀ class, `d` H₁ classes, …, and one H_d class born at the largest
+value. `maxdim` can then be as large as `d` (for example `maxdim=2` for 2D
+input, `maxdim=4` for 4D input); otherwise it is bounded by `d - 1`. A
+cylinder or another product with a non-periodic axis has no H_d.
+
+Creator and destroyer locations index the input array, as described below. A
+periodic axis needs length at least 2, and periodic boundaries cannot be
+combined with `embedded` or `top_dim`, which rely on Alexander duality in the
+sphere. Representative cycles are available; a cell anchored at the last
+index of a periodic axis and spanning it reaches index 0.
+
+1D and 2D input with a periodic axis is computed by the general algorithm used
+for 3D and 4D input, which takes longer than the dedicated 1D/2D algorithm
+(about 2.5 times for a 2000 × 2000 random image) and limits each axis to 32760.
+Essential classes in dimension 1 and above also lengthen the cohomology
+reduction: for a 100³ random volume with every axis periodic, the computation
+takes about 1.7 times as long as without periodic axes, and for a 28⁴ random
+array about 6.5 times as long, with 4.4 times the memory.
+
 ## Creator and destroyer cells
 
 The creator cell gives birth to a class; the destroyer cell kills it. For H₀,

@@ -244,6 +244,7 @@ bool compute_PH_2d(DenseCubicalGrids* dcg,
     if (dcg->dim == 0 || dcg->dim >= 3) return false;
     if (dcg->az != 1 || dcg->aw != 1) return false;
     if (config.method != LINKFIND) return false;
+    if (config.periodic != 0) return false; // the planar H_1 needs a boundary
 
     const bool one_dim = (dcg->dim == 1);
     const bool tcon = config.tconstruction;

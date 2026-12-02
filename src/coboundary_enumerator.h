@@ -22,6 +22,8 @@ private:
   uint8_t position;
   uint8_t dim;
   uint8_t table_count;
+  bool periodic;            // some axis wraps around
+  uint8_t wrapped;          // see pair_axis
   DenseCubicalGrids *dcg;
   const int8_t (*table_offsets)[5];
   const double *anchor_ptr; // padded value at the cube's anchor
@@ -38,4 +40,18 @@ public:
   void setCoboundaryEnumerator(Cube &_s);
 
   bool hasNextCoface();
+
+private:
+  // Periodic grids only (coboundary_enumerator_periodic.cpp, kept out of
+  // this file so that the code above stays as it is without periodic axes).
+  // The cofaces come in pairs, anchored at the cube and one step back on
+  // pair_axis; wrapped is bit k when pair k's second coface wraps around to
+  // the last coordinate, so the pair is visited reversed.
+  uint32_t last[4]; // last coordinate on each axis
+  uint8_t pair_axis[6][4];
+
+  void init_periodic();
+  void set_wrapped();
+  bool hasNextCofacePeriodic();
+  template <int N, bool T> bool scan_periodic();
 };

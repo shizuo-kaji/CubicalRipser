@@ -44,6 +44,41 @@ using namespace std;
 // Returned ndarray exposes the stable ABI-friendly numpy framework.
 using ResultArray = nb::ndarray<nb::numpy, double, nb::ndim<2>>;
 
+// The periodic input axes, bit a for axis a: `periodic` is one truth value
+// for every axis, or a sequence of them, one per axis.
+inline uint8_t periodic_axes(nb::handle periodic, size_t ndim) {
+    const uint8_t all = static_cast<uint8_t>((1u << ndim) - 1u);
+    const auto truth = [](nb::handle h) {
+        const int t = PyObject_IsTrue(h.ptr());
+        if (t < 0) throw nb::python_error();
+        return t != 0;
+    };
+    if (!periodic.is_valid()) return 0;
+    if (nb::isinstance<nb::str>(periodic) || nb::isinstance<nb::bytes>(periodic)) {
+        throw nb::type_error("periodic must be a bool or a sequence of bools, one per axis");
+    }
+    PyObject *it = PyObject_GetIter(periodic.ptr());
+    if (it == nullptr) { // a single value
+        PyErr_Clear();
+        return truth(periodic) ? all : 0;
+    }
+    const nb::object iterator = nb::steal(it);
+    uint8_t mask = 0;
+    size_t count = 0;
+    while (PyObject *item = PyIter_Next(it)) {
+        const nb::object entry = nb::steal(item);
+        if (count < ndim && truth(entry)) mask |= static_cast<uint8_t>(1u << count);
+        ++count;
+    }
+    if (PyErr_Occurred()) throw nb::python_error();
+    if (count != ndim) {
+        throw std::invalid_argument(
+            "periodic has " + std::to_string(count) + " entries but the input has " +
+            std::to_string(ndim) + " axes");
+    }
+    return mask;
+}
+
 /////////////////////////////////////////////
 inline nb::object computePH(
     nb::ndarray<const double, nb::any_contig> img,
@@ -53,7 +88,8 @@ inline nb::object computePH(
     const std::string &location = "yes",
     bool representatives = false,
     int n_threads = 1,
-    double threshold = DBL_MAX)
+    double threshold = DBL_MAX,
+    nb::handle periodic = nb::handle())
 {
     // we ignore "location" argument
     if (representatives && top_dim) {
@@ -88,13 +124,14 @@ inline nb::object computePH(
     }
 
     const uint8_t ndim = static_cast<uint8_t>(nd);
+    config.periodic = periodic_axes(periodic, nd);
     config.maxdim = maxdim;
     const uint32_t sx = static_cast<uint32_t>(img.shape(0));
     const uint32_t sy = (nd > 1) ? static_cast<uint32_t>(img.shape(1)) : 1u;
     const uint32_t sz = (nd > 2) ? static_cast<uint32_t>(img.shape(2)) : 1u;
     const uint32_t sw = (nd > 3) ? static_cast<uint32_t>(img.shape(3)) : 1u;
     dcg = std::make_unique<DenseCubicalGrids>(config, ndim, sx, sy, sz, sw);
-    config.maxdim = std::min<uint8_t>(config.maxdim, dcg->dim - 1);
+    config.maxdim = std::min<uint8_t>(config.maxdim, dcg->max_homology_dim());
     config.embedded = embedded;
     if (top_dim) {
         config.method = ALEXANDER;

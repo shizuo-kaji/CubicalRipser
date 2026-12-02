@@ -48,7 +48,7 @@ NB_MODULE(CRIPSER_MODULE_NAME, m) {
           nb::arg("arr"), nb::arg("maxdim") = 3, nb::arg("top_dim") = false,
           nb::arg("embedded") = false, nb::arg("location") = "yes",
           nb::arg("representatives") = false, nb::arg("n_threads") = 1,
-          nb::arg("threshold") = DBL_MAX);
+          nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false);
 
 #ifdef CRIPSER_ZIGZAG_BINDING
     // Zigzag persistence chooses V/T at run time, so only one module needs it.

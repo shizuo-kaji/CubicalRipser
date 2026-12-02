@@ -19,8 +19,19 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 using namespace std;
 
+// Grids with a periodic axis take the separate path in
+// coboundary_enumerator_periodic.cpp.  Marking that branch unlikely keeps the
+// code generated here (the inlining of scan<1> and scan<2> into
+// hasNextCoface in particular) as it is without the branch.
+#if defined(__GNUC__) || defined(__clang__)
+#define CRIPSER_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define CRIPSER_UNLIKELY(x) (x)
+#endif
+
 CoboundaryEnumerator::CoboundaryEnumerator(DenseCubicalGrids* _dcg, uint8_t _dim)
-    : position(0), dim(_dim), table_count(0), dcg(_dcg),
+    : position(0), dim(_dim), table_count(0),
+      periodic(_dcg->config->periodic != 0), wrapped(0), dcg(_dcg),
       table_offsets(nullptr), anchor_ptr(nullptr), delta(deltas[0]),
       nextCoface(Cube()) {
     // Coface anchors differ from the cube's by fixed offsets, so the step in
@@ -35,12 +46,13 @@ CoboundaryEnumerator::CoboundaryEnumerator(DenseCubicalGrids* _dcg, uint8_t _dim
                            off[2] * dcg->stride(2) + off[3] * dcg->stride(3);
         }
     }
+    if (periodic) init_periodic();
 }
 
 void CoboundaryEnumerator::setCoboundaryEnumerator(Cube& _s) {
     cube = _s;
     // current position of coface search
-    if (dcg->az == 1 && dcg->config->tconstruction && dim < 2) {
+    if (dcg->az == 1 && dcg->config->tconstruction && dim < 3) {
         // For 2D images under T-construction, skip out-of-plane (z) cofaces
         position = 2;
     } else {
@@ -50,6 +62,7 @@ void CoboundaryEnumerator::setCoboundaryEnumerator(Cube& _s) {
     if (table_offsets != nullptr) {
         anchor_ptr = dcg->cell_ptr(cube.x(), cube.y(), cube.z(), cube.w());
         delta = deltas[cube.m()];
+        if (CRIPSER_UNLIKELY(periodic)) set_wrapped();
     }
 }
 
@@ -79,6 +92,7 @@ bool CoboundaryEnumerator::scan() {
 
 bool CoboundaryEnumerator::hasNextCoface() {
     if (table_offsets == nullptr || position >= table_count) return false;
+    if (CRIPSER_UNLIKELY(periodic)) return hasNextCofacePeriodic();
     const uint8_t n = dcg->stencil(static_cast<uint8_t>(dim + 1),
                                    static_cast<uint8_t>(table_offsets[0][4])).count;
     const bool t = dcg->tconstruction();

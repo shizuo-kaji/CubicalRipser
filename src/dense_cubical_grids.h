@@ -171,6 +171,31 @@ public:
 		return birth_at(cell_ptr(x, y, z, w), cell_dim, cm);
 	}
 
+	// True when the two ends of input axis `axis` are identified.
+	bool periodic(int axis) const { return ((config->periodic >> axis) & 1) != 0; }
+
+	// Highest dimension that can carry homology: dim - 1, or dim when every
+	// axis is periodic (the d-torus has a d-dimensional class).
+	uint8_t max_homology_dim() const {
+		const uint8_t all = static_cast<uint8_t>((1u << dim) - 1u);
+		return static_cast<uint8_t>((config->periodic & all) == all ? dim : dim - 1);
+	}
+
+	// A voxel one step past either end of a periodic axis, wrapped back into
+	// the grid.
+	std::array<uint32_t, 4> wrap_voxel(std::array<uint32_t, 4> v) const {
+		if (config->periodic != 0) {
+			const uint32_t n[4] = {ax, ay, az, aw};
+			uint32_t *c = v.data();
+			for (int a = 0; a < 4; ++a) {
+				if (!periodic(a)) continue;
+				if (c[a] == UINT32_MAX) c[a] = n[a] - 1;
+				else if (c[a] == n[a]) c[a] = 0;
+			}
+		}
+		return v;
+	}
+
 	// Number of types of cell_dim-cells in this grid.  A 2D image under the
 	// T-construction is stored with one layer of voxels, which has no
 	// out-of-plane cells.
@@ -205,9 +230,9 @@ public:
 			if (!belongs(r)) continue;
 			if (c.birth == anchor[r[0] * birth_stride_[0] + r[1] * birth_stride_[1] +
 			                      r[2] * birth_stride_[2] + r[3] * birth_stride_[3]]) {
-				return {c.x() + static_cast<uint32_t>(r[0]), c.y() + static_cast<uint32_t>(r[1]),
-				        c.z() + static_cast<uint32_t>(r[2]),
-				        dim == 4 ? c.w() + static_cast<uint32_t>(r[3]) : 0u};
+				return wrap_voxel({c.x() + static_cast<uint32_t>(r[0]), c.y() + static_cast<uint32_t>(r[1]),
+				                   c.z() + static_cast<uint32_t>(r[2]),
+				                   dim == 4 ? c.w() + static_cast<uint32_t>(r[3]) : 0u});
 			}
 		}
 		cerr << "parent voxel not found!" << endl;
@@ -215,12 +240,13 @@ public:
 	}
 
 	void finalisePadding(){
-		// T-construction (the number of vertices = that of the top cells plus one, in each dimension)
+		// T-construction (the number of vertices = that of the top cells plus one, in each dimension;
+		// equal to it along a periodic axis)
 		if(config->tconstruction){
-			if(dim>3) aw++;
-			if(dim>2) az++;
-			ax++;
-			ay++;
+			if(dim>3 && !periodic(3)) aw++;
+			if(dim>2 && !periodic(2)) az++;
+			if(!periodic(0)) ax++;
+			if(!periodic(1)) ay++;
 		}
 		axy = ax * ay;
 		ayz = ay * az;
@@ -234,9 +260,10 @@ public:
 	// ph_2d.cpp, which uses its own 31-bit packing and so is not bound by the
 	// 15-bit Cube encoding.  Mirrors the guards in compute_PH_2d() and its
 	// callers.  `representatives` forces the generic path as well, since
-	// compute_homology_representatives() builds Cubes for every cell.
+	// compute_homology_representatives() builds Cubes for every cell, and so
+	// does a periodic grid, whose H_1 the planar path cannot compute.
 	bool usesPlanarFastPath() const {
-		return dim <= 2 && az == 1 && aw == 1 &&
+		return dim <= 2 && az == 1 && aw == 1 && config->periodic == 0 &&
 		       config->method == LINKFIND && !config->representatives;
 	}
 
@@ -252,6 +279,11 @@ public:
 				throw std::invalid_argument(
 					"input axis " + std::to_string(i) +
 					" has length 0; every axis must be non-empty");
+			}
+			if (periodic(i) && axes[i] < 2) {
+				throw std::invalid_argument(
+					"input axis " + std::to_string(i) +
+					" has length 1; a periodic axis needs length at least 2");
 			}
 			if (cube_encoded && axes[i] > CUBE_MAX_AXIS) {
 				throw std::invalid_argument(
@@ -275,6 +307,7 @@ public:
 		const double sgn = embedded ? -1 : 1;
         const bool use_planar_fastpath_storage =
             !embedded &&
+            config->periodic == 0 &&
             config->method == LINKFIND &&
             !config->representatives &&
             dim <= 2 &&
@@ -352,6 +385,21 @@ public:
 						}
 					}
 				}
+			}
+		}
+		// A periodic axis has no boundary: its two padding layers repeat the
+		// input's opposite ends, so a cell crossing an end takes its values
+		// from the other side.  Each axis is wrapped over the whole padded
+		// extent of the others, which fills the corners as well.
+		for (int a = 0; a < 4; ++a) {
+			if (!periodic(a)) continue;
+			const size_t step = dense->stride(static_cast<size_t>(a));
+			const size_t block = step * size[a];
+			const size_t total = static_cast<size_t>(size[0]) * size[1] * size[2] * size[3];
+			for (size_t base = 0; base < total; base += block) {
+				double *slab = dense->data() + base;
+				std::copy_n(slab + n[a] * step, step, slab);
+				std::copy_n(slab + step, step, slab + (n[a] + 1) * step);
 			}
 		}
 		ax = n[0] + 2 * (lo[0] - 1);

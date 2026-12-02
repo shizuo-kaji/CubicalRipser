@@ -90,6 +90,9 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
     double min_birth = config->threshold;
     uint64_t min_idx = 0;
     uint64_t merges = 0;
+    // On a periodic axis the edge anchored at the last coordinate joins it to
+    // the first; elsewhere such edges never enter.
+    const bool periodic = config->periodic != 0;
 
     auto decode = [&](uint64_t idx, uint32_t& x, uint32_t& y, uint32_t& z, uint32_t& w) {
         uint64_t t = idx;
@@ -118,10 +121,16 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
             const int8_t *off = cubical_cells::edge_offset(static_cast<uint8_t>(m));
 
             // neighbor coordinates with strict per-axis bounds check
-            const int64_t nx = static_cast<int64_t>(ex) + off[0];
-            const int64_t ny = static_cast<int64_t>(ey) + off[1];
-            const int64_t nz = static_cast<int64_t>(ez) + off[2];
-            const int64_t nw = static_cast<int64_t>(ew) + off[3];
+            int64_t nx = static_cast<int64_t>(ex) + off[0];
+            int64_t ny = static_cast<int64_t>(ey) + off[1];
+            int64_t nz = static_cast<int64_t>(ez) + off[2];
+            int64_t nw = static_cast<int64_t>(ew) + off[3];
+            if (periodic) {
+                if (nx == dcg->ax) nx = 0;
+                if (ny == dcg->ay) ny = 0;
+                if (nz == dcg->az) nz = 0;
+                if (nw == dcg->aw) nw = 0;
+            }
 
             vind = static_cast<uint64_t>(nx)
                  + static_cast<uint64_t>(dcg->ax) * static_cast<uint64_t>(ny)
@@ -135,9 +144,14 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
             if (m < 0 || m >= 3) throw std::logic_error("joint_pairs: invalid edge type");
             const int8_t *off = cubical_cells::edge_offset(static_cast<uint8_t>(m));
 
-            const int64_t nx = static_cast<int64_t>(ex) + off[0];
-            const int64_t ny = static_cast<int64_t>(ey) + off[1];
-            const int64_t nz = static_cast<int64_t>(ez) + off[2];
+            int64_t nx = static_cast<int64_t>(ex) + off[0];
+            int64_t ny = static_cast<int64_t>(ey) + off[1];
+            int64_t nz = static_cast<int64_t>(ez) + off[2];
+            if (periodic) {
+                if (nx == dcg->ax) nx = 0;
+                if (ny == dcg->ay) ny = 0;
+                if (nz == dcg->az) nz = 0;
+            }
 
             vind = static_cast<uint64_t>(nx)
                  + static_cast<uint64_t>(dcg->ax) * static_cast<uint64_t>(ny)

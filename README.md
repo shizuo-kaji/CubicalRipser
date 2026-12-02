@@ -7,8 +7,8 @@ Authors: Takeki Sudo, Kazushi Ahara (Meiji University), Shizuo Kaji (Kyoto Unive
 CubicalRipser adapts [Ripser](http://ripser.org) by Ulrich Bauer to cubical
 complexes. It provides C++ command-line programs and a Python package, with
 V- and T-constructions, coefficients in F₂, creator/destroyer locations,
-optional representative cycles, zigzag persistence of time-varying binary
-masks, and PyTorch integration.
+periodic boundaries, optional representative cycles, zigzag persistence of
+time-varying binary masks, and PyTorch integration.
 
 **[Read the manual](docs/README.md)** ·
 [Try in Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb) ·

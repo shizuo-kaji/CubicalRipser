@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <iostream>
 #include <numeric>
+#include <stdexcept>
 #include <vector>
 
 #include "compute_pairs.h"
@@ -41,7 +42,10 @@ private:
 void union_find_h0(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
                    std::vector<Cube> &ctr, Config &config) {
   JointPairs jp(&dcg, pairs, config);
-  std::vector<uint8_t> edge_types(dcg.dim);
+  // 1D input under the T-construction is a strip one square wide, whose two
+  // rows of vertices are joined by y-edges.
+  std::vector<uint8_t> edge_types(
+      (dcg.dim == 1 && config.tconstruction) ? 2 : dcg.dim);
   std::iota(edge_types.begin(), edge_types.end(), uint8_t{0});
   jp.enum_edges(edge_types, ctr);
   jp.joint_pairs_main(ctr);
@@ -99,6 +103,11 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
 Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
                                 bool fortran_order, Config &config) {
   StageTimer timer(config);
+  if (config.periodic != 0 && (config.embedded || config.method == ALEXANDER)) {
+    throw std::invalid_argument(
+        "periodic boundaries cannot be combined with embedded or top_dim, "
+        "which rely on Alexander duality in the sphere");
+  }
   bool top_only = false;
   if (config.method == ALEXANDER) {
     const uint32_t shape[4] = {dcg.ax, dcg.ay, dcg.az, dcg.aw};
@@ -122,7 +131,7 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
 
   if (dcg.dim <= 2 && dcg.az == 1 && dcg.aw == 1 &&
       compute_PH_2d(&dcg, pairs, config)) {
-    // 1D and 2D: dedicated union-find path for H_0 and H_1.
+    // 1D and 2D: dedicated union-find path for H_0 and H_1 (not periodic).
     timer.report("Computation");
   } else {
     // H_0 by union-find over the axis-aligned edges, then one cohomology
@@ -134,10 +143,13 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
       ComputePairs cp(&dcg, pairs, config);
       cp.compute_pairs_main(ctr); // the edges left by union-find
       timer.report("Dimension 1");
+      // Up to dim - 1, or dim when every axis is periodic.
+      static const char *const stage[] = {"", "", "Dimension 2", "Dimension 3",
+                                          "Dimension 4"};
       for (uint8_t d = 2; d <= config.maxdim; ++d) {
         cp.assemble_columns_to_reduce(ctr, d);
         cp.compute_pairs_main(ctr);
-        timer.report(d == 2 ? "Dimension 2" : "Dimension 3");
+        timer.report(stage[d]);
       }
     }
   }

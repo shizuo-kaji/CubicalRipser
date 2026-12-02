@@ -71,6 +71,7 @@ void print_usage() {
               << "  --print, -p         print persistence pairs on console\n"
               << "  --top_dim          compute only for top dimension using Alexander duality\n"
               << "  --embedded, -e      Take the Alexander dual\n"
+              << "  --periodic          identify the two ends of every axis (compute on the torus)\n"
               << "  --location, -l      whether creator/destroyer location is included in the output:\n"
               << "                    yes     (default)\n"
               << "                    none\n"
@@ -157,6 +158,9 @@ private:
             }
             else if (arg == "--embedded" || arg == "-e") {
                 config_.embedded = true;
+            }
+            else if (arg == "--periodic") {
+                config_.periodic = 0xf; // every axis; reduced to the input's in main()
             }
             else if (arg == "--top_dim") {
                 config_.method = ALEXANDER;
@@ -335,7 +339,8 @@ int main(int argc, char** argv) {
                   << " : " << image.shape[1] << " : " << image.shape[2];
         if (dcg.dim == 4) std::cout << " : " << image.shape[3];
         std::cout << std::endl;
-        config.maxdim = std::min<uint8_t>(config.maxdim, dcg.dim - 1);
+        config.periodic &= static_cast<uint8_t>((1u << dcg.dim) - 1u);
+        config.maxdim = std::min<uint8_t>(config.maxdim, dcg.max_homology_dim());
 
         Timer timer;
         const Persistence persistence = compute_persistence(

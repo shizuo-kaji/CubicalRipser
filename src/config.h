@@ -21,6 +21,9 @@ struct Config {
 	bool verbose = false;
 	bool tconstruction = false; // T-construction or V-construction
 	bool embedded = false; // embed image in the sphere (for alexander duality)
+	// Input axes whose two ends are identified (bit a for axis a), so the
+	// domain is a torus along them.  0 = no periodic axis.
+	uint8_t periodic = 0;
 	output_location location = LOC_YES; // flag for saving location
 	int min_recursion_to_cache = 0; // num of minimum recursions for a reduced column to be cached
 	uint32_t cache_size = 1 << 31; // the maximum number of reduced columns to be cached

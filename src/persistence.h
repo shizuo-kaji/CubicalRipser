@@ -52,6 +52,6 @@ struct Persistence {
 // otherwise.  config.method selects the ordinary computation (LINKFIND),
 // which builds its grid in dcg, or the top dimension alone (ALEXANDER), which
 // builds the grid of the dual construction instead.  config.maxdim must
-// already be at most dim - 1.
+// already be at most dcg.max_homology_dim().
 Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
                                 bool fortran_order, Config &config);

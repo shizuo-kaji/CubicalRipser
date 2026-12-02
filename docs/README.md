@@ -24,7 +24,7 @@ directories are not provided by a normal wheel installation.
 | [Python API](python-api.md) | Computation parameters, output tables, array layouts, threading, example data |
 | [Command-line usage](cli.md) | V/T binaries, options, output files, `demo/cr.py` |
 | [Input and output](io.md) | NumPy, CSV, Perseus, DIPHA, images, slice stacks, preprocessing |
-| [Constructions and output semantics](concepts.md) | V/T connectivity, sublevel filtrations, duality, creator/destroyer locations |
+| [Constructions and output semantics](concepts.md) | V/T connectivity, sublevel filtrations, duality, periodic boundaries, creator/destroyer locations |
 | [Representative cycles](cycles.md) | Cycle encoding, selection, plotting, computational cost |
 | [Zigzag persistence](zigzag.md) | Time-varying masks, interval ends, relation to ordinary persistence |
 | [Plotting and vectorization](analysis.md) | Persistence diagrams, GUDHI conversion, persistence images, spatial histograms |
@@ -37,6 +37,7 @@ directories are not provided by a normal wheel installation.
 
 - **Analyze dark or bright structures:** read [filtration direction](concepts.md#filtration-direction).
 - **Choose pixel connectivity:** compare [V and T constructions](concepts.md#v-and-t-constructions).
+- **Analyze data on a torus, such as periodic simulations:** use [periodic boundaries](concepts.md#periodic-boundaries).
 - **Find a feature in the original image:** inspect [coordinates](concepts.md#creator-and-destroyer-cells), or obtain a [representative cycle](cycles.md).
 - **Process many images:** use [threaded batch computation](python-api.md#parallelism).
 - **Load a medical volume or a stack of slices:** see [image loading](io.md#images-and-slice-stacks).

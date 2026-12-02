@@ -66,10 +66,11 @@ compute_homology_representatives(DenseCubicalGrids *dcg,
 
   const int requested_maxdim = std::max(0, config.maxdim);
   const uint8_t max_homology_dim = std::min<uint8_t>(
-      static_cast<uint8_t>(requested_maxdim), dcg->dim - 1U);
+      static_cast<uint8_t>(requested_maxdim), dcg->max_homology_dim());
   const uint8_t max_cell_dim = static_cast<uint8_t>(max_homology_dim + 1U);
   const double threshold = dcg->threshold;
   const bool four_d = dcg->dim == 4;
+  const uint32_t axis_length[4] = {dcg->ax, dcg->ay, dcg->az, dcg->aw};
 
   std::vector<Cell> cells;
   for (uint8_t cell_dim = 0; cell_dim <= max_cell_dim; ++cell_dim) {
@@ -137,8 +138,12 @@ compute_homology_representatives(DenseCubicalGrids *dcg,
         std::array<uint32_t, 4> coords = {
             cell.cube.x(), cell.cube.y(), cell.cube.z(), cell.cube.w()};
         for (uint8_t side = 0; side < 2; ++side) {
-          if (side != 0)
+          if (side != 0) {
             ++coords[axis];
+            // On a periodic axis the far face of the last cell is the first.
+            if (coords[axis] == axis_length[axis])
+              coords[axis] = 0;
+          }
           const uint64_t face_index = packed_index(
               coords[0], coords[1], coords[2], coords[3], face_mask);
           const auto found = cell_lookup[cell.dim - 1U].find(face_index);

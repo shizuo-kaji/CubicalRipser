@@ -30,7 +30,10 @@ A cycle is a list of cells, each encoded as:
 All listed cells have coefficient one in F₂. `cell_type` identifies the
 orientation within the cell's dimension. In planar H₁ cycles, type 0 means an
 x-edge from `(x, y)` to `(x + 1, y)`, and type 1 means a y-edge from `(x, y)` to
-`(x, y + 1)`. It is not a homology-dimension field.
+`(x, y + 1)`. It is not a homology-dimension field. With
+[periodic boundaries](concepts.md#periodic-boundaries), a cell at the last
+index of a periodic axis that spans the axis reaches index 0: an x-edge at
+`(n - 1, y)` joins `(n - 1, y)` to `(0, y)`.
 
 Convert a chain to an array with `np.asarray(cycles[i], dtype=np.uint32)` if
 convenient. A representative is a homology cycle, not a unique or necessarily

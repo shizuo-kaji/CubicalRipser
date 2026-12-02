@@ -31,8 +31,8 @@ For a 4D array, use `maxdim=3` to include H₃.
 ```text
 cripser.compute_ph(
     arr, *, filtration="V", maxdim=3, top_dim=False, embedded=False,
-    location="yes", representatives=False, n_threads=1, threshold=None,
-    inf_cutoff=True,
+    periodic=False, location="yes", representatives=False, n_threads=1,
+    threshold=None, inf_cutoff=True,
 )
 ```
 
@@ -40,9 +40,10 @@ cripser.compute_ph(
 | --- | --- |
 | `arr` | Numeric NumPy array with 1–4 axes; converted to `float64` if needed. |
 | `filtration` | `"V"` (default) or `"T"`; see [constructions](concepts.md#v-and-t-constructions). |
-| `maxdim` | Highest homology dimension to compute, from 0 to 3; bounded by input dimension minus one. |
+| `maxdim` | Highest homology dimension to compute; bounded by the number of axes minus one, or by the number of axes when every axis is periodic. |
 | `top_dim` | Compute only the top dimension, by Alexander duality; see the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
 | `embedded` | Compute with the embedded Alexander-dual convention; changes signs and coordinate interpretation. |
+| `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). Cannot be combined with `embedded` or `top_dim`. |
 | `location` | Compatibility argument. The current Python binding always returns coordinate columns, even with `"none"`. |
 | `representatives` | If true, return `(pairs, cycles)`; incompatible with `top_dim=True`. |
 | `n_threads` | 1 for sequential execution, 0 for automatic selection, or a positive worker count. |
@@ -54,9 +55,9 @@ cripser.compute_ph(
 - Each axis must be nonempty, and arrays must have 1–4 axes.
 - Both C- and Fortran-contiguous arrays are supported. Conversion of dtype or
   noncontiguous views may allocate a copy; account for this with large volumes.
-- For 3D/4D input, and 2D input with `top_dim=True` or `representatives=True`,
-  each axis must be at most **32760**. These paths use packed 15-bit coordinates
-  and reject larger axes with `ValueError`.
+- For 3D/4D input, 2D input with `top_dim=True` or `representatives=True`, and
+  1D/2D input with periodic axes, each axis must be at most **32760**. These
+  paths use packed 15-bit coordinates and reject larger axes with `ValueError`.
 - Plain 1D/2D computations use wider coordinate encoding and do not have that
   axis limit.
 - A scalar time series is a 1D array. RGB channels, batches, and time axes are
