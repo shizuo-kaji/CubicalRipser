@@ -134,24 +134,6 @@ class ReferenceTimingRow:
 
 PAIR_ATOL = 1e-6
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "logs"
-CRIPSER_OPTIONS_ENV = "CRIPSER_BENCH_OPTIONS"
-
-
-def _cripser_options_from_env() -> dict[str, object]:
-    raw = os.environ.get(CRIPSER_OPTIONS_ENV)
-    if not raw:
-        return {}
-    return json.loads(raw)
-
-
-def _cli_option_args_from_env() -> list[str]:
-    options = _cripser_options_from_env()
-    args: list[str] = []
-    if options.get("vector_working_column") is True:
-        args.append("--vector-working-column")
-    if options.get("explicit_clearing") is False:
-        args.append("--no-explicit-clearing")
-    return args
 
 
 CASES = [
@@ -288,14 +270,10 @@ def _make_unique_grid(shape: tuple[int, ...], seed: int) -> np.ndarray:
 
 
 def _compute_ours(arr: np.ndarray, filtration: str, maxdim: int) -> np.ndarray:
-    options = _cripser_options_from_env()
-    if filtration == "V":
-        import cripser
+    import cripser
 
-        return cripser.computePH(arr, maxdim=maxdim, **options)
-    import tcripser
-
-    return tcripser.computePH(arr, maxdim=maxdim, **options)
+    compute = cripser.computePH if filtration == "V" else cripser.computePH_T
+    return compute(arr, maxdim=maxdim)
 
 
 def _compute_gudhi(arr: np.ndarray, filtration: str):
@@ -850,9 +828,8 @@ def _run_cli_and_load_pairs(
 ) -> np.ndarray:
     binary_path = _cli_binary_path_for_filtration(filtration, binary_paths)
     out_path = temp_dir / f"{binary_path.name}_{input_path.stem}_{time.time_ns()}.csv"
-    cmd = [str(binary_path), "--output", str(out_path), "--location", "yes", "--maxdim", str(maxdim)]
-    cmd.extend(_cli_option_args_from_env())
-    cmd.append(str(input_path))
+    cmd = [str(binary_path), "--output", str(out_path), "--location", "yes", "--maxdim", str(maxdim),
+           str(input_path)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -877,9 +854,7 @@ def _run_cli_once(
         if temp_dir is None:
             raise ValueError("temp_dir is required when output_mode=tmpcsv")
         output_arg = str(temp_dir / f"{binary_path.name}_{input_path.stem}_{time.time_ns()}.csv")
-    cmd = [str(binary_path), "--output", output_arg, "--maxdim", str(maxdim)]
-    cmd.extend(_cli_option_args_from_env())
-    cmd.append(str(input_path))
+    cmd = [str(binary_path), "--output", output_arg, "--maxdim", str(maxdim), str(input_path)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -1201,16 +1176,6 @@ def parse_args() -> argparse.Namespace:
         help="Which implementations to benchmark: cripser gudhi gudhi_sk cli (cli applies to --sample-datasets)",
     )
     parser.add_argument(
-        "--vector-working-column",
-        action="store_true",
-        help="Pass vector_working_column=True to cripser/tcripser",
-    )
-    parser.add_argument(
-        "--no-explicit-clearing",
-        action="store_true",
-        help="Pass explicit_clearing=False to cripser/tcripser",
-    )
-    parser.add_argument(
         "--sample-dataset",
         "--sample-datasets",
         dest="sample_datasets",
@@ -1289,15 +1254,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--worker-impl", choices=("ours", "gudhi", "gudhi_sklearn"), default=None, help=argparse.SUPPRESS)
     parser.add_argument("--worker-shape", default=None, help=argparse.SUPPRESS)
     return parser.parse_args()
-
-
-def _cripser_options_from_args(args: argparse.Namespace) -> dict[str, object]:
-    options: dict[str, object] = {}
-    if args.vector_working_column:
-        options["vector_working_column"] = True
-    if args.no_explicit_clearing:
-        options["explicit_clearing"] = False
-    return options
 
 
 def _fmt_shape(shape: tuple[int, ...]) -> str:
@@ -1660,7 +1616,6 @@ def _collect_run_metadata(started_at: dt.datetime, args: argparse.Namespace) -> 
             "runs": args.runs,
             "warmup": args.warmup,
             "methods": list(args.methods),
-            "cripser_options": _cripser_options_from_args(args),
             "sample_datasets": list(args.sample_datasets),
             "sample_filtrations": list(args.sample_filtrations),
             "sample_dir": args.sample_dir,
@@ -1697,7 +1652,6 @@ def _print_run_metadata(metadata: dict[str, object], out_path: Path) -> None:
         f"gudhi={versions['gudhi'] or 'n/a'} skimage={versions['scikit_image'] or 'n/a'} "
         f"torch={versions['torch'] or 'n/a'}"
     )
-    print(f"cripser_options={metadata['command']['cripser_options']}")
     print(f"json_out={out_path}", flush=True)
 
 
@@ -1941,12 +1895,6 @@ def main() -> int:
         payload = _worker_payload(args.worker_case, args.worker_impl, "benchmark", shape_str=args.worker_shape)
         print(json.dumps(payload))
         return 0
-
-    cripser_options = _cripser_options_from_args(args)
-    if cripser_options:
-        os.environ[CRIPSER_OPTIONS_ENV] = json.dumps(cripser_options, sort_keys=True)
-    else:
-        os.environ.pop(CRIPSER_OPTIONS_ENV, None)
 
     started_at = dt.datetime.now().astimezone()
     out_path = Path(args.json_out).resolve() if args.json_out else _default_json_out_path(started_at)

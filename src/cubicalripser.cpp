@@ -75,9 +75,6 @@ void print_usage() {
               << "  --location, -l      whether creator/destroyer location is included in the output:\n"
               << "                    yes     (default)\n"
               << "                    none\n"
-              << "  --vector-working-column  use sorted-vector working columns for 4D H1 (experimental)\n"
-              << "  --explicit-clearing compress pivot table to a bitset before next-dim clearing (experimental; default)\n"
-              << "  --no-explicit-clearing disable explicit clearing\n"
               << std::endl;
 }
 
@@ -172,15 +169,6 @@ private:
                 } catch (const std::exception&) {
                     throw std::runtime_error("Invalid threads value");
                 }
-            }
-            else if (arg == "--vector-working-column") {
-                config_.vector_working_column = true;
-            }
-            else if (arg == "--explicit-clearing") {
-                config_.explicit_clearing = true;
-            }
-            else if (arg == "--no-explicit-clearing") {
-                config_.explicit_clearing = false;
             }
             else if (arg == "--location" || arg == "-l") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing location value");

@@ -39,61 +39,6 @@ using namespace std;
 
 namespace {
 
-void sort_working_column(CachedColumn &column) {
-  if (column.size() > 1) {
-    std::sort(column.begin(), column.end(), CubeComparator());
-  }
-}
-
-void normalize_column(CachedColumn &column) {
-  sort_working_column(column);
-  if (column.size() < 2) {
-    return;
-  }
-
-  size_t write = 0;
-  for (size_t read = 0; read < column.size();) {
-    size_t next = read + 1;
-    while (next < column.size() && column[next].index == column[read].index) {
-      ++next;
-    }
-    if (((next - read) & 1U) != 0U) {
-      column[write++] = column[read];
-    }
-    read = next;
-  }
-  column.resize(write);
-}
-
-void xor_sorted_columns(CachedColumn &column, const CachedColumn &addon,
-                        CachedColumn &scratch) {
-  scratch.clear();
-  scratch.reserve(column.size() + addon.size());
-
-  CubeComparator less;
-  size_t i = 0;
-  size_t j = 0;
-  while (i < column.size() && j < addon.size()) {
-    if (column[i].index == addon[j].index) {
-      ++i;
-      ++j;
-    } else if (less(column[i], addon[j])) {
-      scratch.push_back(column[i++]);
-    } else {
-      scratch.push_back(addon[j++]);
-    }
-  }
-
-  while (i < column.size()) {
-    scratch.push_back(column[i++]);
-  }
-  while (j < addon.size()) {
-    scratch.push_back(addon[j++]);
-  }
-
-  column.swap(scratch);
-}
-
 // Two columns sorted in CubeComparator-descending order, without repeats,
 // summed into out.
 void xor_merge_descending(const Cube *a, const Cube *a_end, const Cube *b,
@@ -274,40 +219,18 @@ CachedColumn LazyColumn::reduced(CachedColumn &runs, CachedColumn &runs_tmp,
   return column;
 }
 
-// The two working-column representations differ only in how a column is
-// accumulated.  Overloads keep the reduction loop itself single-sourced while
-// the template still emits one specialised copy per representation, exactly as
-// the two hand-written loops used to.
 void column_add(LazyColumn &column, const CachedColumn &addon, CachedColumn &) {
   column.add_cached(addon);
 }
 
-void column_add(CachedColumn &column, const CachedColumn &addon,
-                CachedColumn &scratch) {
-  xor_sorted_columns(column, addon, scratch);
-}
-
-// A freshly enumerated coboundary still has duplicates; the sorted-vector
-// representation must normalise it first, the heap absorbs them on pop.
+// A freshly enumerated coboundary still has duplicates; the heap absorbs them
+// on pop.
 void column_add_fresh(LazyColumn &column, CachedColumn &batch, CachedColumn &) {
   column.add_fresh(batch);
 }
 
-void column_add_fresh(CachedColumn &column, CachedColumn &batch,
-                      CachedColumn &scratch) {
-  normalize_column(batch);
-  xor_sorted_columns(column, batch, scratch);
-}
-
-// The pivot stays in the column: the sorted vector's last cube, or held.
+// The pivot is held outside the heaps.
 Cube get_pivot(LazyColumn &column) { return column.pop_pivot(); }
-
-Cube get_pivot(CachedColumn &column) {
-  if (column.empty()) {
-    return Cube();
-  }
-  return column.back();
-}
 
 // Cache a column whose pivot is new.
 void add_cache(uint32_t i, LazyColumn &wc,
@@ -317,13 +240,6 @@ void add_cache(uint32_t i, LazyColumn &wc,
   // The cached columns wc reads stay in place: unordered_map does not move
   // its elements on rehash, and the bounded cache erases one only after this.
   recorded_wc.emplace(i, wc.reduced(runs, runs_tmp, ends, ends_tmp));
-}
-
-void add_cache(uint32_t i, CachedColumn &wc,
-               unordered_map<uint32_t, CachedColumn> &recorded_wc,
-               CachedColumn &, CachedColumn &, vector<size_t> &,
-               vector<size_t> &) {
-  recorded_wc.emplace(i, std::move(wc));
 }
 
 size_t suggested_cache_reserve(size_t column_count, uint32_t cache_size) {
@@ -374,10 +290,9 @@ ComputePairs::ComputePairs(DenseCubicalGrids *_dcg,
                          // where we skip dim=0)
 }
 
-// Standard left-to-right cohomology column reduction.  `Column` selects the
-// working-column representation: heaps reading cached columns in place
-// (LazyColumn), or a sorted vector XOR-merged in place.  Both instantiations
-// are emitted separately, so neither pays for the other.
+// Standard left-to-right cohomology column reduction, with the heap working
+// column (LazyColumn).  It stays a template instantiated once: improvements
+// to it were measured in that form, and its inlining is sensitive.
 template <typename Column>
 void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
                                   uint64_t &num_apparent_pairs) {
@@ -508,23 +423,21 @@ void ComputePairs::compute_pairs_main(vector<Cube> &ctr) {
   pivot_column_index->reset(dcg, dim + 1);
 
   uint64_t num_apparent_pairs = 0;
-  if (config->vector_working_column) {
-    reduce_columns<CachedColumn>(ctr, ctl_size, num_apparent_pairs);
-  } else {
-    reduce_columns<LazyColumn>(ctr, ctl_size, num_apparent_pairs);
-  }
+  reduce_columns<LazyColumn>(ctr, ctl_size, num_apparent_pairs);
 
   if (config->verbose) {
     cout << "# apparent pairs: " << num_apparent_pairs << endl;
-  }
-  if (config->explicit_clearing && pivot_column_index) {
-    pivot_column_index->compress_to_clearing_bits();
   }
 }
 
 // enumerate and sort columns for a new dimension
 void ComputePairs::assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim) {
   dim = _dim;
+  // The pivots of the previous dimension are needed only to skip their
+  // cells (clearing) from now on, which a bitset records in less memory.
+  if (pivot_column_index) {
+    pivot_column_index->compress_to_clearing_bits();
+  }
   ctr.clear();
   double birth;
   const uint8_t max_m = dcg->cell_type_count(dim);

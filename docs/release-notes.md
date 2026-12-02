@@ -12,6 +12,7 @@
   - Fix: `maxdim` of 256 or more (modulo 256) computed too few dimensions, for example only H₀ for `maxdim=256`; it is now bounded by the input's dimensions. A negative `maxdim`, which computed every dimension, raises `ValueError` (CLI: exits with an error).
   - CLI `--print` prints the pairs after the computation, in the order of the output file and with its input-array locations (`-1` outside the input). Previously they were printed while being computed, with internal grid coordinates (shifted with `--embedded` and `--top_dim`, `4294967295` for a missing destroyer); for 2D input, H₀ and H₁ lines could interleave, and dimensions later dropped were printed.
   - `compute_ph` raises `ValueError` for a `filtration` other than `"V"` or `"T"`; it used to compute the V-construction.
+  - Removed experimental CLI options `--vector-working-column` and `--explicit-clearing` / `--no-explicit-clearing`; the pivot table is always compressed before clearing, as it was by default.
   - CLI `--threshold` is checked as in Python: `nan` is an error, and `inf` means no threshold (values at `DBL_MAX` no longer enter, and essential deaths are `DBL_MAX` rather than `inf`).
   - One extension module, `cripser._cripser`, computes both constructions; `cripser.tcripser` and the top-level `tcripser` are now Python modules with the same `computePH`. A source tree built in place (`pip install -e .`, `setup.py build_ext --inplace`) keeps the old `cripser/tcripser*.so` (or `.pyd`), which Python imports in place of `cripser/tcripser.py`; delete it.
 - **v0.0.37**:

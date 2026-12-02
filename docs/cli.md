@@ -50,8 +50,6 @@ Advanced reduction settings:
 | `--algorithm link_find`, `-a ...` | H₀ method; `link_find` (union-find) is the only one. |
 | `--cache_size n`, `-c n` | Maximum cached reduced columns; default `2^31`. |
 | `--min_recursion_to_cache n`, `-mc n` | Minimum recursion count for caching; default 0. |
-| `--explicit-clearing` / `--no-explicit-clearing` | Enable / disable pivot-table compression before clearing; enabled by default. |
-| `--vector-working-column` | Experimental sorted-vector working columns for 4D H₁; disabled by default. |
 
 Measure workload-specific time and memory before changing advanced settings.
 `--threads 0` respects `CRIPSER_NUM_THREADS`, as in the [Python API](python-api.md#parallelism).
