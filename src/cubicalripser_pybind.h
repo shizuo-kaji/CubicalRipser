@@ -154,7 +154,7 @@ inline nb::object computePH(
     // frees it once the Python array has no remaining references.
     double *data_ptr = new double[static_cast<size_t>(p) * static_cast<size_t>(num_column)];
     for (int64_t i = 0; i < p; ++i) {
-        const int offset = static_cast<int>(i * num_column);
+        const size_t offset = static_cast<size_t>(i) * static_cast<size_t>(num_column);
         data_ptr[offset + 0] = writepairs[i].dim;
         data_ptr[offset + 1] = writepairs[i].birth;
         data_ptr[offset + 2] = writepairs[i].death;

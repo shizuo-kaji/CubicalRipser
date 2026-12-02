@@ -45,7 +45,7 @@ public:
 };
 
 inline UnionFind::UnionFind(DenseCubicalGrids* _dcg) {
-	uint64_t n = _dcg->ax * _dcg->ay * _dcg->az * _dcg->aw;
+	const uint64_t n = static_cast<uint64_t>(_dcg->ax) * _dcg->ay * _dcg->az * _dcg->aw;
 	if (n > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max())) {
 		throw std::length_error("UnionFind supports at most 2^32-1 vertices");
 	}

@@ -130,6 +130,6 @@ public:
   void compute_pairs_main(vector<Cube> &ctr);
   template <typename Column>
   void reduce_columns(vector<Cube> &ctr, size_t ctl_size,
-                      int &num_apparent_pairs);
+                      uint64_t &num_apparent_pairs);
   void assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim);
 };

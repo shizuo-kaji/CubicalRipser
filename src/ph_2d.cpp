@@ -23,6 +23,7 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -324,6 +325,11 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
     };
 
     const size_t nvert = static_cast<size_t>(VH) * VW;
+    // Edges (at most 2 per vertex), vertices and squares are numbered in 32
+    // bits, with the top two values reserved (INVALID_ID, OUTSIDE_FAR).
+    if (nvert > (static_cast<size_t>(INVALID_ID) - 2u) / 2u) {
+        throw std::length_error("input too large for the 1D/2D computation (at most 2^31 - 2 vertices)");
+    }
     std::vector<double> v_birth(nvert);
     if (one_dim) {
         for (uint32_t vx = 0; vx < VH; ++vx) {

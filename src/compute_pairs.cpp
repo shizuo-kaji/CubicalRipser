@@ -15,6 +15,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cfloat>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <queue>
 #include <stdexcept>
 #include <string>
@@ -379,7 +380,7 @@ ComputePairs::ComputePairs(DenseCubicalGrids *_dcg,
 // are emitted separately, so neither pays for the other.
 template <typename Column>
 void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
-                                  int &num_apparent_pairs) {
+                                  uint64_t &num_apparent_pairs) {
   std::vector<WritePairs> local_wp;
 
   CachedColumn batch_column;
@@ -490,6 +491,11 @@ void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
 
 void ComputePairs::compute_pairs_main(vector<Cube> &ctr) {
   auto ctl_size = ctr.size();
+  // Columns are numbered in 32 bits, with the top value marking an empty
+  // pivot-table slot.
+  if (ctl_size >= std::numeric_limits<uint32_t>::max()) {
+    throw std::length_error("too many cells to reduce (at most 2^32 - 2 per dimension)");
+  }
   if (config->verbose) {
     cout << "# columns to reduce: " << ctl_size << endl;
   }
@@ -499,7 +505,7 @@ void ComputePairs::compute_pairs_main(vector<Cube> &ctr) {
   }
   pivot_column_index->reset(dcg, dim + 1);
 
-  int num_apparent_pairs = 0;
+  uint64_t num_apparent_pairs = 0;
   if (config->vector_working_column) {
     reduce_columns<CachedColumn>(ctr, ctl_size, num_apparent_pairs);
   } else {
