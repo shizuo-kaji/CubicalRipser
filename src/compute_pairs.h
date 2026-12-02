@@ -20,17 +20,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <unordered_map>
 #include <vector>
 
-// #define GOOGLE_HASH
-
-#ifdef GOOGLE_HASH
-#include "sparsehash/dense_hash_map"
-#endif
-
 #include <memory>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 using namespace std;
 

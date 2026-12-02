@@ -1,5 +1,5 @@
-cmake_minimum_required(VERSION 3.15)  # Updated to a more recent version for better feature support
-cmake_policy(SET CMP0028 NEW)
+# 3.26 for the SABIModule component of FindPython.
+cmake_minimum_required(VERSION 3.26)
 
 # Project settings
 project(cripser LANGUAGES CXX)
@@ -8,10 +8,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-if(MSVC)
-    add_compile_options(/O2 /EHsc)
-else()
-    add_compile_options(-O3)
+# Optimised unless another build type is given (setup.py passes Release or
+# Debug; multi-config generators choose at build time).
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
 # nanobind requires CMake's unified `Python` package (not legacy `Python3`)
@@ -49,18 +49,9 @@ add_library(mylib STATIC
     src/zigzag_runs.cpp
 )
 
-# OpenMP
-find_package(OpenMP)
-if(OpenMP_CXX_FOUND AND NOT APPLE)
-    message(STATUS "OpenMP found, enabling multithreading.")
-    add_compile_options(${OpenMP_CXX_FLAGS})
-    if(TARGET OpenMP::OpenMP_CXX)
-        target_link_libraries(mylib PUBLIC OpenMP::OpenMP_CXX)
-    endif()
-else()
-    set(OpenMP FALSE)
-    message(STATUS "OpenMP not found, compiling sequentially.")
-endif()
+# The computation uses std::thread (parallel.h, ph_2d.cpp).
+find_package(Threads REQUIRED)
+target_link_libraries(mylib PUBLIC Threads::Threads)
 
 # Python module using nanobind, for both constructions. STABLE_ABI lets a
 # single wheel built on Python ≥3.12 cover all newer CPython versions

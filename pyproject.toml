@@ -19,7 +19,7 @@ dependencies = ["numpy"]
 requires = [
   "setuptools>=69",
   "wheel",
-  "cmake>=3.21",
+  "cmake>=3.26",
   "ninja>=1.11",
   "nanobind>=2.0",
 ]

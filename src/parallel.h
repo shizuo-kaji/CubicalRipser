@@ -13,10 +13,9 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #pragma once
 
-// std::thread rather than OpenMP: CMakeLists.txt disables OpenMP on Apple
-// platforms outright, and mixing another libomp into a Python process that has
-// already loaded one (via numpy/torch) is a known source of crashes.  ph_2d.cpp
-// already uses std::thread for the H0/H1 split.
+// std::thread rather than OpenMP: mixing another libomp into a Python process
+// that has already loaded one (via numpy/torch) is a known source of crashes.
+// ph_2d.cpp uses std::thread for the H0/H1 split too.
 
 #include <algorithm>
 #include <cstddef>

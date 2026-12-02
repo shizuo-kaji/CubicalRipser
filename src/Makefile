@@ -23,13 +23,13 @@ endif
 ARCHFLAGS   = $(addprefix -arch ,$(ARCHS))
 
 # Base compile flags
-CXXFLAGS    = $(OPTFLAGS) $(WARNFLAGS) -std=$(CXXSTD) $(ARCHFLAGS)
+CXXFLAGS    = $(OPTFLAGS) $(WARNFLAGS) -std=$(CXXSTD) $(ARCHFLAGS) -pthread
 
 # Enable automatic dependency generation
 DEPFLAGS    = -MMD -MP
 
 # Linker flags (extend if needed, e.g. -L/path -lfoo)
-LDFLAGS     = $(ARCHFLAGS)
+LDFLAGS     = $(ARCHFLAGS) -pthread
 
 TARGET1     = cubicalripser
 TARGET2     = tcubicalripser
