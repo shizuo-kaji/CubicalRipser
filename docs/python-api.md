@@ -42,8 +42,8 @@ cripser.compute_ph(
 | `filtration` | `"V"` (default) or `"T"`; see [constructions](concepts.md#v-and-t-constructions). |
 | `maxdim` | Highest homology dimension to compute; bounded by the number of axes minus one, or by the number of axes when every axis is periodic. |
 | `top_dim` | Compute only the top dimension, by Alexander duality; see the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
-| `embedded` | Compute with the embedded Alexander-dual convention; changes signs and coordinate interpretation. |
-| `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). Cannot be combined with `embedded` or `top_dim`. |
+| `embedded` | Compute with the embedded Alexander-dual convention; changes signs and coordinate interpretation. Periodic axes are not padded. |
+| `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). |
 | `location` | Compatibility argument. The current Python binding always returns coordinate columns, even with `"none"`. |
 | `representatives` | If true, return `(pairs, cycles)`; incompatible with `top_dim=True`. |
 | `n_threads` | 1 for sequential execution, 0 for automatic selection, or a positive worker count. |
@@ -56,10 +56,10 @@ cripser.compute_ph(
 - Both C- and Fortran-contiguous arrays are supported. Conversion of dtype or
   noncontiguous views may allocate a copy; account for this with large volumes.
 - For 3D/4D input, 2D input with `top_dim=True` or `representatives=True`, and
-  1D/2D input with periodic axes, each axis must be at most **32760**. These
+  1D input with a periodic axis, each axis must be at most **32760**. These
   paths use packed 15-bit coordinates and reject larger axes with `ValueError`.
-- Plain 1D/2D computations use wider coordinate encoding and do not have that
-  axis limit.
+- Other 1D/2D computations, including 2D input with periodic axes, use wider
+  coordinate encoding and do not have that axis limit.
 - A scalar time series is a 1D array. RGB channels, batches, and time axes are
   not inferred: every array axis is treated as a cubical-complex direction.
   Convert color images to scalar values and process independent samples separately.

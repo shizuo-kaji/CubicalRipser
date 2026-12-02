@@ -81,8 +81,9 @@ def compute_ph(
       computed on a torus; a sequence of booleans, one per axis, does so along
       the selected axes only. A periodic axis needs length at least 2. When
       every axis is periodic, ``maxdim`` can reach ``arr.ndim`` (the top class
-      of the torus); otherwise it is capped at ``arr.ndim - 1``. It cannot be
-      combined with ``embedded`` or ``top_dim``
+      of the torus); otherwise it is capped at ``arr.ndim - 1``. With
+      ``embedded``, only the axes that are not periodic are padded; ``top_dim``
+      uses the duality of the torus
     - representatives: if ``True``, also return F₂ homology-cycle
       representatives aligned with the rows of the persistence table; it
       cannot be combined with ``top_dim=True``

@@ -261,9 +261,10 @@ public:
 	// 15-bit Cube encoding.  Mirrors the guards in compute_PH_2d() and its
 	// callers.  `representatives` forces the generic path as well, since
 	// compute_homology_representatives() builds Cubes for every cell, and so
-	// does a periodic grid, whose H_1 the planar path cannot compute.
+	// does 1D input with a periodic axis, which the planar path leaves to it.
 	bool usesPlanarFastPath() const {
-		return dim <= 2 && az == 1 && aw == 1 && config->periodic == 0 &&
+		return dim <= 2 && az == 1 && aw == 1 &&
+		       (config->periodic == 0 || dim == 2) &&
 		       config->method == LINKFIND && !config->representatives;
 	}
 
@@ -307,7 +308,7 @@ public:
 		const double sgn = embedded ? -1 : 1;
         const bool use_planar_fastpath_storage =
             !embedded &&
-            config->periodic == 0 &&
+            (config->periodic == 0 || dim == 2) &&
             config->method == LINKFIND &&
             !config->representatives &&
             dim <= 2 &&
@@ -341,8 +342,9 @@ public:
         }
 		// Padded copy: an outer layer at the threshold on every axis and, when
 		// embedded, an inner layer at -DBL_MAX on x, y and the other axes of
-		// length > 1.  Inputs with fewer than 4 axes have no w padding.  Values
-		// at or above the threshold become the threshold: cells never entering.
+		// length > 1, except periodic axes.  Inputs with fewer than 4 axes have
+		// no w padding.  Values at or above the threshold become the threshold:
+		// cells never entering.
 		const bool four_d = dim == 4;
 		const uint32_t n[4] = {ax, ay, az, aw};
 		uint32_t lo[4];   // index of the first input value on each axis
@@ -352,7 +354,7 @@ public:
 				lo[a] = 0;
 				size[a] = 1;
 			} else {
-				lo[a] = (embedded && (a < 2 || n[a] > 1)) ? 2 : 1;
+				lo[a] = (embedded && !periodic(a) && (a < 2 || n[a] > 1)) ? 2 : 1;
 				size[a] = n[a] + 2 * lo[a];
 			}
 		}

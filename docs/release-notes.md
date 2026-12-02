@@ -5,7 +5,7 @@
 - v0.0.38**:
   - Faster 3D and 4D computations: about 15–25% less time for 3D input and about 40–55% less for 4D input, with slightly less memory.
   - New `threshold` argument of `compute_ph` and `computePH`, the counterpart of the CLI `--threshold`: only cells with filtration value below it are computed. Previously the Python API had no threshold.
-  - New `periodic` argument of `compute_ph`, `computePH` and `compute_ph_torch`, and CLI option `--periodic`: [computation on a torus](concepts.md#periodic-boundaries), with the two ends of every axis (or, in Python, of selected axes) identified. When every axis is periodic, `maxdim` can reach the number of axes.
+  - New `periodic` argument of `compute_ph`, `computePH` and `compute_ph_torch`, and CLI option `--periodic`: [computation on a torus](concepts.md#periodic-boundaries), with the two ends of every axis (or, in Python, of selected axes) identified. When every axis is periodic, `maxdim` can reach the number of axes. `top_dim` computes the top dimension by the duality of the torus, and `embedded` pads only the axes that are not periodic.
   - Fix: under the V-construction, 2D input of shape `(1, n)` or `(n, 1)` reported every pixel as an essential H₀ class, and `representatives=True` raised `RuntimeError`. It now gives the pairs of the same values as 1D input.
 - **v0.0.37**:
   - New `compute_zigzag` for [zigzag persistence](zigzag.md) of sequences of binary masks (V/T constructions, intersection or union connections).

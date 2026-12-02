@@ -4,8 +4,8 @@ Along a periodic axis the two ends of the array are adjacent.  The results are
 compared with GUDHI's PeriodicCubicalComplex when it is installed, and checked
 against properties that need no other library: the Betti numbers of the
 torus, invariance under cyclic shifts, the values at the creator and
-destroyer voxels, the memory layout, the threshold, and closed representative
-cycles.
+destroyer voxels, the memory layout, the threshold, closed representative
+cycles, and duality (top_dim, and the embedded other construction).
 """
 
 import itertools
@@ -105,6 +105,38 @@ def test_matches_gudhi(filtration, levels, shape):
         table = compute_ph(arr, filtration=filtration, maxdim=maxdim, periodic=periodic)
         expected = _gudhi_diagrams(gd, arr, filtration, periodic, maxdim)
         _assert_same_diagrams(_diagrams(table, maxdim), expected)
+
+
+@pytest.mark.parametrize("filtration", FILTRATIONS)
+@pytest.mark.parametrize("levels", [None, 3])
+@pytest.mark.parametrize(
+    "shape, periodic",
+    [
+        ((1, 9), (False, True)),  # a circle (V) or a ring of pixels (T)
+        ((9, 1), (True, False)),
+        ((2, 33000), (True, True)),  # longer than the 15-bit cell encoding
+        ((33000, 2), (True, False)),
+    ],
+)
+def test_strips_and_long_axes_match_gudhi(filtration, levels, shape, periodic):
+    gd = pytest.importorskip("gudhi", reason="GUDHI is required for this comparison")
+    arr = datasets.uniform_noise(shape, levels=levels, seed=16)
+    maxdim = 2 if all(periodic) else 1
+    table = compute_ph(arr, filtration=filtration, maxdim=maxdim, periodic=periodic)
+    expected = _gudhi_diagrams(gd, arr, filtration, periodic, maxdim)
+    _assert_same_diagrams(_diagrams(table, maxdim), expected)
+
+
+@pytest.mark.parametrize("filtration", FILTRATIONS)
+def test_only_1d_periodic_input_has_the_axis_limit(filtration):
+    # 2D input is computed by the dedicated 2D algorithm, which is not bound
+    # by the 15-bit cell encoding; 1D input by the general algorithm.
+    arr = datasets.uniform_noise((2, 33000), seed=17)
+    table = compute_ph(arr, filtration=filtration, maxdim=2, periodic=True)
+    essential = [int(np.sum((table[:, 0] == k) & np.isinf(table[:, 2]))) for k in range(3)]
+    assert essential == [1, 2, 1]
+    with pytest.raises(ValueError, match="32760"):
+        compute_ph(arr[0], filtration=filtration, periodic=True)
 
 
 @pytest.mark.parametrize("filtration", FILTRATIONS)
@@ -224,11 +256,73 @@ def test_representatives_are_closed_cycles_on_the_torus(filtration, shape):
     assert len(top) == 1 and len(top[0]) == arr.size
 
 
+def _rows(table):
+    return sorted(map(tuple, table[:, :3]))
+
+
+@pytest.mark.parametrize("filtration", FILTRATIONS)
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("levels", [None, 3])
+@pytest.mark.parametrize("shape", [(6, 7), (2, 5), (5, 4, 6), (2, 3, 2), (3, 3, 2, 3)])
+def test_top_dim_equals_the_top_dimension(filtration, embedded, levels, shape):
+    # top_dim computes dimension d - 1 by duality, on the torus that the
+    # periodic axes form (times the other axes).
+    rng = np.random.default_rng(13)
+    d = len(shape)
+    for periodic in itertools.product([False, True], repeat=d):
+        if not any(periodic):
+            continue
+        arr = datasets.uniform_noise(shape, levels=levels, seed=rng)
+        for threshold in (None, 0.5 if levels is None else 1.0):
+            kwargs = dict(
+                filtration=filtration, periodic=periodic, embedded=embedded, threshold=threshold
+            )
+            full = compute_ph(arr, maxdim=d, **kwargs)
+            top = compute_ph(arr, top_dim=True, **kwargs)
+            assert _rows(top) == _rows(full[full[:, 0] == d - 1]), (periodic, threshold)
+
+
+@pytest.mark.parametrize("filtration", FILTRATIONS)
+@pytest.mark.parametrize("levels", [None, 4])
+@pytest.mark.parametrize("shape", [(9, 8), (2, 6), (5, 6, 4), (3, 4, 3, 3)])
+def test_top_dim_creator_and_destroyer_hold_the_birth_and_death(filtration, levels, shape):
+    arr = datasets.uniform_noise(shape, levels=levels, seed=14)
+    for periodic in (True, [True] + [False] * (arr.ndim - 1)):
+        table = compute_ph(arr, filtration=filtration, top_dim=True, periodic=periodic)
+        creator, destroyer = _coords(table, arr.ndim)
+        np.testing.assert_array_equal(arr[tuple(creator.T)], table[:, 1])
+        finite = np.isfinite(table[:, 2])
+        np.testing.assert_array_equal(arr[tuple(destroyer[finite].T)], table[finite, 2])
+        assert np.all(destroyer[~finite] == -1)
+
+
+@pytest.mark.parametrize("filtration", FILTRATIONS)
+@pytest.mark.parametrize("levels", [None, 4])
+@pytest.mark.parametrize("shape", [(6, 7), (2, 5), (5, 4, 6), (3, 3, 2, 3)])
+def test_finite_intervals_are_dual(filtration, levels, shape):
+    # The finite intervals of one construction in dimension k are those of the
+    # other construction, embedded, in dimension d - 1 - k, with (birth, death)
+    # mapped to (-death, -birth).  The embedding pads only the axes that are
+    # not periodic; classes born in it (at -DBL_MAX) have no counterpart.
+    rng = np.random.default_rng(15)
+    d = len(shape)
+    other = "T" if filtration == "V" else "V"
+    for periodic in itertools.product([False, True], repeat=d):
+        if not any(periodic):
+            continue
+        arr = datasets.uniform_noise(shape, levels=levels, seed=rng)
+        primal = compute_ph(arr, filtration=filtration, maxdim=d, periodic=periodic)
+        dual = compute_ph(arr, filtration=other, maxdim=d, periodic=periodic, embedded=True)
+        for k in range(d):
+            x = primal[(primal[:, 0] == k) & np.isfinite(primal[:, 2])][:, 1:3]
+            keep = (dual[:, 0] == d - 1 - k) & np.isfinite(dual[:, 2]) & (dual[:, 1] > -1e300)
+            y = -dual[keep][:, [2, 1]]
+            assert sorted(map(tuple, x)) == sorted(map(tuple, y)), (periodic, k)
+
+
 @pytest.mark.parametrize(
     "kwargs, error",
     [
-        ({"periodic": True, "embedded": True}, ValueError),
-        ({"periodic": True, "top_dim": True}, ValueError),
         ({"periodic": [True, False, True]}, ValueError),
         ({"periodic": "yes"}, TypeError),
     ],
@@ -273,16 +367,20 @@ PROGRAMS = {"V": CLI_DIR / "cubicalripser", "T": CLI_DIR / "tcubicalripser"}
 )
 @pytest.mark.parametrize("filtration", FILTRATIONS)
 @pytest.mark.parametrize("shape", [(12,), (7, 8), (5, 4, 6), (3, 4, 3, 3)])
-def test_cli_periodic_matches_python(tmp_path, filtration, shape):
+@pytest.mark.parametrize("options", [[], ["--top_dim"], ["--embedded"]])
+def test_cli_periodic_matches_python(tmp_path, filtration, shape, options):
     arr = datasets.uniform_noise(shape, levels=5, seed=12)
     src = tmp_path / "input.npy"
     out = tmp_path / "output.csv"
     np.save(src, arr)
     subprocess.run(
-        [str(PROGRAMS[filtration]), "--periodic", "--maxdim", "4", "--output", str(out), str(src)],
+        [str(PROGRAMS[filtration]), "--periodic", *options, "--maxdim", "4",
+         "--output", str(out), str(src)],
         check=True,
         capture_output=True,
     )
     table = np.loadtxt(out, delimiter=",", ndmin=2)
     fn = cripser.computePH if filtration == "V" else cripser.computePH_T
-    np.testing.assert_array_equal(table, fn(arr, maxdim=4, periodic=True))
+    expected = fn(arr, maxdim=4, periodic=True, top_dim="--top_dim" in options,
+                  embedded="--embedded" in options)
+    np.testing.assert_array_equal(table, expected)

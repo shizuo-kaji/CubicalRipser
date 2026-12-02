@@ -77,7 +77,8 @@ correspond to the H₀ classes of the other construction with the embedding
 flipped, with `(birth, death)` mapped to `(-death, -birth)`. These are computed
 by union-find, which takes less time and memory than the ordinary computation.
 An input with an axis of length 1 is computed in full and the top dimension
-kept.
+kept. With [periodic boundaries](#periodic-boundaries), the same union-find
+computes the top dimension by the duality of the torus.
 
 Creator and destroyer locations follow the conventions below, but with tied
 values they can differ from those of the ordinary computation. `top_dim`
@@ -111,18 +112,32 @@ input, `maxdim=4` for 4D input); otherwise it is bounded by `d - 1`. A
 cylinder or another product with a non-periodic axis has no H_d.
 
 Creator and destroyer locations index the input array, as described below. A
-periodic axis needs length at least 2, and periodic boundaries cannot be
-combined with `embedded` or `top_dim`, which rely on Alexander duality in the
-sphere. Representative cycles are available; a cell anchored at the last
-index of a periodic axis and spanning it reaches index 0.
+periodic axis needs length at least 2. Representative cycles are available; a
+cell anchored at the last index of a periodic axis and spanning it reaches
+index 0.
 
-1D and 2D input with a periodic axis is computed by the general algorithm used
-for 3D and 4D input, which takes longer than the dedicated 1D/2D algorithm
-(about 2.5 times for a 2000 × 2000 random image) and limits each axis to 32760.
-Essential classes in dimension 1 and above also lengthen the cohomology
+With `embedded=True`, only the axes that are not periodic get the embedding's
+boundary layer. The two constructions are then dual as in
+[Alexander duality](#alexander-duality), with the torus formed by the periodic
+axes in place of the sphere: the finite intervals of one construction in
+dimension `k` are those of the other construction, embedded, in dimension
+`d - 1 - k`, with `(birth, death)` mapped to `(-death, -birth)`. Essential
+classes do not correspond in this way. `top_dim=True` uses the duality to
+compute dimension `d - 1` by union-find. With every axis periodic, the `d`
+essential classes of that dimension are born, in reverse, where the cycles of
+the other construction first wind around one more independent direction of
+the torus (counted over F₂); the union-find tracks the winding of its cycles
+for this.
+
+2D input with a periodic axis is computed by the dedicated 2D algorithm, which
+computes H₁ by the same duality; it takes about 10% longer than without
+periodic axes. 1D input with a periodic axis is computed by the general
+algorithm used for 3D and 4D input, which limits each axis to 32760. In 3D and
+4D, essential classes in dimension 1 and above lengthen the cohomology
 reduction: for a 100³ random volume with every axis periodic, the computation
 takes about 1.7 times as long as without periodic axes, and for a 28⁴ random
-array about 6.5 times as long, with 4.4 times the memory.
+array about 6.5 times as long, with 4.4 times the memory. `top_dim=True` is
+not affected by this.
 
 ## Creator and destroyer cells
 
