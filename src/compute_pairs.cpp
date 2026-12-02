@@ -414,7 +414,7 @@ void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
     bool found_apparent_pair = false;
     int num_recurse = 0;
 
-    for (int k = 0; k < config->maxiter; ++k) {
+    for (;;) { // until the column is cleared or gets a new pivot
       bool cache_hit = false;
       if (i != j && !j_emergent) {
         auto findWc = recorded_wc.find(j);
