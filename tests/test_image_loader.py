@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from cripser.image_loader import (
     detect_format,
@@ -25,8 +26,20 @@ def test_dipha_roundtrip_no_transpose(tmp_path):
     arr = np.arange(12, dtype=np.float64).reshape(3, 4)
     fn = tmp_path / "arr.complex"
     save_dipha_complex(arr, fn, transpose_for_dipha=False)
-    out = load_dipha_complex(fn)
+    out = load_dipha_complex(fn, transpose_to_numpy=False)
     np.testing.assert_array_equal(out, arr)
+
+
+@pytest.mark.parametrize("shape", [(5,), (3, 4), (2, 3, 4), (2, 3, 4, 5)])
+def test_dipha_default_axis_order(tmp_path, shape):
+    # The file holds the values with axis 0 fastest, as the CLI reads them.
+    arr = np.arange(np.prod(shape), dtype=np.float64).reshape(shape)
+    fn = tmp_path / "arr.complex"
+    save_image(arr, fn)
+    payload = np.frombuffer(fn.read_bytes()[8 * (4 + len(shape)):], dtype=np.float64)
+    np.testing.assert_array_equal(payload, arr.ravel(order="F"))
+    np.testing.assert_array_equal(load_image(fn), arr)
+    np.testing.assert_array_equal(load_dipha_complex(fn), arr)
 
 
 def test_dipha_roundtrip_with_dipha_transpose(tmp_path):

@@ -36,9 +36,12 @@ filtration threshold, while `load_perseus` replaces it with 0 by default
 (configurable through `replace_minus_one_with`). Use `.npy` when `-1` is an
 ordinary filtration value or when exact round trips are required.
 
-DIPHA helpers are `cripser.load_dipha_complex` and
-`cripser.save_dipha_complex`. Inspect their transpose options when exchanging
-arrays with another tool; check shapes and axis order as well as barcode values.
+DIPHA `.complex` files store the axis lengths and then the values with the
+first axis varying fastest, as the CLI reads them. `cripser.load_dipha_complex`
+and `cripser.save_dipha_complex` (used by `load_image` and `save_image`)
+convert between this order and NumPy's; `transpose_to_numpy=False` and
+`transpose_for_dipha=False` read and write the values in NumPy's C order
+instead.
 
 Format references: [Perseus](http://people.maths.ox.ac.uk/nanda/perseus/) and
 [DIPHA](https://github.com/DIPHA/dipha#file-formats).

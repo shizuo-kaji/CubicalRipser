@@ -71,8 +71,13 @@ def _perseus_expected_size(shape: Sequence[int]) -> int:
     return size
 
 
-def load_dipha_complex(path: PathLike, *, transpose_to_numpy: bool = False) -> np.ndarray:
-    """Load a DIPHA `.complex` file into a NumPy array."""
+def load_dipha_complex(path: PathLike, *, transpose_to_numpy: bool = True) -> np.ndarray:
+    """Load a DIPHA `.complex` file into a NumPy array.
+
+    The file stores the values with axis 0 varying fastest, as the CLI reads
+    them. With ``transpose_to_numpy=False``, the values are instead read in
+    NumPy's C order, with the last axis fastest.
+    """
     data = Path(path).read_bytes()
     magic, data_type, size, dimensions = struct.unpack_from("qqqq", data, 0)
     if magic != _DIPHA_MAGIC:
@@ -82,19 +87,8 @@ def load_dipha_complex(path: PathLike, *, transpose_to_numpy: bool = False) -> n
 
     offset = 8 * 4
     shape = struct.unpack_from("q" * dimensions, data, offset)
-    values = np.array(struct.unpack_from("d" * size, data, offset + 8 * dimensions), dtype=np.float64)
-    if not transpose_to_numpy:
-        return values.reshape(shape)
-
-    if dimensions == 3:
-        perm = (2, 1, 0)
-    elif dimensions == 2:
-        perm = (1, 0)
-    else:
-        return values.reshape(shape)
-
-    transposed_shape = tuple(shape[i] for i in perm)
-    return values.reshape(transposed_shape).transpose(np.argsort(perm))
+    values = np.frombuffer(data, dtype=np.float64, count=size, offset=offset + 8 * dimensions)
+    return np.ascontiguousarray(values.reshape(shape, order="F" if transpose_to_numpy else "C"))
 
 
 def save_dipha_complex(
@@ -103,23 +97,21 @@ def save_dipha_complex(
     *,
     transpose_for_dipha: bool = True,
 ) -> None:
-    """Save an array as DIPHA `.complex`."""
+    """Save an array as DIPHA `.complex`.
+
+    The values are written with axis 0 varying fastest, as the CLI and
+    :func:`load_dipha_complex` read them. With ``transpose_for_dipha=False``,
+    they are written in NumPy's C order instead.
+    """
     data = np.asarray(arr, dtype=np.float64)
     shape = data.shape
     size = int(np.prod(shape))
     dimensions = len(shape)
 
-    payload = data
-    if transpose_for_dipha:
-        if dimensions == 3:
-            payload = data.transpose((2, 1, 0))
-        elif dimensions == 2:
-            payload = data.transpose((1, 0))
-
     with Path(path).open("wb") as f:
         f.write(struct.pack("qqqq", _DIPHA_MAGIC, _DIPHA_COMPLEX_TYPE, size, dimensions))
         f.write(struct.pack("q" * dimensions, *shape))
-        f.write(struct.pack("d" * size, *payload.ravel()))
+        f.write(data.tobytes(order="F" if transpose_for_dipha else "C"))
 
 
 def load_perseus(path: PathLike, *, replace_minus_one_with: float = 0.0) -> np.ndarray:
