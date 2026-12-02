@@ -99,6 +99,9 @@ def compute_ph(
       the F₂ cycle for ``pairs[i]``; every cell is ``[x, y, z, cell_type]``
       (or ``[x, y, z, w, cell_type]`` in 4D).
     """
+    filt = filtration.upper()
+    if filt not in {"V", "T"}:
+        raise ValueError(f"filtration must be 'V' or 'T', got {filtration!r}")
     arr = np.asarray(arr)
     if arr.ndim < 1 or arr.ndim > 4:
         raise ValueError("Expected a 1D-4D array")
@@ -119,7 +122,7 @@ def compute_ph(
     )
     if threshold is not None:
         kwargs["threshold"] = float(threshold)
-    if filtration.upper() == "T":
+    if filt == "T":
         out = computePH_T(arr, **kwargs)
     else:
         out = computePH(arr, **kwargs)

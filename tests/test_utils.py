@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from cripser import (
     compute_ph,
@@ -78,3 +79,10 @@ def test_group_by_dim_accepts_4d_output():
     groups = group_by_dim(ph)
     assert [len(g) for g in groups] == [1, 0, 0, 1]
     assert all(g.shape[1] == 11 for g in groups)
+
+
+def test_compute_ph_checks_the_filtration():
+    arr = np.random.default_rng(0).random((5, 6))
+    np.testing.assert_array_equal(compute_ph(arr, filtration="t"), compute_ph(arr, filtration="T"))
+    with pytest.raises(ValueError, match="filtration must be"):
+        compute_ph(arr, filtration="X")
