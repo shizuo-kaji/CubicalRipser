@@ -12,7 +12,6 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 
-#include <iostream>
 #include <algorithm>
 #include <cfloat>
 #include <vector>
@@ -21,7 +20,6 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <type_traits>
 #include "cube.h"
 #include "dense_cubical_grids.h"
-#include "coboundary_enumerator.h"
 #include "cubical_cells.h"
 #include "union_find.h"
 #include "radix_sort.h"
@@ -160,12 +158,10 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
 
         u = dset.find(uind);
         v = dset.find(vind);
-        //cout << "u: " << uind << ", v: " << vind << endl;
 
         if (u != v) {  // If u and v are not already connected
             double birth;
             uint64_t birth_ind, death_ind;
-            //cout << dset.birthtime[u] << ", " << dset.birthtime[v] << endl;
             // Determine which component is younger and will be merged
             if (dset.birthtime[u] >= dset.birthtime[v]) {
                 birth = dset.birthtime[u];
@@ -188,7 +184,6 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
             double death = e->birth;
             dset.link(u, v);  // Union the sets
             ++merges;
-            //cout << "Pair found: [" << birth << ", " << death << ") from indices " << birth_ind << " to " << death_ind << endl;
 
             // Record the birth-death pair if they are not equal
             if (birth != death) {
@@ -243,7 +238,5 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
         auto new_end = std::remove_if(ctr.begin(), ctr.end(), [](const Cube& e) { return e.index == NONE; });
         ctr.erase(new_end, ctr.end());
         // No need to sort again since ctr was already sorted
-		//	cout << ctr.size() << endl;
-		//	std::sort(ctr.begin(), ctr.end(), CubeComparator()); // we can skip sorting as it is already sorted
 	}
 }

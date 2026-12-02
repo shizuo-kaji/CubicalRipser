@@ -50,7 +50,6 @@ private:
   uint32_t ax{0};
   uint32_t ay{0};
   uint32_t az{0};
-  uint32_t aw{0};
   uint8_t mask_count{0};
   uint8_t cell_dim{std::numeric_limits<uint8_t>::max()};
 
@@ -79,7 +78,7 @@ public:
   void deactivate() {
     slots.clear();
     clearing_bits.clear();
-    ax = ay = az = aw = 0;
+    ax = ay = az = 0;
     mask_count = 0;
     cell_dim = std::numeric_limits<uint8_t>::max();
   }

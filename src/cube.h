@@ -13,7 +13,6 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #pragma once
 #include <cstdint>
-#include <iostream>
 
 constexpr uint64_t NONE = 0xffffffffffffffff;
 
@@ -55,18 +54,6 @@ public:
     uint32_t z() const { return (index >> 30) & 0x7fff; }
     uint32_t w() const { return (index >> 45) & 0x7fff; }
     uint8_t m() const { return (index >> 60) & 0xf; }
-
-    // Copy method
-    void copyCube(const Cube& other) {
-        birth = other.birth;
-        index = other.index;
-    }
-
-    // Print method
-    void print() const {
-        std::cout << "Cube(birth: " << birth << ", x: " << x() << ", y: " << y()
-                  << ", z: " << z() << ", w: " << w() << ", m: " << static_cast<int>(m()) << ")\n";
-    }
 
     // Equality operator
     bool operator==(const Cube& rhs) const {

@@ -17,7 +17,6 @@ with this program. If not, see <http://www.gnu.org/licenses/>.
 #include <unordered_map>
 #include <string>
 #include <cstdint>
-#include <cassert>
 #include <chrono>
 #include <stdexcept>
 #include <memory>

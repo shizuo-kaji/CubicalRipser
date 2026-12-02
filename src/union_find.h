@@ -51,7 +51,6 @@ inline UnionFind::UnionFind(DenseCubicalGrids* _dcg) {
 	}
 	parent.resize(static_cast<size_t>(n));
 	birthtime.resize(static_cast<size_t>(n));
-	//cout << n << " vertices" << endl;
 
 	uint32_t i=0;
 	const double threshold = _dcg->threshold;

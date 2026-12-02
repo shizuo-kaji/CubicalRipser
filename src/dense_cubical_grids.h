@@ -32,7 +32,6 @@ template<typename T>
 class NDArray {
 private:
     std::vector<T> data_;
-    std::vector<size_t> dimensions_;
     std::vector<size_t> strides_;
 
 public:
@@ -40,33 +39,16 @@ public:
     T *data() { return data_.data(); }
     size_t stride(size_t i) const { return strides_[i]; }
 
-    NDArray(std::initializer_list<size_t> dims) : dimensions_(dims) {
+    NDArray(std::initializer_list<size_t> dims) {
         size_t total_size = 1;
         strides_.resize(dims.size());
 
         // Calculate strides (row-major order)
         for (int i = dims.size() - 1; i >= 0; --i) {
             strides_[i] = total_size;
-            total_size *= dimensions_[i];
+            total_size *= dims.begin()[i];
         }
         data_.resize(total_size);
-    }
-
-    // Fixed-arity indexing used by union-find and the planar path.
-    T& operator()(size_t i, size_t j, size_t k) {
-        return data_[i * strides_[0] + j * strides_[1] + k * strides_[2]];
-    }
-
-    const T& operator()(size_t i, size_t j, size_t k) const {
-        return data_[i * strides_[0] + j * strides_[1] + k * strides_[2]];
-    }
-
-    T& operator()(size_t i, size_t j, size_t k, size_t l) {
-        return data_[i * strides_[0] + j * strides_[1] + k * strides_[2] + l * strides_[3]];
-    }
-
-    const T& operator()(size_t i, size_t j, size_t k, size_t l) const {
-        return data_[i * strides_[0] + j * strides_[1] + k * strides_[2] + l * strides_[3]];
     }
 
     template<typename... Indices>
@@ -97,7 +79,7 @@ public:
 	uint8_t dim;
 	uint32_t img_x, img_y, img_z, img_w;
 	uint32_t ax, ay, az, aw;
-    uint32_t axy, axyz, ayz, azw, axw, ayw;
+    uint32_t axy, axyz;
 	std::unique_ptr<NDArray<double>> dense;
     std::vector<double> planar_fastpath_dense;
 
@@ -249,10 +231,6 @@ public:
 			if(!periodic(1)) ay++;
 		}
 		axy = ax * ay;
-		ayz = ay * az;
-		azw = az * aw;
-		axw = ax * aw;
-		ayw = ay * aw;
 		axyz = ax * ay * az;
 	}
 

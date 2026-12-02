@@ -252,7 +252,6 @@ void DensePivotTable::reset(DenseCubicalGrids *dcg, uint8_t target_dim) {
   ax = dcg->ax;
   ay = dcg->ay;
   az = dcg->az;
-  aw = dcg->aw;
   cell_dim = target_dim;
   mask_count = dcg->cell_type_count(target_dim);
   if (mask_count == 0) {
@@ -261,7 +260,7 @@ void DensePivotTable::reset(DenseCubicalGrids *dcg, uint8_t target_dim) {
   }
   const size_t total_slots =
       static_cast<size_t>(ax) * static_cast<size_t>(ay) *
-      static_cast<size_t>(az) * static_cast<size_t>(aw) *
+      static_cast<size_t>(az) * static_cast<size_t>(dcg->aw) *
       static_cast<size_t>(mask_count);
   slots.assign(total_slots, empty_value());
 }
@@ -471,8 +470,6 @@ void ComputePairs::assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim) {
                 continue;
               }
               birth = dcg->getBirth(x, y, z, w, m, dim);
-              //                        cout << x << "," << y << "," << z << ", "
-              //                        << m << "," << birth << endl;
               if (birth < threshold) {
                 const uint64_t index = static_cast<uint64_t>(x) |
                                        (static_cast<uint64_t>(y) << 15) |

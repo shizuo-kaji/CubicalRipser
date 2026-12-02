@@ -30,14 +30,7 @@ nb::object computePH_construction(
 }
 
 NB_MODULE(_cripser, m) {
-    m.doc() =
-        "Cubical Ripser plugin\n"
-        "-----------------------\n"
-        ".. currentmodule:: cripser\n"
-        ".. autosummary::\n"
-        "   :toctree: _generate\n"
-        "   add\n"
-        "   subtract\n";
+    m.doc() = "Persistent homology of cubical complexes (CubicalRipser)";
 
     const auto def_computePH = [&m](const char *name, auto function, const char *doc) {
         m.def(name, function, doc,
