@@ -362,8 +362,14 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
         }
     }
 
+    // Components of the outside: one around a grid without periodic axes, one
+    // on each side of a cylinder, none around the torus.  They follow the
+    // squares in the numbering, with births above every value.
+    const bool torus = px && py;
+    const uint32_t n_outside = !Periodic ? 1u : (torus ? 0u : 2u);
     const size_t nsq = static_cast<size_t>(SH) * SW;
-    std::vector<double> sq_birth(nsq);
+    std::vector<double> sq_birth(nsq + n_outside,
+                                 std::numeric_limits<double>::infinity());
     std::vector<uint32_t> sq_maxx;
     std::vector<uint32_t> sq_maxy;
     if (!one_dim && tcon) {
@@ -396,6 +402,17 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
             }
         }
     }
+
+    // The pixel of square s whose value is its birth.
+    auto square_pixel = [&](size_t s, uint32_t& bx, uint32_t& by) {
+        if (tcon) {
+            bx = static_cast<uint32_t>(s % SH);
+            by = static_cast<uint32_t>(s / SH);
+        } else {
+            bx = sq_maxx[s];
+            by = sq_maxy[s];
+        }
+    };
 
     const uint32_t EX_RANGE_X = one_dim ? (tcon ? IH : (IH > 0 ? IH - 1u : 0u)) : SH;
     const uint32_t EX_RANGE_Y = one_dim ? 1u : (tcon ? VW : IW);
@@ -615,6 +632,7 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
         edges.swap(sorted_edges);
         ecoord.swap(sorted_coords);
     }
+    std::vector<SortKey>().swap(keys);
     // Edges with a positive NaN birth (NaN input) sort after those at the
     // threshold; keep them last.
     size_t at = edges.size();
@@ -659,12 +677,9 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
         std::vector<WritePairs> pairs;
         std::vector<uint32_t> v_parent(nvert);
         std::iota(v_parent.begin(), v_parent.end(), 0u);
-        std::vector<double> v_root_birth(nvert);
-        std::vector<uint32_t> v_root_v(nvert);
-        for (size_t i = 0; i < nvert; ++i) {
-            v_root_birth[i] = v_birth[i];
-            v_root_v[i] = static_cast<uint32_t>(i);
-        }
+        // A root is the oldest vertex of its component, so its birth is the
+        // component's.
+        const double* const root_birth = v_birth.data();
 
         for (size_t i = 0; i < edges.size(); ++i) {
             const EdgeRec& e = edges[i];
@@ -674,15 +689,14 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
             if (r1 == r2) continue;
             uint32_t younger;
             uint32_t older;
-            if (v_root_birth[r1] > v_root_birth[r2]) { younger = r1; older = r2; }
-            else if (v_root_birth[r1] < v_root_birth[r2]) { younger = r2; older = r1; }
+            if (root_birth[r1] > root_birth[r2]) { younger = r1; older = r2; }
+            else if (root_birth[r1] < root_birth[r2]) { younger = r2; older = r1; }
             else { younger = (r1 > r2) ? r1 : r2; older = (younger == r1) ? r2 : r1; }
-            const double b = v_root_birth[younger];
+            const double b = root_birth[younger];
             const double d = e.t;
             if (b != d) {
-                const uint32_t v_id = v_root_v[younger];
-                const uint32_t vx = v_id % VH;
-                const uint32_t vy = v_id / VH;
+                const uint32_t vx = younger % VH;
+                const uint32_t vy = younger / VH;
                 uint32_t bx, by, dx, dy;
                 vertex_parent_pixel(vx, vy, b, bx, by);
                 creator_pixel(static_cast<uint32_t>(i), dx, dy);
@@ -696,14 +710,14 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
         // The components left at the end never die; the threshold or values
         // at DBL_MAX can leave several.
         for (size_t i = 0; i < nvert; ++i) {
-            if (v_parent[i] != static_cast<uint32_t>(i) || !(v_root_birth[i] < threshold)) {
+            if (v_parent[i] != static_cast<uint32_t>(i) || !(root_birth[i] < threshold)) {
                 continue;
             }
-            const uint32_t vx = v_root_v[i] % VH;
-            const uint32_t vy = v_root_v[i] / VH;
+            const uint32_t vx = static_cast<uint32_t>(i % VH);
+            const uint32_t vy = static_cast<uint32_t>(i / VH);
             uint32_t bx, by;
-            vertex_parent_pixel(vx, vy, v_root_birth[i], bx, by);
-            pairs.emplace_back(0, v_root_birth[i], threshold,
+            vertex_parent_pixel(vx, vy, root_birth[i], bx, by);
+            pairs.emplace_back(0, root_birth[i], threshold,
                                bx, by, 0u, 0u,
                                NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
         }
@@ -716,32 +730,13 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
         return true;
     }
 
-    // Components of the outside: one around a grid without periodic axes, one
-    // on each side of a cylinder, none around the torus.
-    const bool torus = px && py;
-    const uint32_t n_outside = !Periodic ? 1u : (torus ? 0u : 2u);
-
     auto compute_h1_pairs = [&]() {
         std::vector<WritePairs> pairs;
         const uint32_t outside_id = static_cast<uint32_t>(nsq);
         std::vector<uint32_t> s_parent(nsq + n_outside);
-        std::vector<double> s_max_pix(nsq + n_outside);
-        std::vector<uint32_t> s_max_x(nsq + n_outside, 0u);
-        std::vector<uint32_t> s_max_y(nsq + n_outside, 0u);
         std::iota(s_parent.begin(), s_parent.end(), 0u);
-        for (size_t i = 0; i < nsq; ++i) {
-            s_max_pix[i] = sq_birth[i];
-            if (tcon) {
-                s_max_x[i] = static_cast<uint32_t>(i % SH);
-                s_max_y[i] = static_cast<uint32_t>(i / SH);
-            } else {
-                s_max_x[i] = sq_maxx[i];
-                s_max_y[i] = sq_maxy[i];
-            }
-        }
-        for (uint32_t k = 0; k < n_outside; ++k) {
-            s_max_pix[outside_id + k] = std::numeric_limits<double>::infinity();
-        }
+        // As in H_0, a root's birth is its component's.
+        const double* const root_birth = sq_birth.data();
 
         // On the torus: the winding parity (bit 0 for x, bit 1 for y) of the
         // path from each square to its parent, kept until both classes that
@@ -830,18 +825,20 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
             }
             uint32_t younger;
             uint32_t older;
-            if (s_max_pix[r1] < s_max_pix[r2]) { younger = r1; older = r2; }
-            else if (s_max_pix[r1] > s_max_pix[r2]) { younger = r2; older = r1; }
+            if (root_birth[r1] < root_birth[r2]) { younger = r1; older = r2; }
+            else if (root_birth[r1] > root_birth[r2]) { younger = r2; older = r1; }
             else { younger = (r1 < r2) ? r1 : r2; older = (younger == r1) ? r2 : r1; }
             const double bp = e.t;
-            const double dp = s_max_pix[younger];
+            const double dp = root_birth[younger];
             if (bp != dp) {
                 uint32_t cx, cy;
                 creator_pixel(static_cast<uint32_t>(i), cx, cy);
-                if (dp < threshold) {
+                if (dp < threshold) { // a square, not the outside
+                    uint32_t dx, dy;
+                    square_pixel(younger, dx, dy);
                     pairs.emplace_back(1, bp, dp,
                                        cx, cy, 0u, 0u,
-                                       s_max_x[younger], s_max_y[younger], 0u, 0u);
+                                       dx, dy, 0u, 0u);
                 } else if (Periodic && younger >= outside_id) {
                     // The two sides of a cylinder meet: a class that never
                     // dies.
@@ -882,8 +879,8 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 if (sq_birth[i] > sq_birth[last]) last = i;
             }
             if (sq_birth[last] < threshold) {
-                const uint32_t bx = tcon ? static_cast<uint32_t>(last % SH) : sq_maxx[last];
-                const uint32_t by = tcon ? static_cast<uint32_t>(last / SH) : sq_maxy[last];
+                uint32_t bx, by;
+                square_pixel(last, bx, by);
                 writepairs.emplace_back(2, sq_birth[last], threshold,
                                         bx, by, 0u, 0u,
                                         NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
