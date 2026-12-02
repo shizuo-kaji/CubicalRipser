@@ -9,6 +9,8 @@
   - Fix: under the V-construction, 2D input of shape `(1, n)` or `(n, 1)` reported every pixel as an essential H₀ class, and `representatives=True` raised `RuntimeError`. It now gives the pairs of the same values as 1D input.
   - Fix: `load_dipha_complex` (and `load_image` for `.complex` files) read the values in the wrong axis order for 2D–4D input, so `save_image` followed by `load_image` scrambled the array; `save_dipha_complex` wrote 4D arrays in that order too. Both now use the order of the CLI and of DIPHA (first axis fastest) for every number of axes. `transpose_to_numpy` now defaults to `True`.
   - Fix: CLI `--algorithm link_find` given after `--top_dim` turned the top-dimension shortcut off.
+  - Fix: `maxdim` of 256 or more (modulo 256) computed too few dimensions, for example only H₀ for `maxdim=256`; it is now bounded by the input's dimensions. A negative `maxdim`, which computed every dimension, raises `ValueError` (CLI: exits with an error).
+  - CLI `--threshold` is checked as in Python: `nan` is an error, and `inf` means no threshold (values at `DBL_MAX` no longer enter, and essential deaths are `DBL_MAX` rather than `inf`).
   - One extension module, `cripser._cripser`, computes both constructions; `cripser.tcripser` and the top-level `tcripser` are now Python modules with the same `computePH`. A source tree built in place (`pip install -e .`, `setup.py build_ext --inplace`) keeps the old `cripser/tcripser*.so` (or `.pyd`), which Python imports in place of `cripser/tcripser.py`; delete it.
 - **v0.0.37**:
   - New `compute_zigzag` for [zigzag persistence](zigzag.md) of sequences of binary masks (V/T constructions, intersection or union connections).

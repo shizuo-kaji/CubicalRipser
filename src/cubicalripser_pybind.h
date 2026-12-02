@@ -105,12 +105,7 @@ inline nb::object computePH(
     config.format = NUMPY;
     config.representatives = representatives;
     config.num_threads = n_threads;
-    if (std::isnan(threshold)) {
-        throw std::invalid_argument("threshold must not be NaN");
-    }
-    // Cells at the threshold never enter, so inf means no threshold, as
-    // DBL_MAX does: values at DBL_MAX or inf stay out either way.
-    config.threshold = std::min(threshold, DBL_MAX);
+    config.threshold = checked_threshold(threshold);
 
     std::unique_ptr<DenseCubicalGrids> dcg;
 
@@ -135,7 +130,6 @@ inline nb::object computePH(
     const uint32_t sz = (nd > 2) ? static_cast<uint32_t>(img.shape(2)) : 1u;
     const uint32_t sw = (nd > 3) ? static_cast<uint32_t>(img.shape(3)) : 1u;
     dcg = std::make_unique<DenseCubicalGrids>(config, ndim, sx, sy, sz, sw);
-    config.maxdim = std::min<uint8_t>(config.maxdim, dcg->max_homology_dim());
     config.embedded = embedded;
     if (top_dim) {
         config.method = ALEXANDER;

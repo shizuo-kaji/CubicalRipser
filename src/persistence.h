@@ -51,7 +51,14 @@ struct Persistence {
 // `values` has axis 0 varying fastest if fortran_order and the last axis
 // otherwise.  config.method selects the ordinary computation (LINKFIND),
 // which builds its grid in dcg, or the top dimension alone (ALEXANDER), which
-// builds the grid of the dual construction instead.  config.maxdim must
-// already be at most dcg.max_homology_dim().
+// builds the grid of the dual construction instead.  A config.maxdim above
+// dcg.max_homology_dim() is lowered to it; a negative one is rejected
+// (std::invalid_argument).
 Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
                                 bool fortran_order, Config &config);
+
+// The threshold to compute with for a requested one, before the grid is
+// constructed: NaN is rejected (std::invalid_argument), and a threshold above
+// DBL_MAX (inf) means no threshold, as DBL_MAX does, since cells at the
+// threshold never enter.
+double checked_threshold(double threshold);

@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <cfloat>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <numeric>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -216,6 +218,10 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
 
 Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
                                 bool fortran_order, Config &config) {
+  if (config.maxdim < 0) {
+    throw std::invalid_argument("maxdim must not be negative");
+  }
+  config.maxdim = std::min(config.maxdim, static_cast<int>(dcg.max_homology_dim()));
   StageTimer timer(config);
   bool top_only = false;
   if (config.method == ALEXANDER) {
@@ -270,6 +276,13 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
                 pairs.end());
   }
   return result;
+}
+
+double checked_threshold(double threshold) {
+  if (std::isnan(threshold)) {
+    throw std::invalid_argument("threshold must not be NaN");
+  }
+  return std::min(threshold, DBL_MAX);
 }
 
 InputCoordinates::InputCoordinates(const DenseCubicalGrids &dcg)

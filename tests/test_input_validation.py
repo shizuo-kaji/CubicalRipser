@@ -88,3 +88,16 @@ def test_top_dim_of_1d_input_is_the_ordinary_computation():
     np.testing.assert_array_equal(
         cripser.compute_ph(arr, top_dim=True), cripser.compute_ph(arr)
     )
+
+
+# maxdim was narrowed to 8 bits before being bounded by the input's
+# dimensions, so maxdim=256 computed H0 alone and a negative maxdim everything.
+@pytest.mark.parametrize("module", [cripser, tcripser])
+@pytest.mark.parametrize("shape", [(9, 10), (5, 6, 7)])
+def test_maxdim_beyond_the_dimensions(module, shape):
+    arr = np.random.default_rng(3).random(shape)
+    full = module.computePH(arr, maxdim=len(shape) - 1)
+    for maxdim in (len(shape), 256, 2**31 - 1):
+        np.testing.assert_array_equal(module.computePH(arr, maxdim=maxdim), full)
+    with pytest.raises(ValueError, match="maxdim must not be negative"):
+        module.computePH(arr, maxdim=-1)

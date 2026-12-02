@@ -339,6 +339,7 @@ int main(int argc, char** argv) {
 
         std::cout << "Reading " << config.filename << std::endl;
         const InputImage image = read_input_image(config);
+        config.threshold = checked_threshold(config.threshold);
         DenseCubicalGrids dcg(config, image.dim, image.shape[0], image.shape[1],
                               image.shape[2], image.shape[3]);
         std::cout << "dim = " << static_cast<int>(dcg.dim)
@@ -349,7 +350,6 @@ int main(int argc, char** argv) {
         if (dcg.dim == 4) std::cout << " : " << image.shape[3];
         std::cout << std::endl;
         config.periodic &= static_cast<uint8_t>((1u << dcg.dim) - 1u);
-        config.maxdim = std::min<uint8_t>(config.maxdim, dcg.max_homology_dim());
 
         Timer timer;
         const Persistence persistence = compute_persistence(
