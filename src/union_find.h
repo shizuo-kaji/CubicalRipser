@@ -33,6 +33,44 @@ inline uint32_t uf_find(std::vector<uint32_t>& parent, uint32_t x) {
 	return r;
 }
 
+// uf_find on a union-find that also keeps, in parity[x], a parity (an xor of
+// bits) of the step from x to parent[x]: to_root is that of the path from x
+// to its root, and the compressed path keeps the parities to the root.
+inline uint32_t uf_find_parity(std::vector<uint32_t>& parent,
+                               std::vector<uint8_t>& parity, uint32_t x,
+                               uint8_t& to_root) {
+	uint32_t root = x;
+	uint8_t acc = 0;
+	while (parent[root] != root) {
+		acc ^= parity[root];
+		root = parent[root];
+	}
+	to_root = acc;
+	while (parent[x] != root) {
+		const uint32_t next = parent[x];
+		const uint8_t step = parity[x];
+		parent[x] = root;
+		parity[x] = acc;
+		acc ^= step;
+		x = next;
+	}
+	return root;
+}
+
+// Adds w to an F_2 basis of `bits`-bit words, basis[b] the one with highest
+// bit b (0 when there is none).  Returns true when w was independent of it.
+inline bool add_to_basis(uint8_t* basis, int bits, uint8_t w) {
+	for (int b = bits - 1; b >= 0 && w != 0; --b) {
+		if (((w >> b) & 1) == 0) continue;
+		if (basis[b] == 0) {
+			basis[b] = w;
+			return true;
+		}
+		w ^= basis[b];
+	}
+	return false;
+}
+
 class UnionFind{
 private:
 	vector<uint32_t> parent;

@@ -748,24 +748,6 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
         if constexpr (Periodic) {
             if (torus) s_parity.assign(nsq, 0);
         }
-        auto find_parity = [&](uint32_t x, uint8_t& to_root) {
-            uint32_t root = x;
-            uint8_t acc = 0;
-            while (s_parent[root] != root) {
-                acc ^= s_parity[root];
-                root = s_parent[root];
-            }
-            to_root = acc;
-            while (s_parent[x] != root) { // compress the path
-                const uint32_t next = s_parent[x];
-                const uint8_t step = s_parity[x];
-                s_parent[x] = root;
-                s_parity[x] = acc;
-                acc ^= step;
-                x = next;
-            }
-            return root;
-        };
         // The parity of the step across edge i between its two squares: an
         // x-edge in row 0 joins the last row of squares to the first, and a
         // y-edge in column 0 the last column to the first.
@@ -793,32 +775,24 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
             if constexpr (Periodic) winding = torus && classes < 2;
             if (winding) {
                 uint8_t pa = 0, pb = 0;
-                r1 = find_parity(a, pa);
-                r2 = find_parity(b, pb);
+                r1 = uf_find_parity(s_parent, s_parity, a, pa);
+                r2 = uf_find_parity(s_parent, s_parity, b, pb);
                 step = static_cast<uint8_t>(pa ^ pb ^ crossing(i));
             } else {
                 r1 = uf_find(s_parent, a);
                 r2 = uf_find(s_parent, b);
             }
             if (r1 == r2) {
-                if (winding) {
-                    // A cycle of squares; a new winding is the birth of a
-                    // class that never dies.
-                    for (int bit = 1; bit >= 0 && step != 0; --bit) {
-                        if (((step >> bit) & 1u) == 0) continue;
-                        if (basis[bit] == 0) {
-                            basis[bit] = step;
-                            ++classes;
-                            if (e.t < threshold) {
-                                uint32_t cx, cy;
-                                creator_pixel(static_cast<uint32_t>(i), cx, cy);
-                                pairs.emplace_back(1, e.t, threshold,
-                                                   cx, cy, 0u, 0u,
-                                                   NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
-                            }
-                            break;
-                        }
-                        step ^= basis[bit];
+                // A cycle of squares; a new winding is the birth of a class
+                // that never dies.
+                if (winding && add_to_basis(basis, 2, step)) {
+                    ++classes;
+                    if (e.t < threshold) {
+                        uint32_t cx, cy;
+                        creator_pixel(static_cast<uint32_t>(i), cx, cy);
+                        pairs.emplace_back(1, e.t, threshold,
+                                           cx, cy, 0u, 0u,
+                                           NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
                     }
                 }
                 continue;

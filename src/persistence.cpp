@@ -19,6 +19,7 @@
 #include "dense_cubical_grids.h"
 #include "joint_pairs.h"
 #include "ph_2d.h"
+#include "union_find.h"
 
 namespace {
 
@@ -73,24 +74,6 @@ std::vector<Cube> winding_rank_jumps(const DenseCubicalGrids &grid,
   std::iota(parent.begin(), parent.end(), uint32_t{0});
   std::vector<uint8_t> parity(count, 0); // to the parent
   std::vector<uint8_t> rank(count, 0);
-  auto find = [&](uint32_t x, uint8_t &to_root) {
-    uint32_t root = x;
-    uint8_t acc = 0;
-    while (parent[root] != root) {
-      acc ^= parity[root];
-      root = parent[root];
-    }
-    to_root = acc;
-    while (parent[x] != root) { // compress the path
-      const uint32_t next = parent[x];
-      const uint8_t step = parity[x];
-      parent[x] = root;
-      parity[x] = acc;
-      acc ^= step;
-      x = next;
-    }
-    return root;
-  };
   auto index = [&](const uint32_t c[4]) {
     return static_cast<uint32_t>(
         c[0] + static_cast<size_t>(len[0]) *
@@ -110,8 +93,8 @@ std::vector<Cube> winding_rank_jumps(const DenseCubicalGrids &grid,
     }
     const uint32_t v = index(c);
     uint8_t pu = 0, pv = 0;
-    uint32_t ru = find(u, pu);
-    uint32_t rv = find(v, pv);
+    uint32_t ru = uf_find_parity(parent, parity, u, pu);
+    uint32_t rv = uf_find_parity(parent, parity, v, pv);
     if (ru != rv) {
       if (rank[ru] < rank[rv]) std::swap(ru, rv);
       parent[rv] = ru;
@@ -119,17 +102,10 @@ std::vector<Cube> winding_rank_jumps(const DenseCubicalGrids &grid,
       if (rank[ru] == rank[rv]) ++rank[ru];
       continue;
     }
-    uint8_t w = static_cast<uint8_t>(pu ^ pv ^ wrap);
-    for (int b = 3; b >= 0 && w != 0; --b) {
-      if (((w >> b) & 1) == 0) continue;
-      if (basis[b] == 0) {
-        basis[b] = w;
-        jumps.push_back(*e);
-        break;
-      }
-      w ^= basis[b];
+    if (add_to_basis(basis, 4, static_cast<uint8_t>(pu ^ pv ^ wrap))) {
+      jumps.push_back(*e);
+      if (jumps.size() == grid.dim) break;
     }
-    if (jumps.size() == grid.dim) break;
   }
   return jumps;
 }
