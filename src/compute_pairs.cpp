@@ -20,7 +20,6 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <stdexcept>
 #include <string>
 #include <time.h>
-#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -434,7 +433,6 @@ void ComputePairs::assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim) {
     pivot_column_index->compress_to_clearing_bits();
   }
   ctr.clear();
-  double birth;
   const uint8_t max_m = dcg->cell_type_count(dim);
   const size_t max_ctr_size =
       static_cast<size_t>(max_m) * static_cast<size_t>(dcg->ax) *
@@ -445,7 +443,6 @@ void ComputePairs::assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim) {
   const size_t reserve_target =
       std::min(max_ctr_size, static_cast<size_t>(8000000));
   ctr.reserve(reserve_target);
-  const double threshold = dcg->threshold;
   const bool skip_paired_columns =
       pivot_column_index && pivot_column_index->active_for(dim);
   // Note: Stage 2 Morse PH filtering was explored and found unsound -- dropping
@@ -453,43 +450,14 @@ void ComputePairs::assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim) {
   // to xor-ing with a trivial column {tau} when a lower-birth column naturally
   // picks tau up as its pivot.  A correct integration needs a rebuilt Morse
   // boundary operator over V-paths.
-  //
-  // Under the V-construction the anchor is one of a cell's vertices, so a
-  // cell anchored at the threshold never enters: one value decides it.  The
-  // scan tests it only with a threshold under the V-construction; otherwise
-  // the loop is the plain one.
-  auto scan = [&](auto skip_by_anchor) {
-    for (uint8_t m = 0; m < max_m; ++m) {
-      for (uint32_t w = 0; w < dcg->aw; ++w) {
-        for (uint32_t z = 0; z < dcg->az; ++z) {
-          for (uint32_t y = 0; y < dcg->ay; ++y) {
-            for (uint32_t x = 0; x < dcg->ax; ++x) {
-              if (decltype(skip_by_anchor)::value &&
-                  *dcg->cell_ptr(x, y, z, w) >= threshold) {
-                continue;
-              }
-              birth = dcg->getBirth(x, y, z, w, m, dim);
-              if (birth < threshold) {
-                const uint64_t index = static_cast<uint64_t>(x) |
-                                       (static_cast<uint64_t>(y) << 15) |
-                                       (static_cast<uint64_t>(z) << 30) |
-                                       (static_cast<uint64_t>(w) << 45) |
-                                       (static_cast<uint64_t>(m) << 60);
-                if (!skip_paired_columns ||
-                    !pivot_column_index->contains(index)) {
-                  ctr.emplace_back(birth, index);
-                }
-              }
-            }
-          }
-        }
+  for (uint8_t m = 0; m < max_m; ++m) {
+    dcg->for_each_cell(dim, m, [&](double birth, uint32_t x, uint32_t y,
+                                   uint32_t z, uint32_t w) {
+      const uint64_t index = Cube::pack(x, y, z, w, m);
+      if (!skip_paired_columns || !pivot_column_index->contains(index)) {
+        ctr.emplace_back(birth, index);
       }
-    }
-  };
-  if (!dcg->tconstruction() && threshold < DBL_MAX) {
-    scan(std::true_type{});
-  } else {
-    scan(std::false_type{});
+    });
   }
   clock_t start = clock();
   cubicalripser::radix_sort_cubes(ctr);

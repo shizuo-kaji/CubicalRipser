@@ -21,6 +21,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cstddef>
 #include <stdexcept>
+#include <type_traits>
 
 #include "config.h"
 #include "cube.h"
@@ -151,6 +152,37 @@ public:
 	}
 	double getBirth(uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint8_t cm, uint8_t cell_dim) const {
 		return birth_at(cell_ptr(x, y, z, w), cell_dim, cm);
+	}
+
+	// Calls emit(birth, x, y, z, w) for every cell of dimension cell_dim and
+	// type cm with birth below the threshold, in the order of x, y, z, w
+	// (x fastest).  Under the V-construction the anchor is one of a cell's
+	// vertices, so a cell anchored at the threshold never enters: one value
+	// decides it.  The scan tests it only with a threshold under the
+	// V-construction; otherwise the loop is the plain one.
+	template <typename Emit>
+	void for_each_cell(uint8_t cell_dim, uint8_t cm, Emit &&emit) const {
+		auto scan = [&](auto skip_by_anchor) {
+			for (uint32_t w = 0; w < aw; ++w) {
+				for (uint32_t z = 0; z < az; ++z) {
+					for (uint32_t y = 0; y < ay; ++y) {
+						for (uint32_t x = 0; x < ax; ++x) {
+							if (decltype(skip_by_anchor)::value &&
+							    *cell_ptr(x, y, z, w) >= threshold) {
+								continue;
+							}
+							const double birth = getBirth(x, y, z, w, cm, cell_dim);
+							if (birth < threshold) emit(birth, x, y, z, w);
+						}
+					}
+				}
+			}
+		};
+		if (!tconstruction_ && threshold < DBL_MAX) {
+			scan(std::true_type{});
+		} else {
+			scan(std::false_type{});
+		}
 	}
 
 	// True when the two ends of input axis `axis` are identified.

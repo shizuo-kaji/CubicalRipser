@@ -23,13 +23,6 @@ struct Cell {
   uint8_t dim;
 };
 
-uint64_t packed_index(uint32_t x, uint32_t y, uint32_t z, uint32_t w,
-                      uint8_t mask) {
-  return static_cast<uint64_t>(x) | (static_cast<uint64_t>(y) << 15) |
-         (static_cast<uint64_t>(z) << 30) | (static_cast<uint64_t>(w) << 45) |
-         (static_cast<uint64_t>(mask) << 60);
-}
-
 // Symmetric difference of two ordered F_2 chains.
 void xor_chains(std::vector<uint32_t> &chain,
                 const std::vector<uint32_t> &addon,
@@ -76,19 +69,11 @@ compute_homology_representatives(DenseCubicalGrids *dcg,
   for (uint8_t cell_dim = 0; cell_dim <= max_cell_dim; ++cell_dim) {
     const uint8_t mask_count = dcg->cell_type_count(cell_dim);
     for (uint8_t mask = 0; mask < mask_count; ++mask) {
-      for (uint32_t w = 0; w < dcg->aw; ++w) {
-        for (uint32_t z = 0; z < dcg->az; ++z) {
-          for (uint32_t y = 0; y < dcg->ay; ++y) {
-            for (uint32_t x = 0; x < dcg->ax; ++x) {
-              const double birth = dcg->getBirth(x, y, z, w, mask, cell_dim);
-              if (birth < threshold) {
-                cells.push_back(
-                    {Cube(birth, x, y, z, w, mask), cell_dim});
-              }
-            }
-          }
-        }
-      }
+      dcg->for_each_cell(cell_dim, mask, [&](double birth, uint32_t x,
+                                             uint32_t y, uint32_t z,
+                                             uint32_t w) {
+        cells.push_back({Cube(birth, x, y, z, w, mask), cell_dim});
+      });
     }
   }
 
@@ -144,7 +129,7 @@ compute_homology_representatives(DenseCubicalGrids *dcg,
             if (coords[axis] == axis_length[axis])
               coords[axis] = 0;
           }
-          const uint64_t face_index = packed_index(
+          const uint64_t face_index = Cube::pack(
               coords[0], coords[1], coords[2], coords[3], face_mask);
           const auto found = cell_lookup[cell.dim - 1U].find(face_index);
           if (found == cell_lookup[cell.dim - 1U].end()) {

@@ -35,14 +35,19 @@ public:
     // Copy constructor
     Cube(const Cube& other) = default;
 
+    // The anchor x, y, z, w (15 bits each) and the cell type m (4 bits) in
+    // one word, as `index` holds them.
+    static constexpr uint64_t pack(uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint8_t m) {
+        return static_cast<uint64_t>(x)
+               | (static_cast<uint64_t>(y) << 15)
+               | (static_cast<uint64_t>(z) << 30)
+               | (static_cast<uint64_t>(w) << 45)
+               | (static_cast<uint64_t>(m) << 60);
+    }
+
     // Constructor with detailed initialization
     Cube(double _birth, uint32_t _x, uint32_t _y, uint32_t _z, uint32_t _w, uint8_t _m)
-        : birth(_birth),
-          index(static_cast<uint64_t>(_x)
-                | (static_cast<uint64_t>(_y) << 15)
-                | (static_cast<uint64_t>(_z) << 30)
-                | (static_cast<uint64_t>(_w) << 45)
-                | (static_cast<uint64_t>(_m) << 60)) {}
+        : birth(_birth), index(pack(_x, _y, _z, _w, _m)) {}
 
     // Constructor with index
     Cube(double _birth, uint64_t _index)
