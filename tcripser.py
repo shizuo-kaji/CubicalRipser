@@ -1,7 +1,6 @@
-"""Backward-compatible shim for the T-construction extension module.
+"""Backward-compatible shim: ``import tcripser`` provides ``cripser.tcripser``.
 
-The binary module now lives at ``cripser.tcripser`` so both compiled modules
-are placed under the same package directory.
+Its ``computePH`` computes the T-construction, as ``cripser.computePH_T`` does.
 """
 
 from cripser.tcripser import *  # noqa: F401,F403

@@ -21,13 +21,7 @@ from typing import List, Sequence, Tuple, Union
 from itertools import product
 
 import numpy as np
-from ._cripser import computePH, __version__  # type: ignore
-try:
-    from .tcripser import computePH as computePH_T
-except ImportError:
-    raise ValueError(
-        "tcripser is not installed. Please install it to use the T-construction."
-    )
+from ._cripser import computePH, computePH_T, __version__  # type: ignore
 
 ArrayLike = Union[np.ndarray, Sequence[float], Sequence[Sequence[float]]]
 

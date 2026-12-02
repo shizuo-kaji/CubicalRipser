@@ -152,12 +152,12 @@ std::vector<Cube> winding_rank_jumps(const DenseCubicalGrids &grid,
 Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
                           bool fortran_order, const Config &config) {
   Config dual = config;
+  dual.tconstruction = !config.tconstruction;
   dual.embedded = !config.embedded;
   dual.maxdim = 0;
   dual.print = false;
   dual.threshold = DBL_MAX;
   DenseCubicalGrids grid(dual, dcg.dim, dcg.ax, dcg.ay, dcg.az, dcg.aw);
-  dual.tconstruction = !config.tconstruction; // after the constructor sets it
   grid.gridFromArray(values, dual.embedded, fortran_order);
   grid.finalisePadding();
 

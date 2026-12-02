@@ -158,10 +158,9 @@ if __name__ == "__main__":
 
     setup(
         ext_modules=[
-            # Place _cripser inside the "cripser" package
+            # Place _cripser, which computes both constructions, inside the
+            # "cripser" package
             CMakeExtension("cripser._cripser", target="_cripser", py_limited_api=use_limited_api),
-            # Place tcripser in the same package directory as _cripser
-            CMakeExtension("cripser.tcripser", target="tcripser", py_limited_api=use_limited_api),
         ],
         cmdclass={"build_ext": CMakeBuild},
         packages=[

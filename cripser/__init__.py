@@ -6,7 +6,7 @@ stable import path ``cripser.computePH`` and provides helpers in
 """
 
 from .utils import *
-from ._cripser import computePH, __version__  # type: ignore
+from ._cripser import computePH, computePH_T, __version__  # type: ignore
 from .image_loader import (
     detect_format,
     load_dipha_complex,
@@ -21,12 +21,7 @@ from .transform import SUPPORTED_TRANSFORMS, binarize, apply_transform, preproce
 from .vectorization import create_PH_histogram_volume, persistence_image
 from .zigzag import compute_zigzag
 from . import datasets
-try:
-    from .tcripser import computePH as computePH_T
-except ImportError:
-    raise ValueError(
-        "tcripser is not installed. Please install it to use the T-construction."
-    )
+from . import tcripser  # cripser.tcripser.computePH, the former name of computePH_T
 
 try:
     from .torch_utils import compute_ph_torch, finite_lifetimes

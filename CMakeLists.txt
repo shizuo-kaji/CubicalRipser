@@ -39,6 +39,7 @@ add_library(mylib STATIC
     src/compute_pairs.cpp
     src/coboundary_enumerator.cpp
     src/coboundary_enumerator_periodic.cpp
+    src/dense_cubical_grids.cpp
     src/joint_pairs.cpp
     src/persistence.cpp
     src/ph_2d.cpp
@@ -48,15 +49,6 @@ add_library(mylib STATIC
     src/zigzag_runs.cpp
 )
 
-# V-construction library
-add_library(vmylib STATIC
-    src/dense_cubical_grids.cpp
-)
-
-# T-construction library
-add_library(tmylib STATIC
-    src/dense_cubical_grids_T.cpp
-)
 # OpenMP
 find_package(OpenMP)
 if(OpenMP_CXX_FOUND AND NOT APPLE)
@@ -64,43 +56,31 @@ if(OpenMP_CXX_FOUND AND NOT APPLE)
     add_compile_options(${OpenMP_CXX_FLAGS})
     if(TARGET OpenMP::OpenMP_CXX)
         target_link_libraries(mylib PUBLIC OpenMP::OpenMP_CXX)
-        target_link_libraries(vmylib PUBLIC OpenMP::OpenMP_CXX)
-        target_link_libraries(tmylib PUBLIC OpenMP::OpenMP_CXX)
     endif()
 else()
     set(OpenMP FALSE)
     message(STATUS "OpenMP not found, compiling sequentially.")
 endif()
 
-# Python modules using nanobind. STABLE_ABI lets a single wheel built on
-# Python ≥3.12 cover all newer CPython versions (Limited API / abi3).
+# Python module using nanobind, for both constructions. STABLE_ABI lets a
+# single wheel built on Python ≥3.12 cover all newer CPython versions
+# (Limited API / abi3).
 nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp)
-target_link_libraries(_cripser PRIVATE mylib vmylib)
-target_compile_definitions(_cripser PRIVATE CRIPSER_ZIGZAG_BINDING)
-
-# Build the T-construction python module from the same binding source,
-# overriding module name and docs via compile definitions.
-nanobind_add_module(tcripser STABLE_ABI src/cubicalripser_pybind.cpp)
-target_link_libraries(tcripser PRIVATE mylib tmylib)
-target_compile_definitions(tcripser PRIVATE
-  CRIPSER_MODULE_NAME=tcripser
-  CRIPSER_MODULE_DOC="Cubical Ripser T-construction plugin"
-  CRIPSER_CURRENTMODULE="tcripser"
-)
+target_link_libraries(_cripser PRIVATE mylib)
 
 # Inject package version from setup.py if provided
 if(DEFINED CRIPSER_VERSION)
   message(STATUS "Injecting version ${CRIPSER_VERSION} into pybind11 modules")
   target_compile_definitions(_cripser PRIVATE VERSION_INFO="${CRIPSER_VERSION}")
-  target_compile_definitions(tcripser PRIVATE VERSION_INFO="${CRIPSER_VERSION}")
 endif()
 
-# Command-line executables
+# Command-line executables: the V-construction, and the T-construction
 add_executable(cubicalripser src/cubicalripser.cpp src/image_io.cpp)
-target_link_libraries(cubicalripser PRIVATE mylib vmylib)
+target_link_libraries(cubicalripser PRIVATE mylib)
 
 add_executable(tcubicalripser src/cubicalripser.cpp src/image_io.cpp)
-target_link_libraries(tcubicalripser PRIVATE mylib tmylib)
+target_link_libraries(tcubicalripser PRIVATE mylib)
+target_compile_definitions(tcubicalripser PRIVATE CRIPSER_TCONSTRUCTION)
 
 # Optional: Group libraries and executables in folders in IDEs
-set_target_properties(mylib vmylib tmylib _cripser tcripser cubicalripser tcubicalripser PROPERTIES FOLDER "cripser")
+set_target_properties(mylib _cripser cubicalripser tcubicalripser PROPERTIES FOLDER "cripser")

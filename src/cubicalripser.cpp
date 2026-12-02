@@ -315,12 +315,21 @@ void write_output(const Persistence& persistence, uint8_t dim,
     }
 }
 
+// cubicalripser computes the V-construction, and tcubicalripser, built from
+// this file with CRIPSER_TCONSTRUCTION defined, the T-construction.
+#ifdef CRIPSER_TCONSTRUCTION
+constexpr bool kTConstruction = true;
+#else
+constexpr bool kTConstruction = false;
+#endif
+
 } // anonymous namespace
 
 int main(int argc, char** argv) {
     try {
         ArgumentParser parser(argc, argv);
         auto& config = const_cast<Config&>(parser.get_config());
+        config.tconstruction = kTConstruction;
 
         if (!file_exists(config.filename)) {
             throw std::runtime_error("Input file not found: " + config.filename);

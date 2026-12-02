@@ -80,7 +80,10 @@ inline uint8_t periodic_axes(nb::handle periodic, size_t ndim) {
 }
 
 /////////////////////////////////////////////
+// Persistent homology of `img` under the T-construction if tconstruction,
+// and under the V-construction otherwise.
 inline nb::object computePH(
+    bool tconstruction,
     nb::ndarray<const double, nb::any_contig> img,
     int maxdim = 3,
     bool top_dim = false,
@@ -98,6 +101,7 @@ inline nb::object computePH(
             "top_dim uses an Alexander-duality shortcut rather than direct homology");
     }
     Config config;
+    config.tconstruction = tconstruction;
     config.format = NUMPY;
     config.representatives = representatives;
     config.num_threads = n_threads;

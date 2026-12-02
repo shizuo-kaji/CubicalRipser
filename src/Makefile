@@ -36,13 +36,15 @@ TARGET2     = tcubicalripser
 
 SRCS_COMMON = coboundary_enumerator.cpp coboundary_enumerator_periodic.cpp joint_pairs.cpp compute_pairs.cpp \
               persistence.cpp ph_2d.cpp representatives.cpp zigzag.cpp zigzag_reduction.cpp zigzag_runs.cpp
-SRCS1       = cubicalripser.cpp image_io.cpp dense_cubical_grids.cpp $(SRCS_COMMON)
-SRCS2       = cubicalripser.cpp image_io.cpp dense_cubical_grids_T.cpp $(SRCS_COMMON)
+SRCS        = image_io.cpp dense_cubical_grids.cpp $(SRCS_COMMON)
 
 OBJDIR      = build
-OBJS1       = $(SRCS1:%=$(OBJDIR)/%.o)
-OBJS2       = $(SRCS2:%=$(OBJDIR)/%.o)
-DEPS        = $(OBJS1:.o=.d) $(OBJS2:.o=.d)
+OBJS        = $(SRCS:%=$(OBJDIR)/%.o)
+# Both programs are built from cubicalripser.cpp; tcubicalripser with
+# CRIPSER_TCONSTRUCTION defined, so that it computes the T-construction.
+OBJS1       = $(OBJDIR)/cubicalripser.cpp.o $(OBJS)
+OBJS2       = $(OBJDIR)/tcubicalripser.cpp.o $(OBJS)
+DEPS        = $(OBJS1:.o=.d) $(OBJDIR)/tcubicalripser.cpp.d
 
 .DEFAULT_GOAL := all
 
@@ -62,6 +64,9 @@ $(TARGET2): $(OBJS2)
 $(OBJDIR)/%.cpp.o: %.cpp | dirs
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+
+$(OBJDIR)/tcubicalripser.cpp.o: cubicalripser.cpp | dirs
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -DCRIPSER_TCONSTRUCTION -c $< -o $@
 
 # Shorter suffix-style alternative (maps %.cpp to build/%.cpp.o)
 %.o: ;

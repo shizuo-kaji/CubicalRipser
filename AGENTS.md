@@ -8,10 +8,12 @@ touching anything under `src/`, `cripser/`, or `demo/compare_gudhi.py`.
 
 CubicalRipser computes persistent homology of 1D/2D/3D/4D cubical complexes (time series,
 images, volumes). The core is C++ (`src/`), exposed to Python via nanobind
-(`src/cubicalripser_pybind.cpp` → `cripser/_cripser*.abi3.so`, `cripser/tcripser*.abi3.so`),
+(`src/cubicalripser_pybind.cpp` → `cripser/_cripser*.abi3.so`, both constructions),
 plus a pure-Python layer (`cripser/*.py`) for I/O, vectorization, plotting, and a
 differentiable PyTorch wrapper. Two CLI binaries (`cubicalripser`, `tcubicalripser`) are
-built from the same C++ core via CMake.
+built from the same C++ core via CMake. The construction is a run-time flag
+(`Config::tconstruction`), set by the caller before a `DenseCubicalGrids` is constructed;
+`tcubicalripser` is `src/cubicalripser.cpp` compiled with `CRIPSER_TCONSTRUCTION`.
 
 This is numerical/algorithmic infrastructure, not application code: it is used inside
 research pipelines and downstream libraries (see [PyTorch integration](docs/torch.md)),

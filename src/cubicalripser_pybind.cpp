@@ -11,52 +11,50 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "cubicalripser_pybind.h"
-#ifdef CRIPSER_ZIGZAG_BINDING
 #include "zigzag_pybind.h"
-#endif
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
 namespace nb = nanobind;
 
-// Allow building two modules from this single source by parameterizing
-// the module name and doc metadata via compile definitions.
-#ifndef CRIPSER_MODULE_NAME
-#  define CRIPSER_MODULE_NAME _cripser
-#endif
+// computePH of one construction, as bound in the module.
+template <bool TConstruction>
+nb::object computePH_construction(
+    nb::ndarray<const double, nb::any_contig> img, int maxdim, bool top_dim,
+    bool embedded, const std::string &location, bool representatives,
+    int n_threads, double threshold, nb::handle periodic)
+{
+    return computePH(TConstruction, std::move(img), maxdim, top_dim, embedded,
+                     location, representatives, n_threads, threshold, periodic);
+}
 
-#ifndef CRIPSER_MODULE_DOC
-#  define CRIPSER_MODULE_DOC "Cubical Ripser plugin"
-#endif
-
-#ifndef CRIPSER_CURRENTMODULE
-#  define CRIPSER_CURRENTMODULE "cripser"
-#endif
-
-NB_MODULE(CRIPSER_MODULE_NAME, m) {
+NB_MODULE(_cripser, m) {
     m.doc() =
-        CRIPSER_MODULE_DOC "\n"
+        "Cubical Ripser plugin\n"
         "-----------------------\n"
-        ".. currentmodule:: " CRIPSER_CURRENTMODULE "\n"
+        ".. currentmodule:: cripser\n"
         ".. autosummary::\n"
         "   :toctree: _generate\n"
         "   add\n"
         "   subtract\n";
 
-    m.def("computePH", &computePH, "Compute Persistent Homology",
-          nb::arg("arr"), nb::arg("maxdim") = 3, nb::arg("top_dim") = false,
-          nb::arg("embedded") = false, nb::arg("location") = "yes",
-          nb::arg("representatives") = false, nb::arg("n_threads") = 1,
-          nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false);
+    const auto def_computePH = [&m](const char *name, auto function, const char *doc) {
+        m.def(name, function, doc,
+              nb::arg("arr"), nb::arg("maxdim") = 3, nb::arg("top_dim") = false,
+              nb::arg("embedded") = false, nb::arg("location") = "yes",
+              nb::arg("representatives") = false, nb::arg("n_threads") = 1,
+              nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false);
+    };
+    def_computePH("computePH", &computePH_construction<false>,
+                  "Compute Persistent Homology (V-construction)");
+    def_computePH("computePH_T", &computePH_construction<true>,
+                  "Compute Persistent Homology (T-construction)");
 
-#ifdef CRIPSER_ZIGZAG_BINDING
-    // Zigzag persistence chooses V/T at run time, so only one module needs it.
     m.def("computeZigzag", &computeZigzag, "Compute zigzag persistence of a mask sequence",
           nb::arg("masks"), nb::arg("tconstruction") = false,
           nb::arg("union_connect") = false, nb::arg("maxdim") = 3,
           nb::arg("exhaustive") = true);
-#endif
 
 #ifdef VERSION_INFO
     m.attr("__version__") = VERSION_INFO;
