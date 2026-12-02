@@ -12,11 +12,11 @@ import copy
 import glob
 import re
 import struct
-from typing import Any, Sequence
+from typing import Any, Sequence, Union
 
 import numpy as np
 
-PathLike = str | Path
+PathLike = Union[str, Path]
 
 _DIPHA_MAGIC = 8067171840
 _DIPHA_COMPLEX_TYPE = 1

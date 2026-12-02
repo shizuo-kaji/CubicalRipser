@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Sequence, Union
 
 import ot
 import torch
 
 
-TensorLike2D = torch.Tensor | Sequence[float] | Sequence[Sequence[float]]
+TensorLike2D = Union[torch.Tensor, Sequence[float], Sequence[Sequence[float]]]
 
 
 def _as_2d_tensor(data: TensorLike2D, *, name: str) -> torch.Tensor:

@@ -12,7 +12,7 @@ This makes outputs directly compatible with existing utilities such as
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Sequence, Union
 
 import numpy as np
 
@@ -27,7 +27,7 @@ except ModuleNotFoundError:
     gudhi = None  # type: ignore[assignment]
 
 
-ArrayLike = np.ndarray | Sequence[float] | Sequence[Sequence[float]]
+ArrayLike = Union[np.ndarray, Sequence[float], Sequence[Sequence[float]]]
 
 
 def _require_gudhi() -> None:
