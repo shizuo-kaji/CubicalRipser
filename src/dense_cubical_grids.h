@@ -266,16 +266,21 @@ public:
 		axyz = ax * ay * az;
 	}
 
-	// True when the computation will go through the planar fast path in
-	// ph_2d.cpp, which uses its own 31-bit packing and so is not bound by the
-	// 15-bit Cube encoding.  Mirrors the guards in compute_PH_2d() and its
-	// callers.  `representatives` forces the generic path as well, since
-	// compute_homology_representatives() builds Cubes for every cell, and so
-	// does 1D input with a periodic axis, which the planar path leaves to it.
-	bool usesPlanarFastPath() const {
+	// True when the 1D/2D path (compute_PH_2d in ph_2d.cpp) computes this
+	// grid: 1D or 2D input, by union-find (top_dim of 2D input uses the
+	// duality instead), except 1D input with a periodic axis, which the
+	// general algorithm computes.
+	bool takes2dPath() const {
 		return dim <= 2 && az == 1 && aw == 1 &&
 		       (config->periodic == 0 || dim == 2) &&
-		       config->method == LINKFIND && !config->representatives;
+		       config->method == LINKFIND;
+	}
+
+	// True when no Cube is built for this grid: the 1D/2D path uses its own
+	// 31-bit packing, so the 15-bit Cube encoding does not bound it, unless
+	// compute_homology_representatives() builds Cubes for every cell.
+	bool usesPlanarFastPath() const {
+		return takes2dPath() && !config->representatives;
 	}
 
 	// Reject degenerate empty axes, and shapes the 15-bit cell encoding in Cube
@@ -316,14 +321,7 @@ public:
 		img_w = aw;
         planar_fastpath_dense.clear();
 		const double sgn = embedded ? -1 : 1;
-        const bool use_planar_fastpath_storage =
-            !embedded &&
-            (config->periodic == 0 || dim == 2) &&
-            config->method == LINKFIND &&
-            !config->representatives &&
-            dim <= 2 &&
-            az == 1 &&
-            aw == 1;
+        const bool use_planar_fastpath_storage = !embedded && usesPlanarFastPath();
         if (use_planar_fastpath_storage) {
             const size_t planar_size =
                 static_cast<size_t>(ax) * static_cast<size_t>(ay);

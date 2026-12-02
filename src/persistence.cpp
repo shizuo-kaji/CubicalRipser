@@ -219,10 +219,10 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
   Persistence result{{}, InputCoordinates(dcg)};
   std::vector<WritePairs> &pairs = result.pairs;
 
-  if (dcg.dim <= 2 && dcg.az == 1 && dcg.aw == 1 &&
-      compute_PH_2d(&dcg, pairs, config)) {
+  if (dcg.takes2dPath()) {
     // 1D and 2D: dedicated union-find path for H_0 and H_1 (and H_2 of the
     // 2-torus); 1D input with a periodic axis takes the general path.
+    compute_PH_2d(&dcg, pairs, config);
     timer.report("Computation");
   } else {
     // H_0 by union-find over the axis-aligned edges, then one cohomology

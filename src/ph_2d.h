@@ -16,12 +16,10 @@
 #include "write_pairs.h"
 
 // Compute H_0 (and in 2-D the higher dimensions) directly from a loaded
-// DenseCubicalGrids.  Returns false, computing nothing, unless the grid is
-// effectively 1-D or 2-D (az == 1, aw == 1), config.method == LINKFIND, and
-// it is not 1-D with a periodic axis.
+// DenseCubicalGrids.
 //
-// Precondition: every value is at most the threshold, and cells at the
-// threshold never enter (gridFromArray clamps the input).
-bool compute_PH_2d(DenseCubicalGrids* dcg,
+// Preconditions: dcg->takes2dPath(); every value is at most the threshold,
+// and cells at the threshold never enter (gridFromArray clamps the input).
+void compute_PH_2d(DenseCubicalGrids* dcg,
                    std::vector<WritePairs>& writepairs,
                    const Config& config);

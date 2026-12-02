@@ -251,7 +251,7 @@ constexpr uint32_t OUTSIDE_FAR = INVALID_ID - 1u;
 // H_1 of the torus over F_2, and the class of the 2-torus is born when its
 // last square enters.
 template <bool Periodic>
-bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
+void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                         std::vector<WritePairs>& writepairs,
                         const Config& config) {
     const bool one_dim = (dcg->dim == 1);
@@ -262,7 +262,6 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
 
     const uint32_t IH = (tcon && !px) ? (dcg->ax - 1u) : dcg->ax;
     const uint32_t IW = one_dim ? 1u : ((tcon && !py) ? (dcg->ay - 1u) : dcg->ay);
-    if (IH == 0 || IW == 0) return false;
 
     const uint32_t VH = (tcon && !px) ? (IH + 1u) : IH;
     const uint32_t VW = one_dim ? 1u : ((tcon && !py) ? (IW + 1u) : IW);
@@ -727,7 +726,7 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
     if (one_dim || config.maxdim < 1) {
         auto h0_pairs = compute_h0_pairs();
         writepairs.insert(writepairs.end(), h0_pairs.begin(), h0_pairs.end());
-        return true;
+        return;
     }
 
     auto compute_h1_pairs = [&]() {
@@ -861,19 +860,16 @@ bool compute_PH_2d_impl(DenseCubicalGrids* dcg,
             }
         }
     }
-    return true;
 }
 
 } // namespace
 
-bool compute_PH_2d(DenseCubicalGrids* dcg,
+void compute_PH_2d(DenseCubicalGrids* dcg,
                    std::vector<WritePairs>& writepairs,
                    const Config& config) {
-    if (dcg->dim == 0 || dcg->dim >= 3) return false;
-    if (dcg->az != 1 || dcg->aw != 1) return false;
-    if (config.method != LINKFIND) return false;
-    if (config.periodic == 0)
-        return compute_PH_2d_impl<false>(dcg, writepairs, config);
-    if (dcg->dim == 1) return false; // 1D periodic: the general algorithm
-    return compute_PH_2d_impl<true>(dcg, writepairs, config);
+    if (config.periodic == 0) {
+        compute_PH_2d_impl<false>(dcg, writepairs, config);
+    } else {
+        compute_PH_2d_impl<true>(dcg, writepairs, config);
+    }
 }
