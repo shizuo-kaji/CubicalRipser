@@ -290,7 +290,8 @@ ComputePairs::ComputePairs(DenseCubicalGrids *_dcg,
 template <typename Column>
 void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
                                   uint64_t &num_apparent_pairs) {
-  std::vector<WritePairs> local_wp;
+  // Pairs are appended to the output in place.
+  std::vector<WritePairs> &pairs = *wp;
 
   CachedColumn batch_column;
   batch_column.reserve((dcg->dim == 4) ? 8u : 6u);
@@ -381,23 +382,20 @@ void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
         if (birth != death) {
           const auto b = dcg->ParentVoxel(dim, ctr[i]);
           const auto d = dcg->ParentVoxel(dim + 1, pivot);
-          local_wp.emplace_back(dim, birth, death, b[0], b[1], b[2], b[3],
-                                d[0], d[1], d[2], d[3]);
+          pairs.emplace_back(dim, birth, death, b[0], b[1], b[2], b[3],
+                             d[0], d[1], d[2], d[3]);
         }
         break;
       }
 
       if (birth != dcg->threshold) {
         const auto b = dcg->ParentVoxel(dim, ctr[i]);
-        local_wp.emplace_back(
-            WritePairs(dim, birth, dcg->threshold, b[0], b[1], b[2], b[3],
-                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL));
+        pairs.emplace_back(dim, birth, dcg->threshold, b[0], b[1], b[2], b[3],
+                           NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
       }
       break;
     }
   }
-
-  wp->insert(wp->end(), local_wp.begin(), local_wp.end());
 }
 
 void ComputePairs::compute_pairs_main(vector<Cube> &ctr) {
