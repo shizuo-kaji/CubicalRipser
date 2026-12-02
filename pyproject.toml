@@ -14,13 +14,12 @@ dependencies = ["numpy"]
 
 [build-system]
 # setuptools reads metadata from [project]; setup.py drives CMake directly.
-# cmake/ninja here lets isolated `pip` builds succeed even on fresh Windows hosts.
+# cmake here lets isolated `pip` builds succeed on hosts without CMake.
 # nanobind is needed at build time so CMakeLists.txt can find_package(nanobind).
 requires = [
   "setuptools>=69",
   "wheel",
   "cmake>=3.26",
-  "ninja>=1.11",
   "nanobind>=2.0",
 ]
 build-backend = "setuptools.build_meta"

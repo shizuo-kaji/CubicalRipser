@@ -61,7 +61,7 @@ target_link_libraries(_cripser PRIVATE mylib)
 
 # Inject package version from setup.py if provided
 if(DEFINED CRIPSER_VERSION)
-  message(STATUS "Injecting version ${CRIPSER_VERSION} into pybind11 modules")
+  message(STATUS "Injecting version ${CRIPSER_VERSION} into the extension")
   target_compile_definitions(_cripser PRIVATE VERSION_INFO="${CRIPSER_VERSION}")
 endif()
 

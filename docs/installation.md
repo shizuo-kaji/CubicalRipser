@@ -52,8 +52,8 @@ optional dependencies when needed.
 ## Build from source
 
 Requirements are a C++17 compiler (GCC, Clang, or MSVC), Python development
-headers, CMake, and nanobind. The Python build declares CMake ≥ 3.21,
-Ninja ≥ 1.11, and nanobind ≥ 2.0 as build dependencies.
+headers, CMake ≥ 3.26, and nanobind. The Python build declares CMake ≥ 3.26
+and nanobind ≥ 2.0 as build dependencies.
 
 ```bash
 git clone https://github.com/shizuo-kaji/CubicalRipser.git
@@ -65,7 +65,7 @@ python -m pip install .
 development without build isolation, install them into the active environment:
 
 ```bash
-python -m pip install 'setuptools>=69' wheel 'cmake>=3.21' 'ninja>=1.11' 'nanobind>=2.0' numpy
+python -m pip install 'setuptools>=69' wheel 'cmake>=3.26' 'nanobind>=2.0' numpy
 python -m pip install -e . --no-build-isolation
 ```
 

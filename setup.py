@@ -1,4 +1,4 @@
-"""Build script that drives CMake to compile pybind11 extensions.
+"""Build script that drives CMake to compile the nanobind extension.
 
 This setup.py intentionally keeps metadata in pyproject.toml and only
 implements a CMake-backed build_ext so `pip install .` works consistently.
@@ -6,7 +6,6 @@ implements a CMake-backed build_ext so `pip install .` works consistently.
 
 from __future__ import annotations
 
-import glob
 import os
 import shlex
 import shutil
@@ -49,20 +48,6 @@ class CMakeBuild(build_ext):
     to the correct `build_lib` location for packaging.
     """
 
-    def initialize_options(self) -> None:  # type: ignore[override]
-        super().initialize_options()
-        self._configured = False
-        self._build_temp = None
-
-    def run(self) -> None:  # type: ignore[override]
-        # Ensure CMake is available
-        try:
-            out = subprocess.check_output(["cmake", "--version"])  # noqa: S603,S607
-        except OSError as exc:  # pragma: no cover
-            raise RuntimeError("CMake is required to build the extensions") from exc
-        # Proceed with normal build_ext flow
-        super().run()
-
     def build_extension(self, ext: CMakeExtension) -> None:  # type: ignore[override]
         assert isinstance(ext, CMakeExtension)
 
@@ -95,7 +80,6 @@ class CMakeBuild(build_ext):
                 f"-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY={build_temp}",
                 f"-DCMAKE_BUILD_TYPE={cfg}",
                 "-DPython_EXECUTABLE=" + sys.executable,
-                "-DPython3_EXECUTABLE=" + sys.executable,
                 f"-DCRIPSER_VERSION={version}",
             ]
             if sys.platform == "darwin":

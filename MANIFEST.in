@@ -2,5 +2,4 @@
 recursive-include src *.cpp *.cxx *.cc *.c *.hpp *.h *.ipp
 prune src/cripser.egg-info
 exclude *.egg-info
-recursive-include pybind11 *
 include CMakeLists.txt
