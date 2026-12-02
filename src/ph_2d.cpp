@@ -410,9 +410,11 @@ bool compute_PH_2d(DenseCubicalGrids* dcg,
             ecoord.push_back(pack_edge_coord(0u, ex, 0u));
             return;
         }
+        // In a V-construction image one pixel high or wide, an edge has no
+        // square on either side.  It still joins two vertices (H_0); with the
+        // outside on both sides it gives no H_1 pair.
         const bool has_above = (ey >= 1);
         const bool has_below = (ey < SW);
-        if (!has_above && !has_below) return;
         uint32_t s_a = INVALID_ID, s_b = INVALID_ID;
         double pa = threshold, pb = threshold;
         if (has_above) {
@@ -438,7 +440,6 @@ bool compute_PH_2d(DenseCubicalGrids* dcg,
     auto add_yedge = [&](uint32_t ex, uint32_t ey, auto split) {
         const bool has_left = (ex >= 1);
         const bool has_right = (ex < SH);
-        if (!has_left && !has_right) return;
         uint32_t s_l = INVALID_ID, s_r = INVALID_ID;
         double pl = threshold, pr = threshold;
         if (has_left) {

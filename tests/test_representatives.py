@@ -59,6 +59,35 @@ def test_representatives_return_closed_homology_cycles(module):
     assert _boundary_mod_2(h1[0]) == Counter()
 
 
+@pytest.mark.parametrize("module", [cripser, tcripser])
+@pytest.mark.parametrize("shape", [(1, 9), (9, 1)])
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_representatives_of_an_image_one_pixel_wide(module, shape, order):
+    values = np.random.default_rng(0).random(9)
+    arr = np.asarray(values.reshape(shape), order=order)
+
+    default_pairs = module.computePH(arr)
+    pairs, cycles = module.computePH(arr, representatives=True)
+
+    np.testing.assert_array_equal(default_pairs, pairs)
+    assert len(cycles) == len(pairs)
+
+    # The strip has the persistence of the 1D input, with the coordinates on
+    # the strip's axis.
+    expected = module.computePH(values)
+    if shape[0] == 1:
+        expected[:, [3, 4, 6, 7]] = expected[:, [4, 3, 7, 6]]
+    np.testing.assert_array_equal(pairs, expected)
+
+    # Only H_0: each cycle is a single vertex (a closed 0-chain).
+    for pair, cycle in zip(pairs, cycles):
+        assert int(pair[0]) == 0
+        assert len(cycle) == 1
+        x, y, _, _ = cycle[0]
+        if module is cripser:  # V-construction: the vertex is the pixel
+            assert arr[x, y] == pair[1]
+
+
 def test_compute_ph_wrapper_preserves_representative_alignment():
     pairs, cycles = cripser.compute_ph(_annulus(), maxdim=1, representatives=True)
 
