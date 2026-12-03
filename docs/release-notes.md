@@ -3,6 +3,7 @@
 [Manual](README.md) · [Installation](installation.md)
 
 - **Unreleased**
+  - `wasserstein_distance` computes distances between closely spaced bars at large coordinate offsets and returns zero gradients for identical diagrams. Results use the inputs’ common device and promoted dtype (at least float32). An empty diagram needs only linear time and memory. The transport order `p` must be finite.
   - `import cripser` works on Python 3.9 and loads PyTorch and POT on first access to a function that needs them.
   - The dedicated 2D computation uses less memory. On a 2000 × 2000 random image, median peak RSS fell from 1,111 to 1,035 MiB for V and from 1,082 to 1,029 MiB for T during the cleanup.
   - `persistence_image` can estimate its birth and lifetime ranges from a PyTorch tensor with the default PyTorch dtype.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Sequence, Union
 
 import ot
@@ -27,7 +28,7 @@ def _extract_ot_points(
     *,
     name: str,
     dim: int | None,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> torch.Tensor:
     points = _as_2d_tensor(data, name=name)
     n = points.shape[0]
 
@@ -39,12 +40,12 @@ def _extract_ot_points(
         pairs = points[:, 1:3]
         finite = torch.isfinite(pairs).all(dim=1)
         keep = keep & finite
-        return pairs[keep], keep
+        return pairs[keep]
 
     # GUDHI-style diagram: (birth, death)
     if points.shape[1] == 2:
         keep = torch.isfinite(points).all(dim=1)
-        return points[keep], keep
+        return points[keep]
 
     if dim is not None:
         raise ValueError(
@@ -53,18 +54,35 @@ def _extract_ot_points(
         )
     if torch.any(~torch.isfinite(points)).item():
         raise ValueError(f"`{name}` contains non-finite coordinates.")
-    keep = torch.ones(n, dtype=torch.bool, device=points.device)
-    return points, keep
+    return points
 
 
 def _distance_to_diagonal(points: torch.Tensor, *, q: float) -> torch.Tensor:
     if points.ndim != 2 or points.shape[1] != 2:
         raise ValueError("Diagonal projection requires point arrays of shape (n, 2).")
-    if points.shape[0] == 0:
-        return torch.empty((0,), dtype=points.dtype, device=points.device)
-    mid = 0.5 * (points[:, 0] + points[:, 1])
-    proj = torch.stack((mid, mid), dim=1)
-    return torch.cdist(points, proj, p=float(q)).diagonal()
+    birth, death = points.unbind(dim=1)
+    gap = (death - birth).abs()
+    if q == 1.0:
+        return gap
+    # The two displacements to the midpoint each have magnitude |d - b| / 2.
+    # Subtract first for close endpoints. Halving first handles opposite-sign
+    # finite endpoints whose difference overflows.
+    half_gap = (death * 0.5 - birth * 0.5).abs()
+    if q < 1.0:
+        # Preserve the midpoint projection for the supported quasi-norms.
+        return torch.linalg.vector_norm(torch.stack((half_gap, half_gap), dim=1), ord=q, dim=1)
+    scale = 2.0 ** (1.0 / q - 1.0)
+    return torch.where(gap.isinf(), half_gap * (2.0 * scale), gap * scale)
+
+
+def _cost_power(cost: torch.Tensor, exponent: float) -> torch.Tensor:
+    if exponent == 1.0:
+        return cost
+    if exponent < 1.0:
+        # Choose a zero gradient at exact matches where the power is singular.
+        zero = cost == 0
+        return cost.masked_fill(zero, 1.0).pow(exponent).masked_fill(zero, 0.0)
+    return cost.pow(exponent)
 
 
 def wasserstein_distance(
@@ -77,22 +95,22 @@ def wasserstein_distance(
     num_iter_max: int = 10000,
     return_pth_power: bool = False,
 ) -> torch.Tensor:
-    """Compute a differentiable p-Wasserstein distance with entropic OT.
+    """Compute a differentiable p-Wasserstein distance with optimal matching to the diagonal.
 
     Notes
-    - If `x`/`y` are shape `(n, 9)`, they are interpreted as
+    - If `x`/`y` have 9 or 11 columns, they are interpreted as
       CubicalRipser rows `[dim, birth, death, ...]` and converted internally
       to GUDHI-style `(birth, death)` pairs.
     - If `dim` is set for CubicalRipser inputs, only that homology dimension
       is used.
     - Non-finite birth/death pairs are dropped.
-    - Uses POT's `ot.emd` with torch tensors for autograd compatibility.
+    - Uses POT's `ot.emd2` when both filtered diagrams contain points.
     - Ground metric is Minkowski-`q`, and cost is `||x_i - y_j||_q^p`.
     - Returns `W_p` by default (i.e. `(OT_cost)^(1/p)`).
     """
 
-    x_points, x_keep = _extract_ot_points(x, name="x", dim=dim)
-    y_points, y_keep = _extract_ot_points(y, name="y", dim=dim)
+    x_points = _extract_ot_points(x, name="x", dim=dim)
+    y_points = _extract_ot_points(y, name="y", dim=dim)
 
     if x_points.shape[1] != y_points.shape[1]:
         raise ValueError(
@@ -102,39 +120,49 @@ def wasserstein_distance(
     if x_points.device != y_points.device:
         raise ValueError("`x` and `y` must be on the same device.")
 
-    if p <= 0:
-        raise ValueError("`p` must be positive.")
-    if q <= 0:
+    if not (p > 0 and math.isfinite(p)):
+        raise ValueError("`p` must be positive and finite.")
+    if not q > 0:
         raise ValueError("`q` must be positive.")
     if num_iter_max <= 0:
         raise ValueError("`num_iter_max` must be a positive integer.")
 
     common_dtype = torch.promote_types(x_points.dtype, y_points.dtype)
+    if common_dtype in (torch.float16, torch.bfloat16):
+        common_dtype = torch.float32
     x_points = x_points.to(dtype=common_dtype)
     y_points = y_points.to(dtype=common_dtype)
 
     n = x_points.shape[0]
     m = y_points.shape[0]
     if n == 0 and m == 0:
-        return torch.zeros((), dtype=x_points.dtype, device=x_points.device)
+        return x_points.sum() + y_points.sum()
+    if n == 0 or m == 0:
+        points, empty = (x_points, y_points) if n else (y_points, x_points)
+        costs = _distance_to_diagonal(points, q=q)
+        if return_pth_power:
+            distance = _cost_power(costs, p).sum()
+        else:
+            distance = torch.linalg.vector_norm(costs, ord=p)
+        return distance + empty.sum()
 
     cost_matrix = torch.zeros(
         (n + 1, m + 1),
         dtype=common_dtype,
         device=x_points.device,
     )
-    if n > 0 and m > 0:
-        cost_matrix[:n, :m] = torch.cdist(x_points, y_points, p=float(q))
-    if n > 0:
-        cost_matrix[:n, m] = _distance_to_diagonal(x_points, q=q)
-    if m > 0:
-        cost_matrix[n, :m] = _distance_to_diagonal(y_points, q=q)
-    if p != 1.0:
-        cost_matrix = cost_matrix.pow(float(p))
+    # The matrix-multiplication Euclidean kernel subtracts squared absolute
+    # coordinates and can lose the entire distance after a common translation.
+    cost_matrix[:n, :m] = torch.cdist(
+        x_points, y_points, p=float(q), compute_mode="donot_use_mm_for_euclid_dist"
+    )
+    cost_matrix[:n, m] = _distance_to_diagonal(x_points, q=q)
+    cost_matrix[n, :m] = _distance_to_diagonal(y_points, q=q)
+    cost_matrix = _cost_power(cost_matrix, p)
 
-    a = torch.ones(n+1)
+    a = cost_matrix.new_ones(n + 1)
     a[-1] = m
-    b = torch.ones(m+1)
+    b = cost_matrix.new_ones(m + 1)
     b[-1] = n
 
     distance_p = ot.emd2(
@@ -149,9 +177,7 @@ def wasserstein_distance(
         )
 
     distance_p = torch.clamp_min(distance_p, 0.0)
-    if return_pth_power or p == 1.0:
-        return distance_p
-    return distance_p.pow(1.0 / float(p))
+    return distance_p if return_pth_power else _cost_power(distance_p, 1.0 / p)
 
 
 __all__ = ["wasserstein_distance"]

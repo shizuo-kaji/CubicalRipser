@@ -81,10 +81,17 @@ distance = cripser.wasserstein_distance(a, b, p=2.0, q=2.0)
 distance.backward()
 ```
 
-`p` controls the Wasserstein order and `q` the ground Minkowski metric.
-Matching to the diagonal is included, and nonfinite pairs are dropped.
-With full PH tables, use `dim=k` to compare a specific homology dimension;
-otherwise dimensions are pooled. Inputs must be on the same device.
+The finite positive order `p` controls how matching costs are summed. For
+the usual ground norms (`q >= 1`, including infinity), the distance from
+a bar to the diagonal is `abs(death - birth) * 2**(1/q - 1)`. The supported
+`0 < q < 1` convention uses the same midpoint projection. If one diagram is
+empty, all bars in the other diagram match the diagonal. At an exact match
+the backward pass returns a zero gradient.
+
+Nonfinite pairs are dropped. With full PH tables, use `dim=k` to compare
+one homology dimension. By default all dimensions are pooled.
+Both inputs must be on the same device. The result uses that device and the
+promoted input dtype, with at least float32 precision.
 `return_pth_power=True` returns the transport cost before taking the p-th root.
 
 Applications: [Homology-enhanced CNNs](https://github.com/shizuo-kaji/HomologyCNN)
