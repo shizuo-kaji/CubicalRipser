@@ -1,7 +1,5 @@
 /* Python binding for zigzag persistence of mask sequences. */
 
-#pragma once
-
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -18,7 +16,7 @@ namespace nb = nanobind;
 // Returns an (n, 9) float64 array
 //   [dim, birth, death, birth_x, birth_y, birth_z, death_x, death_y, death_z]
 // with birth/death in frame units (coarse position / 2).
-inline nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
+static nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
                                 bool tconstruction, bool union_connect,
                                 int maxdim, bool exhaustive) {
   const size_t nd = masks.ndim();
@@ -70,4 +68,11 @@ inline nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
   nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<double *>(p); });
   const size_t shape[2] = {rows, cols};
   return nb::cast(nb::ndarray<nb::numpy, double, nb::ndim<2>>(data, 2, shape, owner));
+}
+
+void bind_zigzag(nb::module_ &m) {
+  m.def("computeZigzag", &computeZigzag, "Compute zigzag persistence of a mask sequence",
+        nb::arg("masks"), nb::arg("tconstruction") = false,
+        nb::arg("union_connect") = false, nb::arg("maxdim") = 3,
+        nb::arg("exhaustive") = true);
 }

@@ -56,7 +56,7 @@ target_link_libraries(mylib PUBLIC Threads::Threads)
 # Python module using nanobind, for both constructions. STABLE_ABI lets a
 # single wheel built on Python ≥3.12 cover all newer CPython versions
 # (Limited API / abi3).
-nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp)
+nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp src/zigzag_pybind.cpp)
 target_link_libraries(_cripser PRIVATE mylib)
 
 # Inject package version from setup.py if provided
