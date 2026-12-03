@@ -2,9 +2,13 @@
 
 [Manual](README.md) · [Installation](installation.md)
 
-- v0.0.38**:
-  - Faster 3D and 4D computations: about 15–25% less time for 3D input and about 40–55% less for 4D input, with slightly less memory.
-  - New `threshold` argument of `compute_ph` and `computePH`, the counterpart of the CLI `--threshold`: only cells with filtration value below it are computed. Previously the Python API had no threshold.
+- **Unreleased**
+  - `import cripser` works on Python 3.9 and loads PyTorch and POT on first access to a function that needs them.
+  - The dedicated 2D computation uses less memory. On a 2000 × 2000 random image, median peak RSS fell from 1,111 to 1,035 MiB for V and from 1,082 to 1,029 MiB for T during the cleanup.
+  - `persistence_image` can estimate its birth and lifetime ranges from a PyTorch tensor with the default PyTorch dtype.
+  - The CLI reports the computation method as `link_find` or `top_dim`. The help for each executable describes its own invocation and the 1D/2D thread setting.
+  - The general reduction now finishes columns that require more than a million additions. Large grids and column counts that exceed the internal index limits raise an error. The Python output table can address more than 2³¹ entries.
+  - Source builds require CMake 3.26 or newer and link the standard threading library. Single-configuration CMake builds default to Release. Wheel builds now package the extension from the requested configuration even when the build directory also contains a Debug or older extension.
   - New `periodic` argument of `compute_ph`, `computePH` and `compute_ph_torch`, and CLI option `--periodic`: [computation on a torus](concepts.md#periodic-boundaries), with the two ends of every axis (or, in Python, of selected axes) identified. When every axis is periodic, `maxdim` can reach the number of axes. `top_dim` computes the top dimension by the duality of the torus, and `embedded` pads only the axes that are not periodic.
   - Fix: under the V-construction, 2D input of shape `(1, n)` or `(n, 1)` reported every pixel as an essential H₀ class, and `representatives=True` raised `RuntimeError`. It now gives the pairs of the same values as 1D input.
   - Fix: `load_dipha_complex` (and `load_image` for `.complex` files) read the values in the wrong axis order for 2D–4D input, so `save_image` followed by `load_image` scrambled the array; `save_dipha_complex` wrote 4D arrays in that order too. Both now use the order of the CLI and of DIPHA (first axis fastest) for every number of axes. `transpose_to_numpy` now defaults to `True`.
@@ -15,6 +19,9 @@
   - Removed experimental CLI options `--vector-working-column` and `--explicit-clearing` / `--no-explicit-clearing`; the pivot table is always compressed before clearing, as it was by default.
   - CLI `--threshold` is checked as in Python: `nan` is an error, and `inf` means no threshold (values at `DBL_MAX` no longer enter, and essential deaths are `DBL_MAX` rather than `inf`).
   - One extension module, `cripser._cripser`, computes both constructions; `cripser.tcripser` and the top-level `tcripser` are now Python modules with the same `computePH`. A source tree built in place (`pip install -e .`, `setup.py build_ext --inplace`) keeps the old `cripser/tcripser*.so` (or `.pyd`), which Python imports in place of `cripser/tcripser.py`; delete it.
+- **v0.0.38**:
+  - Faster 3D and 4D computations: about 15–25% less time for 3D input and about 40–55% less for 4D input, with slightly less memory.
+  - New `threshold` argument of `compute_ph` and `computePH`, the counterpart of the CLI `--threshold`: only cells with filtration value below it are computed. Previously the Python API had no threshold.
 - **v0.0.37**:
   - New `compute_zigzag` for [zigzag persistence](zigzag.md) of sequences of binary masks (V/T constructions, intersection or union connections).
   - New `cripser.datasets` [generators of synthetic arrays](python-api.md#synthetic-arrays): uniform noise, Gaussian random fields, and distances to a sphere, a torus, or a set of points. The small files under `sample/` were removed; the examples generate their inputs.
