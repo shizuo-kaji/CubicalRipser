@@ -6,19 +6,17 @@ import numpy as np
 import pytest
 
 import cripser
-import tcripser
 
 
-@pytest.mark.parametrize("module", [cripser, tcripser])
 @pytest.mark.parametrize(
     "shape, maxdim",
     [((256, 256), 1), ((3000,), 0), ((24, 24, 24), 2)],
 )
-def test_thread_count_does_not_change_output(module, shape, maxdim):
+def test_thread_count_does_not_change_output(compute_ph_raw, shape, maxdim):
     arr = np.random.default_rng(1).random(shape)
-    expected = module.computePH(arr, maxdim=maxdim, n_threads=1)
+    expected = compute_ph_raw(arr, maxdim=maxdim, n_threads=1)
     for n_threads in (2, 4, 8, 0):
-        got = module.computePH(arr, maxdim=maxdim, n_threads=n_threads)
+        got = compute_ph_raw(arr, maxdim=maxdim, n_threads=n_threads)
         assert np.array_equal(got, expected), f"differs at n_threads={n_threads}"
 
 

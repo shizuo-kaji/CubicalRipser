@@ -3,8 +3,6 @@ import pytest
 
 import cripser
 
-tcripser = pytest.importorskip("tcripser")
-
 
 def _finite_rows(info: np.ndarray, value_bound: float = 1e5) -> np.ndarray:
     """Drop essential classes encoded with huge sentinel values."""
@@ -12,22 +10,18 @@ def _finite_rows(info: np.ndarray, value_bound: float = 1e5) -> np.ndarray:
     return info[mask]
 
 
-@pytest.mark.parametrize(
-    "module_name, compute_fn",
-    [("cripser", cripser.computePH), ("tcripser", tcripser.computePH)],
-)
 @pytest.mark.parametrize("embedded", [False, True])
-def test_birth_death_locations_are_value_consistent(module_name, compute_fn, embedded):
+def test_birth_death_locations_are_value_consistent(compute_ph_raw, embedded):
     n = 14
     rng = np.random.default_rng(0)
     arr = rng.random((n, n, n), dtype=np.float64)
 
-    info = compute_fn(arr, embedded=embedded, maxdim=2)
+    info = compute_ph_raw(arr, embedded=embedded, maxdim=2)
     assert info.ndim == 2
     assert info.shape[1] == 9
 
     finite = _finite_rows(info)
-    assert finite.shape[0] > 0, f"{module_name} returned no finite classes to validate"
+    assert finite.shape[0] > 0
 
     birth_coords = finite[:, 3:6].astype(np.int64)
     death_coords = finite[:, 6:9].astype(np.int64)

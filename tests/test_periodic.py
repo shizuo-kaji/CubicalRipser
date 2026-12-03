@@ -14,7 +14,6 @@ from math import comb
 
 import numpy as np
 import pytest
-from cli_helpers import requires_cli, run_cli
 
 import cripser
 from cripser import compute_ph, datasets
@@ -355,13 +354,12 @@ def test_compute_ph_torch_passes_periodic():
     assert tensor.grad is not None and tensor.grad.abs().sum() > 0
 
 
-@requires_cli
 @pytest.mark.parametrize("filtration", FILTRATIONS)
 @pytest.mark.parametrize("shape", [(12,), (7, 8), (5, 4, 6), (3, 4, 3, 3)])
 @pytest.mark.parametrize("options", [[], ["--top_dim"], ["--embedded"]])
-def test_cli_periodic_matches_python(tmp_path, filtration, shape, options):
+def test_cli_periodic_matches_python(run_cli, filtration, shape, options):
     arr = datasets.uniform_noise(shape, levels=5, seed=12)
-    table = run_cli(tmp_path, arr, filtration, "--periodic", *options, "--maxdim", "4")
+    table = run_cli(arr, filtration, "--periodic", *options, "--maxdim", "4")
     fn = cripser.computePH if filtration == "V" else cripser.computePH_T
     expected = fn(arr, maxdim=4, periodic=True, top_dim="--top_dim" in options,
                   embedded="--embedded" in options)

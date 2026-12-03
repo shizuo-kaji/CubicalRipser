@@ -1,43 +1,26 @@
-import json
-from pathlib import Path
-
 import numpy as np
 import pytest
 
 import cripser
-import tcripser
 
 # Skip these tests gracefully when gudhi is not installed locally.
 gd = pytest.importorskip("gudhi", reason="GUDHI is required for cross-library comparisons")
 
-def _against_gudhi(dim=4,filtration="V"):
-    arr = np.random.random([10]*dim)
-    ph = cripser.compute_ph(arr, maxdim=dim-1, filtration=filtration)
-    ph = cripser.to_gudhi_diagrams(ph)
-    if filtration=="V":
+@pytest.mark.parametrize("shape", [(10,), (10, 10), (10, 10, 10), (5, 5, 5, 5)])
+@pytest.mark.parametrize("filtration", ["V", "T"])
+def test_cripser_vs_gudhi(shape, filtration):
+    arr = np.random.default_rng(42).random(shape)
+    maxdim = arr.ndim - 1
+    ph = cripser.compute_ph(arr, maxdim=maxdim, filtration=filtration)
+    diagrams = cripser.to_gudhi_diagrams(ph, maxdim=maxdim)
+    if filtration == "V":
         cc = gd.CubicalComplex(vertices=arr)
     else:
         cc = gd.CubicalComplex(top_dimensional_cells=arr)
     cc.persistence(homology_coeff_field=2, min_persistence=0)
-    for d in range(dim-1):
-        cripser_ints =  np.asarray(ph[d])
-        gudhi_ints = np.asarray(cc.persistence_intervals_in_dimension(d))
-        # Sort intervals lexicographically by (birth, death) for stable comparison
-        def sort_ints(a):
-            if a.size == 0:
-                return a.reshape(0, 2)
-            return a[np.lexsort((a[:, 1], a[:, 0]))]
-        ci = sort_ints(cripser_ints)
-        gi = sort_ints(gudhi_ints)
-        print("cripser", d,ci.shape)
-        print(gi.shape)
-        assert ci.shape == gi.shape, f"Mismatch count in dim {d}: {ci.shape} vs {gi.shape}"
-        assert np.allclose(ci, gi), f"Intervals differ in dim {d}"
-
-def test_cripser_vs_gudhi():
-    for d in range(1, 4):
-        for filtration in ["V", "T"]:
-           _against_gudhi(dim=d, filtration=filtration)
+    for d in range(maxdim + 1):
+        expected = cc.persistence_intervals_in_dimension(d)
+        assert sorted(map(tuple, diagrams[d])) == sorted(map(tuple, expected)), f"H{d}"
 
 
 _INF_CUTOFF = np.finfo(np.float64).max / 4.0
@@ -50,10 +33,6 @@ def _make_unique_grid(shape, seed):
     # Keep perturbation tiny relative to the random signal while ensuring uniqueness
     arr += perturb * 1e-9
     return arr
-
-
-def _sorted_pairs(records):
-    return sorted(records, key=lambda r: (r[0], r[1], r[2], r[3], r[4], r[1], r[2]))
 
 
 def _extract_pairs_from_cripser(arr,filtration):
@@ -70,7 +49,7 @@ def _extract_pairs_from_cripser(arr,filtration):
             death = np.inf
             death_coords = tuple([-1] * ndim)
         rows.append((dim, birth, death, birth_coords, death_coords))
-    return _sorted_pairs(rows)
+    return sorted(rows)
 
 
 def _extract_pairs_from_gudhi(arr, filtration):
@@ -84,7 +63,6 @@ def _extract_pairs_from_gudhi(arr, filtration):
         cc = gd.CubicalComplex(top_dimensional_cells=arr)
         cc.persistence(homology_coeff_field=2, min_persistence=0)
         paired, essential = cc.cofaces_of_persistence_pairs()
-    #print("gudhi paired:", paired)
 
     rows = []
     sentinel = tuple([-1] * len(shape))
@@ -118,7 +96,7 @@ def _extract_pairs_from_gudhi(arr, filtration):
                     sentinel,
                 ))
 
-    return _sorted_pairs(rows)
+    return sorted(rows)
 
 
 @pytest.mark.parametrize(
@@ -130,8 +108,6 @@ def test_birth_death_locations_match_gudhi(shape, seed):
     for filtration in ["V", "T"]:
         cripser_pairs = _extract_pairs_from_cripser(arr, filtration)
         gudhi_pairs = _extract_pairs_from_gudhi(arr, filtration)
-        print("\n\ngudhi_pairs:", gudhi_pairs)
-        print("\ncripser_pairs:", cripser_pairs)
         assert len(cripser_pairs) == len(gudhi_pairs)
         for c_pair, g_pair in zip(cripser_pairs, gudhi_pairs):
             assert c_pair[0] == g_pair[0], "Dimension mismatch"

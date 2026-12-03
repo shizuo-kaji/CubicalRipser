@@ -7,8 +7,6 @@ import pytest
 
 import cripser
 
-tcripser = pytest.importorskip("tcripser")
-
 
 def _annulus() -> np.ndarray:
     """A small planar filtration with one finite H_1 interval."""
@@ -35,13 +33,12 @@ def _boundary_mod_2(chain: list[list[int]]) -> Counter[tuple[int, int, int]]:
     return boundary
 
 
-@pytest.mark.parametrize("module", [cripser, tcripser])
-def test_representatives_return_closed_homology_cycles(module):
+def test_representatives_return_closed_homology_cycles(compute_ph_raw):
     arr = _annulus()
 
-    default_pairs = module.computePH(arr, maxdim=1)
-    disabled_pairs = module.computePH(arr, maxdim=1, representatives=False)
-    pairs, cycles = module.computePH(arr, maxdim=1, representatives=True)
+    default_pairs = compute_ph_raw(arr, maxdim=1)
+    disabled_pairs = compute_ph_raw(arr, maxdim=1, representatives=False)
+    pairs, cycles = compute_ph_raw(arr, maxdim=1, representatives=True)
 
     # The default (optimized cohomology) path retains its public result and
     # return type; direct homology reduction is only entered when requested.
@@ -59,22 +56,21 @@ def test_representatives_return_closed_homology_cycles(module):
     assert _boundary_mod_2(h1[0]) == Counter()
 
 
-@pytest.mark.parametrize("module", [cripser, tcripser])
 @pytest.mark.parametrize("shape", [(1, 9), (9, 1)])
 @pytest.mark.parametrize("order", ["C", "F"])
-def test_representatives_of_an_image_one_pixel_wide(module, shape, order):
+def test_representatives_of_an_image_one_pixel_wide(compute_ph_raw, shape, order):
     values = np.random.default_rng(0).random(9)
     arr = np.asarray(values.reshape(shape), order=order)
 
-    default_pairs = module.computePH(arr)
-    pairs, cycles = module.computePH(arr, representatives=True)
+    default_pairs = compute_ph_raw(arr)
+    pairs, cycles = compute_ph_raw(arr, representatives=True)
 
     np.testing.assert_array_equal(default_pairs, pairs)
     assert len(cycles) == len(pairs)
 
     # The strip has the persistence of the 1D input, with the coordinates on
     # the strip's axis.
-    expected = module.computePH(values)
+    expected = compute_ph_raw(values)
     if shape[0] == 1:
         expected[:, [3, 4, 6, 7]] = expected[:, [4, 3, 7, 6]]
     np.testing.assert_array_equal(pairs, expected)
@@ -84,7 +80,7 @@ def test_representatives_of_an_image_one_pixel_wide(module, shape, order):
         assert int(pair[0]) == 0
         assert len(cycle) == 1
         x, y, _, _ = cycle[0]
-        if module is cripser:  # V-construction: the vertex is the pixel
+        if compute_ph_raw is cripser.computePH:  # V-construction: the vertex is the pixel
             assert arr[x, y] == pair[1]
 
 

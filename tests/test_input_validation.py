@@ -4,13 +4,11 @@ import numpy as np
 import pytest
 
 import cripser
-import tcripser
 
 
 # An axis longer than 2^15 overflowed the 15-bit coordinate packing in Cube:
 # (40000, 2, 2) segfaulted, and (34000, 2, 2) silently reported a clamped
 # coordinate (33000 came back as 32767) instead of failing.
-@pytest.mark.parametrize("module", [cripser, tcripser])
 @pytest.mark.parametrize(
     "shape, kwargs",
     [
@@ -20,27 +18,25 @@ import tcripser
         ((40000, 3), {"maxdim": 1, "representatives": True}),
     ],
 )
-def test_oversized_axis_is_rejected(module, shape, kwargs):
+def test_oversized_axis_is_rejected(compute_ph_raw, shape, kwargs):
     arr = np.zeros(shape)
     with pytest.raises(ValueError, match="exceeds the maximum"):
-        module.computePH(arr, **kwargs)
+        compute_ph_raw(arr, **kwargs)
 
 
 # The same sizes must keep working on the planar fast path, which uses its own
 # wider packing -- a long 1D time series is a documented use case.
-@pytest.mark.parametrize("module", [cripser, tcripser])
 @pytest.mark.parametrize("shape, maxdim", [((200000,), 0), ((40000, 3), 1)])
-def test_large_planar_inputs_still_supported(module, shape, maxdim):
+def test_large_planar_inputs_still_supported(compute_ph_raw, shape, maxdim):
     arr = np.random.default_rng(0).random(shape)
-    ph = module.computePH(arr, maxdim=maxdim)
+    ph = compute_ph_raw(arr, maxdim=maxdim)
     assert ph.shape[0] > 0
 
 
-@pytest.mark.parametrize("module", [cripser, tcripser])
 @pytest.mark.parametrize("shape", [(0, 5), (5, 0), (0,), (3, 0, 2)])
-def test_empty_axis_is_rejected(module, shape):
+def test_empty_axis_is_rejected(compute_ph_raw, shape):
     with pytest.raises(ValueError, match="length 0"):
-        module.computePH(np.zeros(shape))
+        compute_ph_raw(np.zeros(shape))
 
 
 # A single voxel has no edges, so the essential H0 birth was never initialised
@@ -92,12 +88,11 @@ def test_top_dim_of_1d_input_is_the_ordinary_computation():
 
 # maxdim was narrowed to 8 bits before being bounded by the input's
 # dimensions, so maxdim=256 computed H0 alone and a negative maxdim everything.
-@pytest.mark.parametrize("module", [cripser, tcripser])
 @pytest.mark.parametrize("shape", [(9, 10), (5, 6, 7)])
-def test_maxdim_beyond_the_dimensions(module, shape):
+def test_maxdim_beyond_the_dimensions(compute_ph_raw, shape):
     arr = np.random.default_rng(3).random(shape)
-    full = module.computePH(arr, maxdim=len(shape) - 1)
+    full = compute_ph_raw(arr, maxdim=len(shape) - 1)
     for maxdim in (len(shape), 256, 2**31 - 1):
-        np.testing.assert_array_equal(module.computePH(arr, maxdim=maxdim), full)
+        np.testing.assert_array_equal(compute_ph_raw(arr, maxdim=maxdim), full)
     with pytest.raises(ValueError, match="maxdim must not be negative"):
-        module.computePH(arr, maxdim=-1)
+        compute_ph_raw(arr, maxdim=-1)

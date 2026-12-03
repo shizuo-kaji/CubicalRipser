@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 import cripser
 
 
-def test_plot_diagrams_smoke_returns_axis():
+def test_plot_diagrams_accepts_list_of_diagrams():
     diagrams = [
         np.array([[0.0, 1.0], [0.2, np.inf]], dtype=np.float64),
         np.array([[0.4, 0.9]], dtype=np.float64),

@@ -1,9 +1,6 @@
-import os
-
 import numpy as np
 import pytest
 
-os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 pytest.importorskip("gudhi", reason="GUDHI is required for Rips utilities.")
 
 from cripser.rips_utils import VietorisRipsComplex, compute_ph

@@ -1,7 +1,7 @@
 import numpy as np
+import pytest
 
 import cripser
-import tcripser
 
 
 def _sample_grid(dtype):
@@ -16,39 +16,25 @@ def _sample_grid(dtype):
     )
 
 
-def _assert_same_output(module, arr):
-    out_int = module.computePH(arr, maxdim=1)
-    out_f64 = module.computePH(arr.astype(np.float64), maxdim=1)
-    assert out_int.shape == out_f64.shape
-    np.testing.assert_allclose(out_int, out_f64, rtol=0.0, atol=0.0)
+@pytest.mark.parametrize("dtype, scale", [(np.uint8, 1), (np.uint16, 257)])
+def test_counting_sort_matches_radix_sort(compute_ph_raw, dtype, scale):
+    arr = _sample_grid(dtype) * dtype(scale)
+    counted = compute_ph_raw(arr, maxdim=1)
+
+    # Integral float64 keys still take counting sort. A half-unit shift
+    # forces radix sort while preserving all ties and coordinates.
+    shifted = compute_ph_raw(arr.astype(np.float64) + 0.5, maxdim=1)
+    shifted[:, 1] -= 0.5
+    finite_death = shifted[:, 2] < np.finfo(np.float64).max
+    shifted[finite_death, 2] -= 0.5
+    np.testing.assert_array_equal(counted, shifted)
 
 
-def _assert_same_output_wrapper(arr, filtration):
-    out_int = cripser.compute_ph(arr, maxdim=1, filtration=filtration)
-    out_f64 = cripser.compute_ph(arr.astype(np.float64), maxdim=1, filtration=filtration)
-    assert out_int.shape == out_f64.shape
-    np.testing.assert_allclose(out_int, out_f64, rtol=0.0, atol=0.0)
-
-
-def test_cripser_uint8_matches_float64():
-    _assert_same_output(cripser, _sample_grid(np.uint8))
-
-
-def test_cripser_uint16_matches_float64():
-    _assert_same_output(cripser, _sample_grid(np.uint16) * np.uint16(257))
-
-
-def test_tcripser_uint8_matches_float64():
-    _assert_same_output(tcripser, _sample_grid(np.uint8))
-
-
-def test_tcripser_uint16_matches_float64():
-    _assert_same_output(tcripser, _sample_grid(np.uint16) * np.uint16(257))
-
-
-def test_compute_ph_wrapper_uint8_matches_float64_v():
-    _assert_same_output_wrapper(_sample_grid(np.uint8), "V")
-
-
-def test_compute_ph_wrapper_uint16_matches_float64_t():
-    _assert_same_output_wrapper(_sample_grid(np.uint16) * np.uint16(257), "T")
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("dtype, scale", [(np.uint8, 1), (np.uint16, 257)])
+def test_compute_ph_accepts_unsigned_input(filtration, dtype, scale):
+    arr = _sample_grid(dtype) * dtype(scale)
+    np.testing.assert_array_equal(
+        cripser.compute_ph(arr, maxdim=1, filtration=filtration),
+        cripser.compute_ph(arr.astype(np.float64), maxdim=1, filtration=filtration),
+    )

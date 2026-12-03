@@ -1,8 +1,5 @@
-import os
-
 import pytest
 
-os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 torch = pytest.importorskip("torch")
 pytest.importorskip("ot")
 
