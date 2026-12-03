@@ -2,7 +2,7 @@
 
 Instructions for AI coding agents (Claude Code, Codex, etc.) working in this repository.
 Read this before making any change, and re-check the **Non-negotiables** section before
-touching anything under `src/`, `cripser/`, or `demo/compare_gudhi.py`.
+touching anything under `src/`, `cripser/`, or `demo/compare/`.
 
 ## What this project is
 
@@ -39,7 +39,7 @@ These apply to any change touching the C++ core (`src/`), the pybind/nanobind gl
    - Prefer changes that avoid new heap allocations, extra passes over the grid, or extra
      copies of the (potentially huge) input array in hot loops.
    - When a change plausibly affects performance, run a timing comparison
-     (`demo/compare_gudhi.py`, see below) before/after on at least one non-trivial sample
+     (`python -m demo.compare gudhi`, see below) before/after on at least one non-trivial sample
      (e.g. `sample/bonsai128.npy` or `sample/bonsai256.npy`) and report the numbers. Don't
      assert "this should be faster/should not matter" without measuring — surprising
      regressions in this codebase have historically come from innocuous-looking changes
@@ -65,8 +65,7 @@ These apply to any change touching the C++ core (`src/`), the pybind/nanobind gl
   flags, output format, and terminology (creator/destroyer, V/T-construction,
   embedded/Alexander duality). Don't guess at semantics; if something is ambiguous, check
   the relevant manual chapter and test file before changing behavior.
-- Check `improvements.md` for known planned work / open issues before assuming a gap is
-  unnoticed.
+- If available, check `internal_notes/improvements.md` for planned work and open issues.
 - For anything beyond a trivial fix, state your plan (what you intend to change, and how you
   will verify correctness *and* performance) before editing C++ hot paths.
 
@@ -106,7 +105,7 @@ and CLI entry point, so a change can break something non-obviously.
 For any change that touches performance-sensitive code, additionally run a timing comparison:
 
 ```bash
-python demo/compare_gudhi.py \
+python -m demo.compare gudhi \
   --methods cli \
   --sample-datasets sample/bonsai128.npy \
   --cubicalripser-bin build/cubicalripser \
@@ -116,8 +115,9 @@ python demo/compare_gudhi.py \
 ```
 
 Compare against `demo/logs/reference_timing.csv` with `--reference-csv ... --max-slowdown 1.10
---fail-on-regression` when one exists. See `demo/COMPARE.md` for details. Report the actual
-before/after numbers to the user rather than a qualitative impression.
+--fail-on-regression` when one exists. If available, consult the timing guides in
+`internal_notes/development.md` and `internal_notes/COMPARE.md`. Report the actual
+before/after numbers to the user.
 
 ## Code conventions
 
@@ -194,7 +194,7 @@ commit and the planned tag, and wait.
 ## Data & platform notes
 
 - `sample/` holds only the large benchmark volumes (`bonsai128.npy`, `bonsai256.npy`; not
-  tracked). `demo/compare_gudhi.py` creates them when missing from
+  tracked). `python -m demo.compare gudhi` creates them when missing from
   `cripser.datasets.fetch("bonsai")`, which downloads and caches real 3D/4D volumes
   (SHA-512 checked). Don't add binary fixtures; generate test and example inputs on the
   fly with `cripser.datasets` (noise, Gaussian random fields, and sphere / torus /

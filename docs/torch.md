@@ -1,6 +1,6 @@
 # PyTorch and diagram distances
 
-[Manual](README.md) · Previous: [Plotting and vectorization](analysis.md) · Next: [Development](development.md)
+[Manual](README.md) · Previous: [Plotting and vectorization](analysis.md) · Next: [Related software](related-software.md)
 
 ## Differentiable persistent homology
 
@@ -18,7 +18,9 @@ print(x.grad.shape)  # torch.Size([32, 32])
 ```
 
 The function accepts `filtration="V"`, `maxdim=3`, `top_dim=False`,
-`embedded=False`, and `location="yes"` as keyword options. The result is a PH
+`embedded=False`, `location="yes"`, and `periodic=False` as keyword options.
+Use `periodic=True` for all axes or a sequence of booleans for selected axes.
+The result is a PH
 table with the [same column layout](python-api.md#output-table) as the NumPy
 API. `finite_lifetimes(ph, dim=None)` selects finite-death intervals, optionally
 restricted to one homology dimension, and returns `death - birth`.
@@ -42,9 +44,9 @@ duality-based conventions. Do not assume its gradients in those modes follow
 the ordinary sublevel-set interpretation.
 
 Every tensor axis is treated as a spatial direction. Process batch or channel
-axes separately when they represent independent samples. The wrapper does
-not expose the NumPy API's `representatives`, `n_threads`, or `inf_cutoff`
-arguments.
+axes separately when they represent independent samples. For `threshold`,
+`representatives`, `n_threads`, or `inf_cutoff`, use the NumPy entry point.
+See the [API comparison](python-api.md#low-level-bindings).
 
 ## Differentiable persistence images
 

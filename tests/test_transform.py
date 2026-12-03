@@ -83,3 +83,17 @@ def test_preprocess_image_pipeline_without_optional_deps():
         dtype=np.int32,
     )
     np.testing.assert_array_equal(out, expected)
+
+
+@pytest.mark.parametrize("inverse", [False, True])
+@pytest.mark.parametrize("masked", [False, True])
+def test_geodesic_distance_with_and_without_mask(inverse, masked):
+    pytest.importorskip("skfmm")
+    field = np.ones((3, 3))
+    if masked:
+        field[-1, -1] = 0
+    out = apply_transform(field, "geodesic_inv" if inverse else "geodesic", threshold=0.5)
+    np.testing.assert_allclose(out[0], np.array([0., 1., 2.]) * (-1 if inverse else 1))
+    assert np.isfinite(out).all()
+    if masked:
+        assert out[-1, -1] == out.max()

@@ -61,6 +61,26 @@ image = cripser.load_image("image.png")
 ph = cripser.compute_ph(image, maxdim=1)
 ```
 
+DICOM input is decoded using the file's transfer syntax. RLE Lossless works
+with pydicom and NumPy. JPEG and JPEG 2000 may require an additional decoder.
+The returned `float64` values include the modality LUT or the rescale
+transformation (stored value × slope + intercept). For enhanced multi-frame
+images, the loader applies the shared or per-frame pixel value transformation.
+VOI windowing is a display operation and is omitted. Encapsulated pixel data
+requires a transfer syntax UID in the file metadata.
+[pydicom decoder support](https://pydicom.github.io/pydicom/stable/guides/user/image_data_handlers.html)
+
+For DICOM output, `save_image(..., dicom_reference=...)` takes a single-frame
+grayscale reference with byte-aligned integer pixels. It inverts the top-level
+slope and intercept and rounds to the nearest stored integer (ties to even).
+Nonfinite values or rounded values outside the signed or unsigned
+`BitsStored` range raise `ValueError` before any slice is written. With a
+compressed reference, the output uses uncompressed pixel data. Each call
+creates a new series in the reference study and assigns a unique SOP Instance
+UID to each output image. For a 3D array the slices inherit the reference
+image's spatial metadata, including its position. Applications that need
+patient-space coordinates must supply the actual geometry for each slice.
+
 For a volume assembled from slices:
 
 ```python

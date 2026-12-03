@@ -24,6 +24,8 @@
 #define NPY_H
 
 #include <complex>
+#include <cstddef>
+#include <limits>
 #include <fstream>
 #include <string>
 #include <iostream>
@@ -68,7 +70,7 @@ constexpr char host_endian_char = ( big_endian ?
     little_endian_char );
 
 /* npy array length */
-typedef unsigned long int ndarray_len_t;
+using ndarray_len_t = std::size_t;
 
 inline void write_magic(std::ostream& ostream, unsigned char v_major=1, unsigned char v_minor=0) {
   ostream.write(magic_string, magic_string_length);
@@ -196,7 +198,7 @@ inline std::unordered_map<std::string, std::string> parse_dict(std::string in, s
   in = trim(in);
 
   // unwrap dictionary
-  if ((in.front() == '{') && (in.back() == '}'))
+  if (in.size() >= 2 && (in.front() == '{') && (in.back() == '}'))
     in = in.substr(1, in.length()-2);
   else
     throw std::runtime_error("Not a Python dictionary.");
@@ -270,7 +272,7 @@ inline std::vector<std::string> parse_tuple(std::string in) {
 
   in = trim(in);
 
-  if ((in.front() == '(') && (in.back() == ')'))
+  if (in.size() >= 2 && (in.front() == '(') && (in.back() == ')'))
     in = in.substr(1, in.length()-2);
   else
     throw std::runtime_error("Invalid Python tuple.");
@@ -334,7 +336,7 @@ inline void parse_header(std::string header, std::string& descr, bool& fortran_o
    */
 
   // remove trailing newline
-  if (header.back() != '\n')
+  if (header.empty() || header.back() != '\n')
     throw std::runtime_error("invalid header");
   header.pop_back();
 
@@ -362,9 +364,11 @@ inline void parse_header(std::string header, std::string& descr, bool& fortran_o
   if (shape_v.size() == 0)
     throw std::runtime_error("invalid shape tuple in header");
 
-  for ( auto item : shape_v ) {
-    ndarray_len_t dim = static_cast<ndarray_len_t>(std::stoul(item));
-    shape.push_back(dim);
+  for (const auto& item : shape_v) {
+    const auto dim = std::stoull(item);
+    if (dim > std::numeric_limits<ndarray_len_t>::max())
+      throw std::overflow_error("npy dimension exceeds the addressable array size");
+    shape.push_back(static_cast<ndarray_len_t>(dim));
   }
 }
 
@@ -416,53 +420,42 @@ inline void write_header(std::ostream& out, const std::string& descr, bool fortr
     out << header_dict << padding << '\n';
 }
 
-inline std::string read_header(std::istream& istream) {
-    // check magic bytes an version number
-    unsigned char v_major, v_minor;
-    read_magic(istream, v_major, v_minor);
+inline std::string read_header(std::istream& stream, std::streamoff file_size) {
+    unsigned char major, minor;
+    read_magic(stream, major, minor);
+    if ((major != 1 && major != 2) || minor != 0)
+      throw std::runtime_error("unsupported file format version");
 
-    uint32_t header_length;
-    if(v_major == 1 && v_minor == 0){
+    // NPY 1.0 and 2.0 use little-endian lengths of two and four bytes.
+    const int nbytes = major == 1 ? 2 : 4;
+    unsigned char bytes[4];
+    if (!stream.read(reinterpret_cast<char*>(bytes), nbytes))
+      throw std::runtime_error("incomplete npy header length");
+    uint32_t length = 0;
+    for (int i = 0; i < nbytes; ++i)
+      length |= static_cast<uint32_t>(bytes[i]) << (8 * i);
 
-      char header_len_le16[2];
-      istream.read(header_len_le16, 2);
-      header_length = (header_len_le16[0] << 0) | (header_len_le16[1] << 8);
-
-      if((magic_string_length + 2 + 2 + header_length) % 16 != 0) {
-          // TODO: display warning
-      }
-    }else if(v_major == 2 && v_minor == 0) {
-      char header_len_le32[4];
-      istream.read(header_len_le32, 4);
-
-      header_length = (header_len_le32[0] <<  0) | (header_len_le32[1] <<  8)
-                    | (header_len_le32[2] << 16) | (header_len_le32[3] <<  24);
-
-      if((magic_string_length + 2 + 4 + header_length) % 16 != 0) {
-        // TODO: display warning
-      }
-    }else{
-       throw std::runtime_error("unsupported file format version");
-    }
-
-    auto buf_v = std::vector<char>();
-    buf_v.reserve(header_length);
-    istream.read(buf_v.data(), header_length);
-    std::string header(buf_v.data(), header_length);
-
+    if (file_size >= 0 && length > file_size - static_cast<std::streamoff>(stream.tellg()))
+      throw std::runtime_error("incomplete npy header");
+    std::string header(length, '\0');
+    if (!stream.read(header.data(), length))
+      throw std::runtime_error("incomplete npy header");
     return header;
 }
 
 inline ndarray_len_t comp_size(const std::vector<ndarray_len_t>& shape) {
     ndarray_len_t size = 1;
-    for (ndarray_len_t i : shape )
-      size *= i;
+    for (ndarray_len_t dim : shape) {
+      if (dim && size > std::numeric_limits<ndarray_len_t>::max() / dim)
+        throw std::overflow_error("npy shape exceeds the addressable array size");
+      size *= dim;
+    }
 
     return size;
 }
 
 template<typename Scalar>
-inline void SaveArrayAsNumpy( const std::string& filename, bool fortran_order, unsigned int n_dims, const unsigned long shape[], const std::vector<Scalar>& data)
+inline void SaveArrayAsNumpy( const std::string& filename, bool fortran_order, unsigned int n_dims, const ndarray_len_t shape[], const std::vector<Scalar>& data)
 {
     Typestring typestring_o(data);
     std::string typestring = typestring_o.str();
@@ -475,21 +468,32 @@ inline void SaveArrayAsNumpy( const std::string& filename, bool fortran_order, u
     std::vector<ndarray_len_t> shape_v(shape, shape+n_dims);
     write_header(stream, typestring, fortran_order, shape_v);
 
-    auto size = static_cast<size_t>(comp_size(shape_v));
-
-    stream.write(reinterpret_cast<const char*>(data.data()), sizeof(Scalar) * size);
+    const auto size = comp_size(shape_v);
+    if (size > data.size())
+      throw std::runtime_error("fewer values than the npy header states");
+    stream.write(reinterpret_cast<const char*>(data.data()),
+                 static_cast<std::streamsize>(sizeof(Scalar) * size));
+    stream.close();
+    if (!stream)
+      throw std::runtime_error("io error: failed writing npy file");
 }
 
 
 template<typename Scalar>
-inline void LoadArrayFromNumpy(const std::string& filename, std::vector<unsigned long>& shape, bool& fortran_order, std::vector<Scalar>& data)
+inline void LoadArrayFromNumpy(const std::string& filename, std::vector<ndarray_len_t>& shape, bool& fortran_order, std::vector<Scalar>& data)
 {
     std::ifstream stream(filename, std::ifstream::binary);
     if(!stream) {
         throw std::runtime_error("io error: failed to open a file.");
     }
 
-    std::string header = read_header(stream);
+    stream.seekg(0, std::ios::end);
+    const std::streamoff file_size = stream.tellg();
+    if (file_size >= 0)
+      stream.seekg(0);
+    else
+      stream.clear(); // Named pipes can be read sequentially.
+    std::string header = read_header(stream, file_size);
 
     // parse header
     std::string typestr;
@@ -505,11 +509,16 @@ inline void LoadArrayFromNumpy(const std::string& filename, std::vector<unsigned
 
 
     // compute the data size based on the shape
-    auto size = static_cast<size_t>(comp_size(shape));
+    const auto size = comp_size(shape);
+    if (file_size >= 0) {
+      const auto remaining = file_size - static_cast<std::streamoff>(stream.tellg());
+      if (size > static_cast<std::uintmax_t>(remaining) / sizeof(Scalar))
+        throw std::runtime_error("fewer values than the npy header states");
+    }
     data.resize(size);
-
-    // read the data
-    stream.read(reinterpret_cast<char*>(data.data()), sizeof(Scalar)*size);
+    if (!stream.read(reinterpret_cast<char*>(data.data()),
+                     static_cast<std::streamsize>(sizeof(Scalar) * size)))
+      throw std::runtime_error("io error: failed reading npy data");
 }
 
 } // namespace npy

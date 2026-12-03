@@ -1,21 +1,33 @@
 """Build script that drives CMake to compile the nanobind extension.
 
-This setup.py intentionally keeps metadata in pyproject.toml and only
-implements a CMake-backed build_ext so `pip install .` works consistently.
+The package description resolves README links for display on PyPI.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 from typing import List
+from urllib.parse import urljoin
 
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
+
+
+def pypi_readme() -> str:
+    readme = Path(__file__).with_name("README.md").read_text(encoding="utf-8")
+    base = "https://github.com/shizuo-kaji/CubicalRipser/blob/main/README.md"
+    return re.sub(
+        r"(?<=\]\()([^\s)]+)(?=\))",
+        lambda match: urljoin(base, match.group(1)),
+        readme,
+    )
 
 
 class CMakeExtension(Extension):
@@ -67,20 +79,23 @@ class CMakeBuild(build_ext):
                 f"-DCRIPSER_VERSION={version}",
             ]
             if sys.platform == "darwin":
-                deployment_target = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
+                deployment_target = os.environ.get("MACOSX_DEPLOYMENT_TARGET") or sysconfig.get_config_var(
+                    "MACOSX_DEPLOYMENT_TARGET"
+                )
                 if deployment_target:
                     configure_cmd.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target}")
 
-                # cbuildwheel sets ARCHFLAGS (e.g. "-arch x86_64" / "-arch arm64 -arch x86_64");
-                # propagate this to CMake so wheel tags and binary slices stay consistent.
-                arch_tokens = shlex.split(os.environ.get("ARCHFLAGS", ""))
+                # A universal2 Python advertises both slices even without ARCHFLAGS.
+                # cibuildwheel can override the interpreter defaults for each target.
+                arch_flags = os.environ.get("ARCHFLAGS") or sysconfig.get_config_var("CFLAGS") or ""
+                arch_tokens = shlex.split(arch_flags)
                 archs = [
                     arch_tokens[i + 1]
                     for i, token in enumerate(arch_tokens[:-1])
                     if token == "-arch"
                 ]
                 if archs:
-                    configure_cmd.append(f"-DCMAKE_OSX_ARCHITECTURES={';'.join(archs)}")
+                    configure_cmd.append(f"-DCMAKE_OSX_ARCHITECTURES={';'.join(dict.fromkeys(archs))}")
 
             configure_cmd.append(ext.sourcedir)
             subprocess.check_call(configure_cmd, cwd=build_temp)  # noqa: S603,S607
@@ -120,6 +135,8 @@ if __name__ == "__main__":
         setup_options["bdist_wheel"] = {"py_limited_api": "cp312"}
 
     setup(
+        long_description=pypi_readme(),
+        long_description_content_type="text/markdown",
         ext_modules=[
             # Place _cripser, which computes both constructions, inside the
             # "cripser" package

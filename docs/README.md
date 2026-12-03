@@ -29,7 +29,6 @@ directories are not provided by a normal wheel installation.
 | [Zigzag persistence](zigzag.md) | Time-varying masks, interval ends, relation to ordinary persistence |
 | [Plotting and vectorization](analysis.md) | Persistence diagrams, GUDHI conversion, persistence images, spatial histograms |
 | [PyTorch and diagram distances](torch.md) | Gradients, losses, Wasserstein distance, limitations |
-| [Development and validation](development.md) | Builds, tests, performance checks, repository layout |
 | [Related software](related-software.md) | Other cubical persistent homology implementations |
 | [Release notes](release-notes.md) | Changes and compatibility history |
 

@@ -3,5 +3,6 @@ recursive-include src *.cpp *.cxx *.cc *.c *.hpp *.h *.ipp
 prune src/cripser.egg-info
 exclude *.egg-info
 recursive-include tests *.py
-include demo/compare_gudhi.py
+include demo/__init__.py demo/cr.py
+recursive-include demo/compare *.py
 include CMakeLists.txt

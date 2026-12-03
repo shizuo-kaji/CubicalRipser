@@ -9,67 +9,55 @@ transformations and can handle multiple file formats.
 """
 
 #%%
-import struct
 import numpy as np
 import argparse
 import os, time
-import matplotlib.pyplot as plt
 import cripser, tcripser
-from PIL import Image
 import re, glob
-from scipy.ndimage import distance_transform_edt
-from skimage.filters import threshold_otsu, threshold_niblack, threshold_sauvola
+from functools import partial
 from multiprocessing import Pool
-from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
-from skimage.transform import rescale
 
 # Optional dependency for progress bars
 try:
     from tqdm import tqdm
 except ImportError:
     # Fallback function if tqdm is not available
-    tqdm = lambda x: x
+    def tqdm(items, **kwargs):
+        return items
 
 # Utility function to extract numeric values from filenames for sorting
 num = lambda val: int(re.sub("\\D", "", val + "0"))
 
-def comp_PH(fn):
-    """
-    Compute persistent homology for a single image file.
+def compute_diagram(image, *, filtration="V", maxdim=3, top_dim=False, embedded=False,
+                    software="cubicalripser"):
+    if software == "gudhi":
+        import gudhi
 
-    This function is designed for batch processing of image files.
-    It loads an image, converts it to grayscale, computes persistent homology
-    using CubicalRipser, and saves the results as a numpy array.
+        if filtration == "V":
+            complex_ = gudhi.CubicalComplex(vertices=image)
+        else:
+            complex_ = gudhi.CubicalComplex(top_dimensional_cells=image)
+        intervals = complex_.persistence(homology_coeff_field=2, min_persistence=0)
+        return np.asarray([(d, b, e) for d, (b, e) in intervals if d <= maxdim],
+                          dtype=float).reshape(-1, 3)
 
-    Parameters:
-    -----------
-    fn : str
-        Filepath to the input image file
+    compute = cripser.computePH if filtration == "V" else tcripser.computePH
+    return compute(image, maxdim=maxdim, top_dim=top_dim, embedded=embedded)
 
-    Returns:
-    --------
-    None
-        Results are saved to a .npy file with the same basename as input
-    """
-    # Load image and convert to grayscale float64 array
-    im = np.array(Image.open(fn).convert('L'), dtype=np.float64)
 
-    # Optional: Apply distance transform (currently commented out)
-    # im = dt(im)
+def comp_PH(fn, *, load_options=None, compute_options=None, show=False):
+    """Save the diagram alongside a batch input."""
+    image, _ = load_vol([fn], **(load_options or {}))
+    pd = compute_diagram(image, **(compute_options or {}))
+    if show:
+        print(pd)
+    stem, ext = os.path.splitext(fn)
+    np.save(stem + (".ph.npy" if ext.lower() == ".npy" else ".npy"), pd)
 
-    # Compute persistent homology using default parameters
-    pd = cripser.computePH(im)
-
-    # Alternative: compute with custom parameters (currently commented out)
-    # pd = cripser.computePH(im, maxdim=args.maxdim, top_dim=args.top_dim, embedded=args.embedded)
-
-    # Save persistence diagram to numpy file
-    np.save(os.path.splitext(fn)[0], pd)
-    return
 
 # load a series of files to form a volume
 def load_vol(fns, transform=None, shift_value=None, threshold=None, threshold_upper_limit=None,
-             scaling_factor=1, negative=False, sort=False, origin=(0,0,0)):
+             scaling_factor=1, negative=False, sort=False, origin=None, origin_mask=None):
     """
     Load and preprocess a series of image files to create a volume for persistent homology computation.
 
@@ -100,8 +88,10 @@ def load_vol(fns, transform=None, shift_value=None, threshold=None, threshold_up
         Whether to negate all pixel values
     sort : bool, default=False
         Whether to sort filenames numerically before loading
-    origin : tuple, default=(0,0,0)
-        Origin point for radial transformations (z,y,x coordinates)
+    origin : tuple, optional
+        Origin in array axis order, defaulting to zero on each axis.
+    origin_mask : str, optional
+        Image whose positive pixels define the origin for a geodesic transform.
 
     Returns:
     --------
@@ -110,174 +100,29 @@ def load_vol(fns, transform=None, shift_value=None, threshold=None, threshold_up
         - img_arr: numpy array of the processed volume
         - dtype: original data type of the input images
     """
-    print("loading {}".format(fns[0]))
-
     # Sort filenames numerically if requested
     if sort:
         fns.sort(key=num)
 
-    images = []
-
-    # Process each file in the list
-    for ffn in fns:
-        fn, ext = os.path.splitext(ffn)
-        ext = ext.lower()
-        dtype = int  # Default data type
-
-        # Load different file formats
-        if ext == ".npy":
-            # NumPy array file
-            im = np.load(ffn)
-            dtype = im.dtype
-        elif ext == ".dcm":
-            # DICOM medical image format
-            ref_dicom_in = dicom.read_file(ffn, force=True)
-            # ref_dicom_in.file_meta.TransferSyntaxUID = dicom.uid.ImplicitVRLittleEndian
-            im = ref_dicom_in.pixel_array + ref_dicom_in.RescaleIntercept
-        elif ext == ".csv":
-            # Comma-separated values file
-            im = np.loadtxt(ffn, delimiter=",")
-            dtype = im.dtype
-        elif ext == ".nrrd":
-            # Nearly Raw Raster Data format
-            im, header = nrrd.read(ffn, index_order='C')
-            dtype = im.dtype
-        elif ext == ".complex":
-            # DIPHA complex file format
-            dat = open(ffn, 'rb').read()
-            magic, tp, sz, dim = struct.unpack_from("qqqq", dat, 0)
-            sp = struct.unpack_from("q"*dim, dat, 8*4)  # offset = 8byte x 4
-            im = np.array(struct.unpack_from("d"*sz, dat, 8*(4+dim))).reshape(sp)
-        elif ext == ".txt":
-            from dipha2npy import convert_perseus_to_numpy
-            im = convert_perseus_to_numpy(ffn)
-        else:
-            # Default: treat as standard image file (jpg, png, etc.)
-            im = np.array(Image.open(ffn).convert('L'))
-
-        images.append(im)
-
-    # Stack images to form a 3D volume (z,y,x)
-    img_arr = np.squeeze(np.stack(images, axis=0))
-
-    # ====================
-    # PREPROCESSING PHASE
-    # ====================
+    images = [cripser.load_image(path) for path in fns]
+    dtype = images[-1].dtype
+    img_arr = images[0] if len(images) == 1 else np.squeeze(np.stack(images, axis=0))
     if transform is not None:
-        # Step 1: Binarization (convert to binary image based on threshold)
-        if threshold is not None:
-            if threshold_upper_limit is not None:
-                # Double threshold: keep pixels within range [threshold, threshold_upper_limit]
-                img_arr = np.logical_and(img_arr >= threshold, img_arr <= threshold_upper_limit)
-            else:
-                # Single lower threshold
-                img_arr = (img_arr >= threshold)
-        elif threshold_upper_limit is not None:
-            # Single upper threshold
-            img_arr = (img_arr <= threshold_upper_limit)
-        else:
-            # Automatic threshold using Otsu's method
-            img_arr = (img_arr >= threshold_otsu(img_arr))
-
-        # Step 2: Apply geometric transformations
-        if 'distance' in transform:
-            # Distance transform: compute Euclidean distance from background
-            if '_inv' in transform:
-                # Invert the binary image before distance transform
-                img_arr = ~img_arr
-
-            # Compute distance transform from foreground
-            im = distance_transform_edt(img_arr)
-
-            if 'signed' in transform:
-                # Signed distance: positive inside, negative outside
-                im -= distance_transform_edt(~img_arr)
-
-            img_arr = im
-
-        elif transform == 'signed_distance':
-            # Direct signed distance transform
-            img_arr = distance_transform_edt(img_arr) - distance_transform_edt(~img_arr)
-
-        elif transform in ['downward', 'upward']:
-            # Height-based transforms using z-coordinate
-            null_idx = img_arr == 0  # Remember background pixels
-
-            # Create height coordinate array
-            if len(img_arr.shape) == 3:  # 3D volume (z,y,x)
-                h = np.arange(img_arr.shape[0]).reshape(-1, 1, 1)
-            else:  # 2D image stack (z,y)
-                h = np.arange(img_arr.shape[0]).reshape(-1, 1)
-
-            if transform == 'upward':
-                # Invert height direction (higher z = lower value)
-                h = -h
-
-            # Multiply binary mask by height values
-            img_arr = (img_arr * h)
-            # Set background pixels to maximum value
-            img_arr[null_idx] = np.max(img_arr)
-
-        elif 'radial' in transform:
-            # Radial distance transform from specified origin
-            null_idx = img_arr == 0  # Remember background pixels
-
-            # Compute radial distance from origin to each voxel
-            h = np.linalg.norm(
-                np.stack(np.meshgrid(*map(range, img_arr.shape), indexing='ij'), axis=-1) - np.array(origin),
-                axis=-1
-            )
-
-            # Apply radial weighting to binary mask
-            img_arr = (img_arr * h)
-
-            if transform == 'radial_inv':
-                # Invert radial distance (closer to origin = higher value)
-                img_arr *= -1
-            else:
-                # Set background to maximum radial distance
-                img_arr[null_idx] = np.max(h)
-
-        elif 'geodesic' in transform:
-            # Geodesic distance transform using fast marching method
-            try:
-                import skfmm
-            except:
-                print("install skfmm by 'pip install scikit-fmm'")
-                exit()
-
-            # Initialize region of interest (ROI)
-            roi = np.ones(img_arr.shape)
-
-            # Set origin based on mask file or coordinates
-            if args.origin_mask is not None:
-                # Load origin mask from NRRD file
-                skl, header = nrrd.read(args.origin_mask, index_order='C')
-                roi[skl > 0] = 0  # >0 specifies outside the object
-            else:
-                # Use specified origin coordinates
-                if len(roi.shape) == 3:
-                    roi[args.origin[0], args.origin[1], args.origin[2]] = 0
-                else:
-                    roi[args.origin[0], args.origin[1]] = 0
-
-            # Compute signed distance from origin using fast marching
-            # Outside the region (~img_arr) is masked
-            img_arr = skfmm.distance(np.ma.MaskedArray(roi, ~img_arr))
-
-            if '_inv' in transform:
-                # Invert geodesic distance
-                img_arr *= -1
-
-            # Fill masked values with maximum distance
-            img_arr = img_arr.filled(fill_value=img_arr.max())
+        mask = None
+        if transform.startswith("geodesic") and origin_mask is not None:
+            mask = cripser.load_image(origin_mask)
+        img_arr = cripser.apply_transform(
+            img_arr, transform, threshold=threshold, threshold_upper_limit=threshold_upper_limit,
+            origin=origin, origin_mask=mask,
+        )
 
     # Final processing steps
     # Convert to float64 for numerical precision
-    img_arr = img_arr.astype(np.float64)
+    img_arr = img_arr.astype(np.float64, copy=False)
 
     # Apply scaling if requested (for computational efficiency)
     if scaling_factor != 1:
+        from skimage.transform import rescale
         img_arr = rescale(img_arr, scaling_factor, order=1, mode="reflect", preserve_range=True)
 
     # Negate values if requested
@@ -288,7 +133,6 @@ def load_vol(fns, transform=None, shift_value=None, threshold=None, threshold_up
     if shift_value:
         img_arr += shift_value
 
-    print("input shape: ", img_arr.shape)
     return (img_arr, dtype)
 
 #%%
@@ -326,7 +170,7 @@ Examples:
     )
 
     # Input/Output arguments
-    parser.add_argument('input', type=str, nargs="*",
+    parser.add_argument('input', type=str, nargs="+",
                        help="Input files: numpy array, multiple images, or directory containing images")
     parser.add_argument('--output', '-o', default=None,
                        help="Output file path (.npy or .csv)")
@@ -335,13 +179,13 @@ Examples:
 
     # Computation parameters
     parser.add_argument('--filtration', '-f', choices=['V', 'T'], default='V',
-                       help="Filtration type: V (value-based) or T (topology-based)")
+                       help="Cubical construction: V (vertex values) or T (top-dimensional cell values)")
     parser.add_argument('--top_dim', action='store_true',
                        help="Compute top-dimensional homology")
     parser.add_argument('--embedded', '-e', action='store_true',
                        help='Compute for the Alexander dual complex')
     parser.add_argument('--maxdim', '-m', default=3, type=int,
-                       help="Maximum dimension for homology computation (default: 2)")
+                       help="Maximum dimension for homology computation (default: 3)")
     parser.add_argument('--software', type=str, default="cubicalripser",
                        choices=["cubicalripser", "gudhi"],
                        help="Software backend for computation")
@@ -367,18 +211,36 @@ Examples:
                        help='Upper threshold for binarization')
 
     # Geometric transform arguments
-    parser.add_argument('--origin', type=int, nargs='*', default=(0, 0),
-                       help='Origin coordinates for radial transformation (z,y,x order)')
+    parser.add_argument('--origin', type=int, nargs='+',
+                       help='Origin coordinates in array axis order for radial or geodesic transforms')
     parser.add_argument('--origin_mask', '-om', type=str, default=None,
-                       help='NRRD file specifying origin region for geodesic transforms')
+                       help='Image specifying the origin region for geodesic transforms')
 
     # Batch processing arguments
     parser.add_argument('--batch', '-b', type=int, default=0,
-                       help='Enable batch processing with specified number of threads (0=disabled)')
+                       help='Enable batch processing with the specified number of worker processes (0=disabled)')
     parser.add_argument('--imgtype', '-it', type=str, default=None,
                        help='Image file extension for batch processing (default: png)')
 
     args = parser.parse_args()
+    if args.batch < 0:
+        parser.error("--batch must be nonnegative")
+    if args.maxdim < 0:
+        parser.error("--maxdim must be nonnegative")
+    if args.software == "gudhi" and (args.top_dim or args.embedded):
+        parser.error("--top_dim and --embedded require the cubicalripser backend")
+    if args.batch and args.output:
+        parser.error("--batch writes each diagram next to its input; omit --output")
+
+    load_options = dict(
+        transform=args.transform, shift_value=args.shift_value, threshold=args.threshold,
+        threshold_upper_limit=args.threshold_upper_limit, scaling_factor=args.scaling_factor,
+        negative=args.negative, sort=args.sort, origin=args.origin, origin_mask=args.origin_mask,
+    )
+    compute_options = dict(
+        filtration=args.filtration, maxdim=args.maxdim, top_dim=args.top_dim,
+        embedded=args.embedded, software=args.software,
+    )
 
     # ====================
     # BATCH PROCESSING MODE
@@ -398,16 +260,15 @@ Examples:
         for dn in args.input:
             fns.extend(glob.glob(os.path.join(dn, "**/*.{}".format(args.imgtype)), recursive=True))
 
-        # Process images in parallel using multiprocessing
-        pool = Pool(args.batch)
-        # Alternative: ProcessPoolExecutor approach (commented out)
-        # with ProcessPoolExecutor(args.batch) as executor:
-        #     tqdm(executor.map(comp_PH, fns), total=len(fns))
-
-        print(f"Processing {len(fns)} images using {args.batch} threads...")
-        with tqdm(total=len(fns)) as t:
-            for _ in pool.imap_unordered(comp_PH, fns):
-                t.update(1)
+        if args.imgtype.lower() == "npy":
+            fns = [path for path in fns if not path.lower().endswith(".ph.npy")]
+        if not fns:
+            parser.error("no matching batch input files")
+        worker = partial(comp_PH, load_options=load_options, compute_options=compute_options, show=args.print)
+        print(f"Processing {len(fns)} images using {args.batch} workers...")
+        with Pool(args.batch) as pool:
+            for _ in tqdm(pool.imap_unordered(worker, fns), total=len(fns)):
+                pass
 
         print("Batch processing completed!")
         exit(0)
@@ -434,81 +295,17 @@ Examples:
         # Direct file list input
         fns = args.input
 
-    # Check file format and import required dependencies
-    fn, ext = os.path.splitext(fns[0])
-    ext = ext.lower()
-
-    if ext == ".dcm":
-        # DICOM format requires pydicom
-        try:
-            import pydicom as dicom
-        except ImportError:
-            print("Install pydicom first by: pip install pydicom")
-            exit()
-
-    if ext == ".nrrd":
-        # NRRD format requires pynrrd
-        try:
-            import nrrd
-        except ImportError:
-            print("Install nrrd first by: pip install pynrrd")
-            exit()
+    if not fns:
+        parser.error("no matching input files")
 
     # Load and preprocess the volume
-    img_arr, dtype = load_vol(
-        fns, args.transform, args.shift_value, args.threshold,
-        args.threshold_upper_limit, args.scaling_factor,
-        args.negative, args.sort, origin=args.origin
-    )
-
-    # ====================
-    # PERSISTENT HOMOLOGY COMPUTATION
-    # ====================
+    img_arr, _ = load_vol(fns, **load_options)
+    print("input shape:", img_arr.shape)
     print("Computing persistent homology for {}...".format(fns[0]))
     start = time.time()
-
-    if args.software == "gudhi":
-        # Use GUDHI library for computation
-        try:
-            import gudhi
-        except ImportError:
-            print("Install gudhi first by: conda install -c conda-forge gudhi")
-            exit()
-
-        print("Computing PH with GUDHI")
-        # Create cubical complex from the image array
-        if args.filtration == 'V':
-            gd = gudhi.CubicalComplex(vertices=img_arr)
-        else:
-            gd = gudhi.CubicalComplex(top_dimensional_cells=img_arr)
-
-        # Compute persistence with coefficient field Z/2Z
-        pers = gd.persistence(2, 0)
-        res = np.array([[d, b, de] for d, (b, de) in pers], dtype=float)
-
-        # Display Betti numbers (connectivity information)
-        print("Betti numbers: ", gd.persistent_betti_numbers(np.inf, -np.inf))
-
-    else:  # Default: use CubicalRipser
-        # Use CubicalRipser library for computation
-        if args.filtration == 'V':
-            # V-construction (value-based filtration)
-            res = cripser.computePH(
-                img_arr,
-                maxdim=args.maxdim,
-                top_dim=args.top_dim,
-                embedded=args.embedded
-            )
-        else:
-            # T-construction (topology-based filtration)
-            res = tcripser.computePH(
-                img_arr,
-                maxdim=args.maxdim,
-                top_dim=args.top_dim,
-                embedded=args.embedded
-            )
-        # Display Betti numbers for dimensions 0, 1, 2
-        print("Betti numbers: ", [res[res[:, 0] == i].shape[0] for i in range(args.maxdim + 1)])
+    res = compute_diagram(img_arr, **compute_options)
+    print("Persistence intervals by dimension:", [int(np.sum(res[:, 0] == i))
+                                                for i in range(min(args.maxdim, img_arr.ndim - 1) + 1)])
 
     print("Computation took: {:.2f} seconds".format(time.time() - start))
 
@@ -517,20 +314,12 @@ Examples:
     # ====================
     if args.output is not None:
         if args.output.endswith(".csv"):
-            # Save as CSV with specific formatting
-            fmt_add = "" if args.software == "gudhi" else "%d,%d,%d,%d,%d,%d"
-            if img_arr.ndim < 4:
-                header = 'dim,birth,death,birth_x,birth_y,birth_z,death_x,death_y,death_z'
-            else:
-                header = 'dim,birth,death,birth_x,birth_y,birth_z,birth_w,death_x,death_y,death_z,death_w'
-                if args.software != "gudhi":
-                    fmt_add += ',%d,%d'
-            np.savetxt(
-                args.output, res,
-                delimiter=',',
-                fmt='%i,%18.10f,%18.10f,'+fmt_add,
-                header=header
-            )
+            columns = ["dim", "birth", "death"]
+            if args.software != "gudhi":
+                axes = "xyzw" if img_arr.ndim == 4 else "xyz"
+                columns.extend(f"{endpoint}_{axis}" for endpoint in ("birth", "death") for axis in axes)
+            formats = ["%d", "%.17g", "%.17g"] + ["%d"] * (len(columns) - 3)
+            np.savetxt(args.output, res, delimiter=",", fmt=formats, header=",".join(columns))
         else:
             # Save as NumPy binary format (.npy)
             np.save(args.output, res)

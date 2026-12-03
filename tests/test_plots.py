@@ -50,6 +50,17 @@ def test_plot_diagrams_accepts_cripser_four_dimensional_output():
     plt.close(fig)
 
 
+def test_plot_diagrams_returns_axis():
+    diagram = np.array([[0.0, 1.0]], dtype=np.float64)
+    fig, ax = plt.subplots()
+    assert cripser.plot_diagrams(diagram, ax=ax, show=False) is ax
+    plt.close(fig)
+
+    created = cripser.plot_diagrams(diagram, show=False)
+    assert isinstance(created, mpl.axes.Axes)
+    plt.close(created.figure)
+
+
 def test_plot_cycle_overlays_a_planar_cycle_on_an_image():
     image = np.zeros((5, 5), dtype=np.float64)
     cycle = np.array(

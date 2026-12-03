@@ -4,9 +4,16 @@
 
 ## Compute and select cycles
 
-Pass `representatives=True` to either Python computation API. The return value
-is `(pairs, cycles)`, where `cycles[i]` represents the interval in `pairs[i]`.
-Keep the same indices when filtering or sorting these two outputs.
+Pass `representatives=True` to either Python computation API to obtain
+`(pairs, cycles)`. Each `cycles[i]` is a generator at birth for the dimension
+and interval in `pairs[i]`. For example, an H₀ cycle is a vertex of the newly
+born component. At a merger, that vertex becomes part of the surviving
+component. Keep the same indices when filtering or sorting the two outputs.
+
+The two reductions match rows by dimension, birth and death. For example,
+two disjoint rings can both have the H₁ interval `[0, 1)`. Either ring's cycle
+can then accompany either row's creator and destroyer coordinates. To locate
+a particular ring among such ties, inspect the cells in the returned cycles.
 
 ```python
 import numpy as np
@@ -54,10 +61,28 @@ ax = cripser.plot_cycles(
 plt.show()
 ```
 
-`plot_cycle` plots one cycle, while `plot_cycles` handles several. Both return
-a Matplotlib axis. The supplied 2D image is drawn in the same `(x, y)` indexing
-convention as the cycles; `overlay=False` omits the background. These helpers
-are for planar H₁ representatives, not arbitrary higher-dimensional chains.
+`plot_cycle` and `plot_cycles` draw planar H₁ representatives and return a
+Matplotlib axis. The `image=` overlay places the center of pixel `image[x, y]`
+at vertex `(x, y)`, as in the ordinary V-construction above.
+
+In the T-construction a pixel occupies a square, so its lower corner is
+`(x, y)` and its center is `(x + 0.5, y + 0.5)`. To draw the image behind
+a T-construction cycle, set the pixel boundaries explicitly:
+
+```python
+t_pairs, t_cycles = cripser.compute_ph(image, filtration="T", representatives=True)
+nx, ny = image.shape
+fig, ax = plt.subplots()
+ax.imshow(image.T, origin="lower", extent=(0, nx, 0, ny), cmap="gray")
+cripser.plot_cycles([t_cycles[i] for i in np.flatnonzero(t_pairs[:, 0] == 1)], ax=ax)
+plt.show()
+```
+
+With `embedded=True`, the cycle cells use the padded grid. To overlay the
+original 2D image, add one to both ends of its plotting extent along each
+nonperiodic axis, for either construction. Cycles in the padding can extend
+beyond the original image. On periodic axes the plot shows one copy of the
+grid, with opposite edges identified.
 
 The [main notebook](../demo/cubicalripser.ipynb#representative-cycles) includes
 an example with two figure-eight peaks.

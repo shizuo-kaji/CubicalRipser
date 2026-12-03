@@ -38,6 +38,32 @@ jobs:
           path: dist/*.tar.gz
 
 
+  test_windows:
+    name: Windows CLI and DICOM tests
+    runs-on: windows-latest
+    env:
+      CRIPSER_CLI_DIR: ${{ github.workspace }}/build/Release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Install test and build dependencies
+        run: python -m pip install "nanobind>=2.0" numpy pydicom pytest
+
+      - name: Configure x64 MSVC build
+        run: cmake -S . -B build -A x64 "-DPython_EXECUTABLE=$env:pythonLocation/python.exe"
+
+      - name: Build Release CLIs and Python extension
+        run: cmake --build build --config Release --target cubicalripser tcubicalripser _cripser --parallel
+
+      - name: Test native CLI output and image I/O
+        run: |
+          Copy-Item (Get-Content -Raw build/CMakeFiles/_cripser-Release.path) cripser/_cripser.pyd
+          python -m pytest -q tests/test_cli_options.py tests/test_image_loader.py
+
   build_wheels:
     name: Build Wheels (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -60,7 +86,7 @@ jobs:
 
   upload_all:
     name: Upload release to PyPI
-    needs: [build_wheels, build_sdist]
+    needs: [build_wheels, build_sdist, test_windows]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags')
     environment:

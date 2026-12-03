@@ -32,8 +32,9 @@ def compute_zigzag(
     - masks: array of shape ``(T, n1)``, ``(T, n1, n2)`` or
       ``(T, n1, n2, n3)``; the first axis is time.  Boolean or integer
       (nonzero means present).  Threshold real-valued data first, e.g.
-      ``arr <= level`` for sublevel sets.  C- and Fortran-ordered arrays
-      are both used without copying.
+      ``arr <= level`` for sublevel sets. C- and Fortran-contiguous boolean
+      arrays are used directly. Integer masks allocate a boolean array.
+      Noncontiguous boolean views are copied to contiguous storage.
     - filtration: ``"V"`` (mask entries are vertices) or ``"T"`` (mask
       entries are top-dimensional cells), as in :func:`compute_ph`.
     - connect: ``"intersection"`` (default) or ``"union"``.
@@ -49,9 +50,11 @@ def compute_zigzag(
       ``[dim, birth, death, b_x, b_y, b_z, d_x, d_y, d_z]``.
       ``birth`` and ``death`` are the first and last positions at which the
       class is alive, in frame units: ``t`` is frame ``t`` and ``t + 0.5`` is
-      the complex connecting frames ``t`` and ``t + 1``.  An integer end is a
-      closed end at that frame and a half-integer end is an open end.  A class
-      alive in the last frame has ``death = T - 1``.  ``(b_x, b_y, b_z)`` and
+      the complex connecting frames ``t`` and ``t + 1``. Both reported positions
+      belong to the interval. Within the observation window, integer ends are
+      closed for intersection and open for union. Half-integer ends are open
+      for intersection and closed for union. A class alive in the last frame
+      has ``death = T - 1``.  ``(b_x, b_y, b_z)`` and
       ``(d_x, d_y, d_z)`` are the anchor voxels of the cells whose addition or
       deletion creates and destroys the class; unused axes are 0.  The
       destroyer of a class alive in the last frame is ``-1`` on every axis.

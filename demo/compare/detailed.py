@@ -133,7 +133,7 @@ class ReferenceTimingRow:
 
 
 PAIR_ATOL = 1e-6
-DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "logs"
+DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parents[1] / "logs"
 
 
 CASES = [
@@ -1126,8 +1126,8 @@ def benchmark_sample_dataset(
     )
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m demo.compare gudhi", description=__doc__)
     parser.add_argument("--runs", type=int, default=5, help="Timed runs per case (default: 5)")
     parser.add_argument("--warmup", type=int, default=2, help="Warmup runs per case (default: 2)")
     parser.add_argument(
@@ -1253,7 +1253,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--worker-case", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--worker-impl", choices=("ours", "gudhi", "gudhi_sklearn"), default=None, help=argparse.SUPPRESS)
     parser.add_argument("--worker-shape", default=None, help=argparse.SUPPRESS)
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def _fmt_shape(shape: tuple[int, ...]) -> str:
@@ -1279,7 +1279,7 @@ def _fmt_bytes_mib(num_bytes: int | None) -> str:
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent
+    return Path(__file__).resolve().parents[2]
 
 
 def _run_text_command(args: list[str]) -> str | None:
@@ -1320,36 +1320,13 @@ def _dataset_id_from_path(path: Path, repo_root: Path) -> str:
     return rel.with_suffix("").as_posix()
 
 
-# Benchmark volumes created from cripser.datasets when missing: stem -> (volume, stride).
-# Any other name in cripser.datasets.VOLUMES is created at full resolution.
-_FETCHED_SAMPLES = {
-    "bonsai256": ("bonsai", 1),
-    "bonsai128": ("bonsai", 2),
-}
-
-
-def _materialize_sample(path: Path, sample_dir: Path) -> bool:
-    """Create a missing ``sample/<stem>.npy`` from cripser.datasets, if it is known."""
-    from cripser import datasets
-
-    if path.suffix != ".npy" or path.parent != sample_dir.resolve():
-        return False
-    name, step = _FETCHED_SAMPLES.get(path.stem, (path.stem, 1))
-    if name not in datasets.VOLUMES:
-        return False
-    arr = datasets.fetch(name)
-    arr = arr[(slice(None, None, step),) * arr.ndim]
-    sample_dir.mkdir(parents=True, exist_ok=True)
-    np.save(path, arr)
-    print(f"Created {path} from cripser.datasets.fetch({name!r})", file=sys.stderr)
-    return True
-
-
 def _collect_sample_dataset_paths(
     datasets: list[str],
     sample_dir: Path,
     repo_root: Path,
 ) -> list[tuple[str, Path]]:
+    from .samples import prepare_sample
+
     entries: list[tuple[str, Path]] = []
     seen_paths: set[Path] = set()
     used_names: set[str] = set()
@@ -1368,9 +1345,9 @@ def _collect_sample_dataset_paths(
         entries.append((dataset_id, resolved))
 
     for dataset in datasets:
-        dataset_path = _resolve_dataset_path(dataset, sample_dir)
-        if not dataset_path.exists() and not _materialize_sample(dataset_path, sample_dir):
-            raise FileNotFoundError(f"Sample dataset not found: {_display_path(dataset_path, repo_root)}")
+        dataset_path = prepare_sample(
+            _resolve_dataset_path(dataset, sample_dir), sample_dir, allow_registry=True
+        )
         if dataset_path.is_dir():
             npy_paths = sorted(p for p in dataset_path.rglob("*.npy") if p.is_file())
             if not npy_paths:
@@ -1881,8 +1858,8 @@ def _print_dataset_benchmark_progress(row: DatasetBenchmarkResult) -> None:
             print(f"[note] location {note}", flush=True)
 
 
-def main() -> int:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
 
     if args.runs <= 0:
         raise ValueError("--runs must be >= 1")

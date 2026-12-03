@@ -44,10 +44,9 @@ Install the dependencies for the features you use:
 | GUDHI plotting and comparisons | `gudhi` |
 | Test runner | `pytest` |
 
-For the legacy `demo/cr.py` script, install `matplotlib Pillow scipy scikit-image`
-even for NumPy input: these are imported at startup. DICOM and other specialized
-formats need their additional packages. The package-level I/O helpers load
-optional dependencies when needed.
+The Python CLI helper `demo/cr.py` reads NumPy arrays with the base installation.
+Install the packages above for the image formats and transforms you select.
+Install `tqdm` to display a progress bar during batch processing.
 
 ## Build from source
 
@@ -65,7 +64,7 @@ python -m pip install .
 development without build isolation, install them into the active environment:
 
 ```bash
-python -m pip install 'setuptools>=69' wheel 'cmake>=3.26' 'nanobind>=2.0' numpy
+python -m pip install 'setuptools>=77.0.3' wheel 'cmake>=3.26' 'nanobind>=2.0' numpy
 python -m pip install -e . --no-build-isolation
 ```
 

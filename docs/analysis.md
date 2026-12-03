@@ -53,9 +53,8 @@ import gudhi as gd
 gd.plot_persistence_diagram(persistence=persistence)
 ```
 
-`cripser.group_by_dim(ph)` groups full rows but currently accepts only a
-9-column table (1D–3D input). For 4D tables, select directly with
-`ph[ph[:, 0] == k]`.
+`cripser.group_by_dim(ph)[k]` gives the full rows for Hₖ. Each group keeps
+all 9 columns for 1D–3D input or all 11 columns for 4D input.
 
 ## Persistence images
 
@@ -115,6 +114,8 @@ Choose `location="death"` for destroyer locations. Supply `image_shape` or
 `reference_volume` to define the grid. Nonfinite intervals are dropped by
 default; `return_metadata=True` adds bin edges, ranges, and counting statistics.
 
-This helper requires coordinate columns and returns a NumPy array. Its dense
-output can be large: estimate `channels * product(image_shape) * dtype.itemsize`
-before applying it to a volume (default dtype is `float32`).
+This helper requires coordinate columns and returns a dense NumPy array.
+For `N = channels * product(image_shape)` histogram entries, the default
+`float32` result takes `4 * N` bytes. During conversion it coexists with the
+`int64` counts, so allow `12 * N` bytes for these two arrays, plus the
+input and per-interval work arrays.

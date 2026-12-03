@@ -1,11 +1,12 @@
 [project]
 name = "cripser"
-version = "0.0.38"
+version = "0.0.39"
 description = "Cubical Ripser Python binding"
-license = { file = "LICENSE" }
-urls = { "Homepage" = "https://github.com/shizuo-kaji/CubicalRipser_3dim" }
+license = "LGPL-3.0-or-later"
+license-files = ["LICENSE", "COPYING"]
+urls = { "Homepage" = "https://github.com/shizuo-kaji/CubicalRipser" }
 keywords = ["persistent homology", "TDA", "cubical complex", "image", "volume"]
-readme = "README.md"
+dynamic = ["readme"]
 authors = [
     { name = "Shizuo Kaji", email = "shizuo.kaji@gmail.com"}
     ]
@@ -17,7 +18,7 @@ dependencies = ["numpy"]
 # cmake here lets isolated `pip` builds succeed on hosts without CMake.
 # nanobind is needed at build time so CMakeLists.txt can find_package(nanobind).
 requires = [
-  "setuptools>=69",
+  "setuptools>=77.0.3",
   "wheel",
   "cmake>=3.26",
   "nanobind>=2.0",

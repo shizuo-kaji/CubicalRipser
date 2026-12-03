@@ -269,7 +269,7 @@ void write_output(const Persistence& persistence, uint8_t dim,
     }
     else if (ext == ".npy") {
         const size_t ncols = 3 + 2 * num_axes; // dim,birth,death,(x1,y1,z1[,w1]),(x2,y2,z2[,w2])
-        const std::array<long unsigned, 2> shape = {num_pairs, static_cast<long unsigned>(ncols)};
+        const std::array<size_t, 2> shape = {num_pairs, ncols};
         std::vector<double> data(ncols * num_pairs, 0.0);
 
         for (size_t i = 0; i < num_pairs; ++i) {

@@ -60,7 +60,6 @@ python -c "import numpy as np, cripser; np.save('sphere.npy', cripser.datasets.s
 | Track features through videos and time-lapse masks | [Zigzag persistence](docs/zigzag.md) |
 | Plot diagrams or create feature arrays | [Plotting and vectorization](docs/analysis.md) |
 | Use topology in differentiable workflows | [PyTorch and distances](docs/torch.md) |
-| Test changes and check performance | [Development and validation](docs/development.md) |
 | Compare other implementations | [Related software](docs/related-software.md) |
 
 More tutorials and application examples are listed in the
@@ -82,4 +81,4 @@ If you use this software in research, please cite:
 ## License
 
 Distributed under the GNU Lesser General Public License v3.0 or later.
-See [LICENSE](LICENSE).
+See [LICENSE](LICENSE) for the LGPL terms and [COPYING](COPYING) for the GPL terms they incorporate.

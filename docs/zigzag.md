@@ -55,8 +55,9 @@ cripser.compute_zigzag(masks, *, filtration="V", connect="intersection", maxdim=
 
 Real-valued data must be thresholded first, for example `masks = video <= level`
 for sublevel sets. `cripser.load_series` stacks image files along axis 0, which
-matches the expected layout. C- and Fortran-contiguous arrays are used without
-copying; other views are copied to a contiguous array.
+matches the expected layout. C- and Fortran-contiguous boolean arrays can
+be used directly. Integer masks require a boolean array for the result of
+`masks != 0`. Noncontiguous boolean views also require a copy.
 
 ## Output table
 
@@ -72,15 +73,24 @@ alive, in frame units. Position `t` is frame `t`; position `t + 0.5` is the
 complex connecting frames `t` and `t + 1`. The interval includes both ends, so
 a class present only in frame `t` is reported as `(t, t)`.
 
-An integer end is a closed end at that frame. A half-integer end is an open
-end: the class exists in the connecting complex but not in the neighboring
-frame. In the example above, the hole is reported from `0.5`: the
-intersection of frames 0 and 1 already lacks the center pixel, whereas frame 0
-still contains it. The four combinations correspond to the closed-closed, closed-open,
-open-closed, and open-open intervals of zigzag persistence.
+For an endpoint **inside the observation window**, its open or closed type
+depends on the direction of the inclusion. A birth is closed when the arrow
+points from the preceding position to the birth position. A death is closed
+when the arrow points from the following position to the death position.
 
-Every class dies by the last frame: a class alive in frame `T - 1` has
-`death = T - 1`, and no death is infinite.
+| Connection | Integer endpoint (frame) | Half-integer endpoint (connecting complex) |
+| --- | --- | --- |
+| `intersection` | Closed | Open |
+| `union` | Open | Closed |
+
+For example, take three frames with a single point in the middle frame and
+empty frames on either side. With `intersection`, its H₀ interval has first
+and last positions `(1, 1)`. With `union`, the point also belongs to both
+connecting complexes, giving `(0.5, 1.5)`. Both intervals have closed ends.
+
+A class already present in the first frame has `birth = 0`; a class still
+present in the last frame has `death = T - 1`. These values mark the limits
+of observation.
 
 `(x1, y1, z1)` and `(x2, y2, z2)` are voxel locations of the cells whose
 addition or deletion creates and destroys the class: the lowest corner of the

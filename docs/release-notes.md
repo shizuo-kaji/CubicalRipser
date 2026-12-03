@@ -2,7 +2,15 @@
 
 [Manual](README.md) · [Installation](installation.md)
 
-- **Unreleased**
+- **v0.0.39**
+  - Both CLI programs build on 64-bit Windows with native-size NPY dimensions. They read padded NumPy v1 and v2 headers correctly and report truncated NPY data before computing a diagram.
+  - DICOM export rounds calibrated values to the nearest stored pixel and checks the reference image’s signed or unsigned range before writing a series. Each exported slice receives its own SOP Instance UID. [DICOM output](io.md#images-and-slice-stacks)
+  - The Python CLI helper reads Perseus and DIPHA files with the same axis conventions as `cripser.load_image`. CSV output preserves float64 endpoints and labels the three GUDHI columns correctly. Batch runs honor the selected construction, backend and preprocessing, and keep the original NumPy files. [Python CLI helper](cli.md#python-helper-script)
+  - Geodesic transforms also work when the foreground fills the entire image. Previously, the result from scikit-fmm raised an `AttributeError` for this case.
+  - On macOS, a source build uses Python’s configured architectures and deployment target by default. A universal2 Python can now produce a wheel containing both arm64 and x86_64 code when `ARCHFLAGS` is unset.
+  - From a source checkout, `python -m demo.compare gudhi` runs the detailed GUDHI benchmark. `python -m demo.compare software` compares installed implementations and writes a Markdown report. Both commands now fetch the bonsai volume when a requested `sample/bonsai128.npy` or `sample/bonsai256.npy` is missing. [Comparison guide](related-software.md)
+  - DICOM readers now decode the declared transfer syntax and apply the modality LUT or rescale slope and intercept, including shared and per-frame rescaling in enhanced images. Previous versions could misread compressed or big-endian pixels and omit the rescale slope, changing the shape or filtration values. [DICOM input](io.md#images-and-slice-stacks)
+  - Package metadata identifies the license as `LGPL-3.0-or-later`. The source archive and wheels include the LGPL and incorporated GPL texts. Manual links in the PyPI description open on GitHub.
   - `load_perseus` and `load_image` now raise `ValueError` for missing or negative axis lengths and truncated Perseus data. Previously, missing values at the end were filled with the replacement for `-1`, which could introduce spurious persistence intervals.
   - `wasserstein_distance` now reads lists and tuples of Python floats at float64 precision. Previously, the default PyTorch float32 conversion could round distinct intervals to the same endpoints and give distance zero.
   - `wasserstein_distance` computes distances between closely spaced bars at large coordinate offsets and returns zero gradients for identical diagrams. Results use the inputs’ common device and promoted dtype (at least float32). An empty diagram needs only linear time and memory. The transport order `p` must be finite. Distances and first derivatives at extreme scales can retain a small interval’s contribution in a diagram with a much larger interval. If the matching cannot be verified and a positive transport cost has rounded to zero or infinity, the function raises `FloatingPointError`.
@@ -23,13 +31,14 @@
   - Removed experimental CLI options `--vector-working-column` and `--explicit-clearing` / `--no-explicit-clearing`; the pivot table is always compressed before clearing, as it was by default.
   - CLI `--threshold` is checked as in Python: `nan` is an error, and `inf` means no threshold (values at `DBL_MAX` no longer enter, and essential deaths are `DBL_MAX` rather than `inf`).
   - One extension module, `cripser._cripser`, computes both constructions; `cripser.tcripser` and the top-level `tcripser` are now Python modules with the same `computePH`. A source tree built in place (`pip install -e .`, `setup.py build_ext --inplace`) keeps the old `cripser/tcripser*.so` (or `.pyd`), which Python imports in place of `cripser/tcripser.py`; delete it.
+  - Fix: `plot_diagrams` returns its Matplotlib axis, as documented; it returned `None`.
 - **v0.0.38**:
   - Faster 3D and 4D computations: about 15–25% less time for 3D input and about 40–55% less for 4D input, with slightly less memory.
   - New `threshold` argument of `compute_ph` and `computePH`, the counterpart of the CLI `--threshold`: only cells with filtration value below it are computed. Previously the Python API had no threshold.
 - **v0.0.37**:
   - New `compute_zigzag` for [zigzag persistence](zigzag.md) of sequences of binary masks (V/T constructions, intersection or union connections).
   - New `cripser.datasets` [generators of synthetic arrays](python-api.md#synthetic-arrays): uniform noise, Gaussian random fields, and distances to a sphere, a torus, or a set of points. The small files under `sample/` were removed; the examples generate their inputs.
-  - New `cripser.datasets.fetch` [downloads real volumes](python-api.md#downloaded-volumes) on first use: nine 3D CT, MRI, and simulation volumes (including the bonsai used in the benchmarks) and a 4D fMRI time series. `demo/compare_gudhi.py` creates a missing `sample/bonsai128.npy` or `sample/bonsai256.npy` from it.
+  - New `cripser.datasets.fetch` [downloads real volumes](python-api.md#downloaded-volumes) on first use: nine 3D CT, MRI, and simulation volumes (including the bonsai used in the benchmarks) and a 4D fMRI time series. The benchmark driver creates a missing `sample/bonsai128.npy` or `sample/bonsai256.npy` from it.
   - Faster 4D computations (H₁ about 15–25%) and about 5–10% faster 3D computations.
   - Fix: with tied values, creator/destroyer coordinates could point to a voxel outside the creating or destroying cell. They now always lie on that cell; persistence pairs and values are unchanged.
   - Locations outside the input array are now `-1` in every coordinate column, in Python and in CLI CSV/NPY output. This changes the destroyer of an essential class (previously `0`, or `-1` / `4294967295` with `--embedded`) and creators in the embedded boundary padding (previously `-1`, `4294967295` or one past the last index, depending on the output path). Persistence pairs and values are unchanged.

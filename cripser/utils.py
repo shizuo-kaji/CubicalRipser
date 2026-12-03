@@ -89,8 +89,8 @@ def compute_ph(
       ``embedded``, only the axes that are not periodic are padded; ``top_dim``
       uses the duality of the torus
     - representatives: if ``True``, also return F₂ homology-cycle
-      representatives aligned with the rows of the persistence table; it
-      cannot be combined with ``top_dim=True``
+      representatives. Each generator is matched to a row by dimension, birth
+      and death. This option is incompatible with ``top_dim=True``.
     - n_threads: workers for grid scans and sorts on the specialized 1D/2D
       path. ``1`` (default) runs those phases sequentially. ``0`` selects
       hardware concurrency, overridable with ``CRIPSER_NUM_THREADS``. The 2D
@@ -106,8 +106,10 @@ def compute_ph(
     - Normally, an np.ndarray of shape (n, 9) (or (n,11) in 4D case):
       [dim, birth, death, b_x, b_y, b_z, d_x, d_y, d_z].  With
       ``representatives=True``, return ``(pairs, cycles)``.  ``cycles[i]`` is
-      the F₂ cycle for ``pairs[i]``; every cell is ``[x, y, z, cell_type]``
-      (or ``[x, y, z, w, cell_type]`` in 4D).
+      a generator at birth. If intervals have the same dimension and endpoints,
+      their cycles can be assigned to rows with different spatial locations.
+      Each cell gives its grid anchor and orientation as ``[x, y, z, cell_type]``
+      (or ``[x, y, z, w, cell_type]`` in 4D). Embedded cycles use the padded grid.
     """
     filt = filtration.upper()
     if filt not in {"V", "T"}:

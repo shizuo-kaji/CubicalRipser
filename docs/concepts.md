@@ -12,14 +12,15 @@ For an interval `[birth, death)`, the class exists from `birth` until `death`.
 Its lifetime is `death - birth`. An essential class never dies and has death
 `np.inf` in the convenience Python API, or `DBL_MAX` in raw/CLI output.
 
-To study bright structures first, compute on the negated scalar array:
+To study bright structures first, negate the intensities in floating point.
+Negating a `uint8` array in its original dtype would wrap 255 to 1.
 
 ```python
 import numpy as np
 import cripser
 
-image = np.array([[0., 1., 0.], [1., 3., 1.], [0., 1., 0.]])
-ph_bright = cripser.compute_ph(-image, maxdim=1)
+image = np.array([[0, 1, 0], [1, 255, 1], [0, 1, 0]], dtype=np.uint8)
+ph_bright = cripser.compute_ph(np.negative(image, dtype=np.float64), maxdim=1)
 ```
 
 The reported birth/death values are then in the negated filtration.
@@ -118,7 +119,7 @@ index 0.
 
 With `embedded=True`, only the axes that are not periodic get the embedding's
 boundary layer. The two constructions are then dual as in
-[Alexander duality](#alexander-duality), with the torus formed by the periodic
+[Alexander duality](#alexander-duality-and-embedding), with the torus formed by the periodic
 axes in place of the sphere: the finite intervals of one construction in
 dimension `k` are those of the other construction, embedded, in dimension
 `d - 1 - k`, with `(birth, death)` mapped to `(-death, -birth)`. Essential
@@ -152,14 +153,16 @@ Such locations help localize a class, but do not describe an entire cycle; use
 [representative cycles](cycles.md) for that. Creators and destroyers need not
 be unique, particularly when input values tie.
 
-In 3D, the default convention for a finite interval satisfies:
+For a 3D interval with both locations in the input, the ordinary sublevel
+filtration satisfies:
 
 ```text
 arr[x2, y2, z2] - arr[x1, y1, z1] = death - birth
 ```
 
 Here `(x1, y1, z1)` is the creator location and `(x2, y2, z2)` the destroyer.
-With `embedded=True` / `--embedded`, the roles are swapped:
+With `embedded=True` / `--embedded`, the filtration uses negated values at
+those locations:
 
 ```text
 arr[x1, y1, z1] - arr[x2, y2, z2] = death - birth
@@ -169,11 +172,11 @@ Use the analogous number of indices for other input dimensions. The `x`, `y`,
 `z`, `w` names refer to NumPy axes 0, 1, 2, 3, not physical coordinates or a
 plotting library's horizontal/vertical convention.
 
-A location outside the input array is `-1` in every coordinate column. This
-is the destroyer of an essential class, and, with `embedded=True`, the creator
-of a class born in the boundary padding (the essential H₀ class and, for 2D–4D
-input, the top-dimensional class born at `-DBL_MAX`). Every other location
-indexes the input array.
+A missing or out-of-image location is `-1` in every coordinate column. This
+includes the destroyer of a class still alive when the computation ends (even
+if a finite `threshold` was supplied) and the creator of a class born in the
+embedding's boundary padding. Check both coordinate tuples before applying
+the formulas: NumPy interprets `-1` as an index into the last slice.
 
 Thanks to Nicholas Byrne for suggesting the location convention and providing
 test code. See also [the output column reference](python-api.md#output-table).

@@ -1,13 +1,32 @@
-*.o
-*.d
+# Local research notes, comparison software and benchmark data
+/internal_notes/
+/other_software/
+/demo/logs/
+/sample/
+
+# CMake, the legacy Makefile and Python packaging
+/build/
+/build-*/
+/src/build/
 cubicalripser
 tcubicalripser
+*.o
+*.d
+*.so
+*.pyd
+*.egg-info/
+/dist/
+/wheelhouse/
+
+# Local environments, caches and editor state
+/.venv/
 __pycache__/
+*.py[co]
+.pytest_cache/
+.ipynb_checkpoints/
 .DS_Store
 .vscode/
-*.pyc
-*.pyo
-*.pyd
-*.so
-demo/logs/
-sample/
+.vs/
+/.serena/
+/.claude/settings.local.json
+/.claude/worktrees/

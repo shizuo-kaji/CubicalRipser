@@ -158,7 +158,9 @@ def apply_transform(
     dist = skfmm.distance(np.ma.MaskedArray(roi, ~bw))
     if transform.endswith("_inv"):
         dist *= -1
-    return dist.filled(fill_value=dist.max())
+    if np.ma.isMaskedArray(dist):
+        return dist.filled(fill_value=dist.max())
+    return dist
 
 
 def preprocess_image(

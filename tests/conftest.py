@@ -34,17 +34,23 @@ def run_cli_process(tmp_path):
     directory = Path(os.environ.get("CRIPSER_CLI_DIR", ROOT / "build"))
     suffix = ".exe" if os.name == "nt" else ""
 
-    def run(arr, filtration, *options):
+    def run(arr, filtration, *options, output_name="output.csv"):
         name = {"V": "cubicalripser", "T": "tcubicalripser"}[filtration] + suffix
         program = directory / name
         if not program.is_file():
             program = directory / "Release" / name  # multi-config CMake build
         if not program.is_file():
-            pytest.skip(f"{name} not found in {directory}")
-        src = tmp_path / "input.npy"
-        np.save(src, arr)
+            message = f"{name} not found in {directory}"
+            if "CRIPSER_CLI_DIR" in os.environ:
+                pytest.fail(message)
+            pytest.skip(message)
+        if isinstance(arr, Path):
+            src = arr
+        else:
+            src = tmp_path / "input.npy"
+            np.save(src, arr)
         return subprocess.run(
-            [str(program), *options, "--output", str(tmp_path / "output.csv"), str(src)],
+            [str(program), *options, "--output", str(tmp_path / output_name), str(src)],
             capture_output=True, text=True,
         )
 

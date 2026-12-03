@@ -57,6 +57,8 @@ def plot_diagrams(
     - title: optional axis title.
     - diagonal: whether to draw y=x.
     - legend: whether to show legend.
+
+    Returns the Matplotlib axis.
     """
     import matplotlib.pyplot as plt
 
@@ -134,6 +136,7 @@ def plot_diagrams(
         ax.legend(loc="lower right")
     if show:
         plt.show()
+    return ax
 
 
 def _as_planar_h1_cycle(cycle: Sequence[Sequence[int | float]] | np.ndarray) -> np.ndarray:
@@ -216,8 +219,9 @@ def plot_cycle(
     ``cycle`` uses the compact cell encoding returned by
     ``compute_ph(..., representatives=True)``: each row is
     ``[x, y, z, cell_type]``.  In 2-D, cell type ``0`` is an x-edge and ``1``
-    is a y-edge.  Supply ``image`` to draw the cycle over an ``image[x, y]``
-    background; set ``overlay=False`` to draw only the cycle.
+    is a y-edge. With ``image``, pixel centers lie at integer vertices as in the
+    ordinary V-construction. For T or embedded cycles, draw the background on
+    ``ax`` with the corresponding pixel extent, then pass only the cycle.
 
     The function returns the Matplotlib axis, making repeated calls with the
     same ``ax`` convenient for comparing or layering cycles.

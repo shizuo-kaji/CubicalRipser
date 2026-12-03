@@ -82,7 +82,8 @@ the result.
 
 [`demo/cr.py`](../demo/cr.py) combines loading, preprocessing, and computation.
 It accepts a file or a directory of slices and selects V/T using `--filtration`.
-It requires the [demo dependencies](installation.md#optional-dependencies).
+NumPy input works with the base installation. Other formats and transforms
+use the corresponding [optional dependencies](installation.md#optional-dependencies).
 
 ```bash
 python demo/cr.py -h
@@ -98,5 +99,11 @@ Selected options are `--maxdim`, `--filtration V|T`, `--embedded`, `--top_dim`,
 `--threshold_upper_limit`. The helper's thresholds control preprocessing;
 they are distinct from the C++ CLI's filtration cutoff. Consult `-h` for the
 full script interface.
+
+CSV output includes a header. CubicalRipser writes the full table with coordinates;
+the GUDHI backend (`--software gudhi`) writes `dim,birth,death`.
+In batch mode, for example `--batch 4 -it npy --filtration T`, the helper applies
+the selected preprocessing and computation to each input. A NumPy input `name.npy` produces
+`name.ph.npy`. Subsequent batch runs skip these diagrams.
 
 For conversion without computing PH, use [demo/img2npy.py](io.md#conversion-script).

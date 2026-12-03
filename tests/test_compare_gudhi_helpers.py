@@ -1,34 +1,27 @@
-import importlib.util
 from pathlib import Path
-import sys
 
 import numpy as np
 import pytest
 
 
-def _load_compare_gudhi_module():
-    repo_root = Path(__file__).resolve().parent.parent
-    module_path = repo_root / "demo" / "compare_gudhi.py"
-    spec = importlib.util.spec_from_file_location("compare_gudhi", module_path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+@pytest.fixture
+def detailed(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from demo.compare import detailed
+
+    return detailed
 
 
-def test_resolve_dataset_path_prefers_sample_stem():
-    compare_gudhi = _load_compare_gudhi_module()
+def test_resolve_dataset_path_prefers_sample_stem(detailed):
     repo_root = Path(__file__).resolve().parent.parent
     sample_dir = repo_root / "sample"
 
-    resolved = compare_gudhi._resolve_dataset_path("bonsai128", sample_dir)
+    resolved = detailed._resolve_dataset_path("bonsai128", sample_dir)
 
     assert resolved == (sample_dir / "bonsai128.npy").resolve()
 
 
-def test_collect_sample_dataset_paths_expands_directory(tmp_path):
-    compare_gudhi = _load_compare_gudhi_module()
+def test_collect_sample_dataset_paths_expands_directory(tmp_path, detailed):
     repo_root = tmp_path / "repo"
     sample_dir = repo_root / "sample"
     nested_dir = sample_dir / "nested"
@@ -36,7 +29,7 @@ def test_collect_sample_dataset_paths_expands_directory(tmp_path):
     np.save(sample_dir / "alpha.npy", np.arange(4, dtype=np.uint8))
     np.save(nested_dir / "beta.npy", np.arange(6, dtype=np.uint8))
 
-    rows = compare_gudhi._collect_sample_dataset_paths(["sample"], sample_dir, repo_root)
+    rows = detailed._collect_sample_dataset_paths(["sample"], sample_dir, repo_root)
 
     assert [(name, path.relative_to(repo_root).as_posix()) for name, path in rows] == [
         ("alpha", "sample/alpha.npy"),
@@ -44,8 +37,7 @@ def test_collect_sample_dataset_paths_expands_directory(tmp_path):
     ]
 
 
-def test_collect_sample_dataset_paths_creates_fetchable_volume(tmp_path, monkeypatch):
-    compare_gudhi = _load_compare_gudhi_module()
+def test_collect_sample_dataset_paths_creates_fetchable_volume(tmp_path, monkeypatch, detailed):
     from cripser import datasets
 
     volume = np.arange(4 * 6 * 8, dtype=np.float64).reshape(4, 6, 8)
@@ -54,7 +46,7 @@ def test_collect_sample_dataset_paths_creates_fetchable_volume(tmp_path, monkeyp
     repo_root = tmp_path / "repo"
     sample_dir = repo_root / "sample"
 
-    rows = compare_gudhi._collect_sample_dataset_paths(
+    rows = detailed._collect_sample_dataset_paths(
         ["bonsai128", "sample/bonsai256.npy", "fuel"], sample_dir, repo_root
     )
 
@@ -65,9 +57,29 @@ def test_collect_sample_dataset_paths_creates_fetchable_volume(tmp_path, monkeyp
     assert np.array_equal(np.load(sample_dir / "fuel.npy"), volume)
 
 
-def test_collect_sample_dataset_paths_missing_unknown(tmp_path):
-    compare_gudhi = _load_compare_gudhi_module()
+def test_collect_sample_dataset_paths_missing_unknown(tmp_path, detailed):
     repo_root = tmp_path / "repo"
     sample_dir = repo_root / "sample"
     with pytest.raises(FileNotFoundError):
-        compare_gudhi._collect_sample_dataset_paths(["unknown"], sample_dir, repo_root)
+        detailed._collect_sample_dataset_paths(["unknown"], sample_dir, repo_root)
+
+
+def test_interrupted_sample_write_can_be_retried(tmp_path, monkeypatch, detailed):
+    from cripser import datasets
+
+    sample_dir = tmp_path / "sample"
+    arr = np.zeros((4, 4, 4))
+    monkeypatch.setattr(datasets, "fetch", lambda name: arr)
+
+    def interrupted_save(handle, values):
+        handle.write(b"partial")
+        assert not list(sample_dir.rglob("*.npy"))
+        raise OSError("write interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np, "save", interrupted_save)
+        with pytest.raises(OSError, match="write interrupted"):
+            detailed._collect_sample_dataset_paths(["bonsai128"], sample_dir, tmp_path)
+
+    rows = detailed._collect_sample_dataset_paths(["bonsai128"], sample_dir, tmp_path)
+    np.testing.assert_array_equal(np.load(rows[0][1]), arr[::2, ::2, ::2])

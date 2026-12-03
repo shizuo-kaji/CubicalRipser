@@ -162,22 +162,67 @@ def _load_npz(path: PathLike, *, key: str | None = None) -> np.ndarray:
     return np.asarray(z[key])
 
 
-def _load_dicom(path: PathLike, *, force_spacing: float | None = None) -> tuple[np.ndarray, Any]:
+def _rescale_dicom_pixels(arr: np.ndarray, transform: Any) -> None:
+    slope = float(transform.get("RescaleSlope", 1))
+    intercept = float(transform.get("RescaleIntercept", 0))
+    if slope != 1:
+        arr *= slope
+    if intercept != 0:
+        arr += intercept
+
+
+def _read_dicom(path: PathLike) -> Any:
     pydicom = _require_pydicom()
     ds = pydicom.dcmread(str(path), force=True)
-    if not hasattr(ds.file_meta, "TransferSyntaxUID"):
-        ds.file_meta.TransferSyntaxUID = pydicom.uid.ImplicitVRLittleEndian
-    if ds.file_meta.TransferSyntaxUID != pydicom.uid.ImplicitVRLittleEndian:
-        ds.file_meta.TransferSyntaxUID = pydicom.uid.ImplicitVRLittleEndian
-        ds.is_little_endian = True
-        ds.is_implicit_VR = True
+    if not ds.file_meta.get("TransferSyntaxUID"):
+        # Raw datasets can omit file meta. The dataset encoding identifies a
+        # native syntax, but it cannot identify an encapsulated pixel codec.
+        if "PixelData" in ds and ds["PixelData"].is_undefined_length:
+            raise ValueError("Encapsulated DICOM pixel data requires a TransferSyntaxUID.")
+        if ds.is_implicit_VR:
+            syntax = pydicom.uid.ImplicitVRLittleEndian
+        elif ds.is_little_endian:
+            syntax = pydicom.uid.ExplicitVRLittleEndian
+        else:
+            syntax = pydicom.uid.ExplicitVRBigEndian
+        ds.file_meta.TransferSyntaxUID = syntax
 
-    intercept = float(getattr(ds, "RescaleIntercept", 0.0))
-    arr = np.asarray(ds.pixel_array) + intercept
+    return ds
+
+
+def _load_dicom(path: PathLike, *, force_spacing: float | None = None) -> tuple[np.ndarray, Any]:
+    ds = _read_dicom(path)
+    pixels = ds.pixel_array
+    if ds.get("ModalityLUTSequence"):
+        try:
+            from pydicom.pixels import apply_modality_lut
+        except ImportError:  # pydicom 2.x
+            from pydicom.pixel_data_handlers.util import apply_modality_lut
+        arr = np.asarray(apply_modality_lut(pixels, ds), dtype=np.float64)
+    else:
+        arr = pixels.astype(np.float64)
+        shared = ds.get("SharedFunctionalGroupsSequence")
+        transform = shared[0].get("PixelValueTransformationSequence") if shared else None
+        default_transform = transform[0] if transform else ds
+        groups = ds.get("PerFrameFunctionalGroupsSequence")
+        if groups:
+            frames = arr[np.newaxis] if int(ds.get("NumberOfFrames", 1)) == 1 else arr
+            if len(groups) != len(frames):
+                raise ValueError("DICOM functional group count does not match the number of frames.")
+            for frame, group in zip(frames, groups):
+                transform = group.get("PixelValueTransformationSequence")
+                _rescale_dicom_pixels(frame, transform[0] if transform else default_transform)
+        else:
+            _rescale_dicom_pixels(arr, default_transform)
 
     if force_spacing is not None and hasattr(ds, "PixelSpacing"):
         rescale = _require_rescale()
-        scaling = float(ds.PixelSpacing[0]) / float(force_spacing)
+        row_scale, col_scale = (float(s) / float(force_spacing) for s in ds.PixelSpacing)
+        scaling = [row_scale, col_scale]
+        if int(ds.get("NumberOfFrames", 1)) > 1:
+            scaling.insert(0, 1.0)
+        if int(ds.SamplesPerPixel) > 1:
+            scaling.append(1.0)
         arr = rescale(arr, scaling, mode="reflect", preserve_range=True)
 
     return arr, ds
@@ -316,38 +361,77 @@ def _resolve_dicom_reference(dicom_reference: PathLike | Any | None) -> Any:
             "Saving DICOM requires `dicom_reference` (path or loaded pydicom dataset)."
         )
     if isinstance(dicom_reference, (str, Path)):
-        pydicom = _require_pydicom()
-        return pydicom.dcmread(str(dicom_reference), force=True)
+        return _read_dicom(dicom_reference)
     return dicom_reference
 
 
 def _save_dicom(arr: np.ndarray, path: PathLike, *, dicom_reference: PathLike | Any | None) -> None:
     ref = _resolve_dicom_reference(dicom_reference)
-    intercept = float(getattr(ref, "RescaleIntercept", 0.0))
-    try:
-        pixel_dtype = ref.pixel_array.dtype
-    except Exception:  # pragma: no cover - fallback when pixel decoding unavailable
-        pixel_dtype = np.int16
+    if int(ref.get("NumberOfFrames", 1)) != 1 or int(ref.get("SamplesPerPixel", 1)) != 1:
+        raise ValueError("Saving DICOM requires a single-frame grayscale reference.")
+    if "FloatPixelData" in ref or "DoubleFloatPixelData" in ref or ref.BitsAllocated == 1:
+        raise ValueError("Saving DICOM requires a reference with byte-aligned integer PixelData.")
+    if any(ref.get(key) for key in (
+        "ModalityLUTSequence", "SharedFunctionalGroupsSequence", "PerFrameFunctionalGroupsSequence",
+    )):
+        raise ValueError("Saving DICOM requires a reference with a single linear intensity scale.")
+    slope = float(ref.get("RescaleSlope", 1))
+    intercept = float(ref.get("RescaleIntercept", 0))
+    if slope == 0 or not np.isfinite(slope) or not np.isfinite(intercept):
+        raise ValueError("DICOM output requires a finite, nonzero slope and a finite intercept.")
+    if ref.file_meta.TransferSyntaxUID.is_compressed:
+        ref = copy.deepcopy(ref)
+        ref.decompress()
+    pydicom = _require_pydicom()
+    if int(pydicom.__version_info__[0]) >= 3:
+        from pydicom.pixels.utils import pixel_dtype as dicom_pixel_dtype
+        write_options = {"enforce_file_format": True}
+    else:  # pydicom 2.x
+        from pydicom.pixel_data_handlers.util import pixel_dtype as dicom_pixel_dtype
+        write_options = {"write_like_original": False}
+    pixel_dtype = dicom_pixel_dtype(ref)
+
+    def stored_values(values: np.ndarray) -> np.ndarray:
+        if slope == 1 and intercept == 0 and values.dtype.kind in "biu":
+            return values  # Preserve exact integer values, including 64-bit pixels.
+        stored = np.subtract(values, intercept, dtype=np.float64)
+        if slope != 1:
+            stored /= slope
+        return np.rint(stored, out=stored)
+
+    if arr.ndim not in (2, 3) or not arr.size:
+        raise ValueError("DICOM saving expects a nonempty 2D image or 3D series.")
+    bits = int(ref.BitsStored)
+    if not 1 <= bits <= pixel_dtype.itemsize * 8:
+        raise ValueError("DICOM BitsStored is outside the reference pixel dtype.")
+    minimum = -(1 << (bits - 1)) if int(ref.PixelRepresentation) else 0
+    maximum = minimum + (1 << bits) - 1
+    # Linear rescaling followed by rounding is monotone. Check both endpoints
+    # before writing the first slice, retaining only one slice of work space.
+    endpoints = stored_values(np.array([arr.min(), arr.max()]))
+    if not all(minimum <= value <= maximum for value in endpoints.tolist()):
+        raise ValueError(f"DICOM stored pixel values must be finite and in [{minimum}, {maximum}].")
+
+    series_uid = pydicom.uid.generate_uid()
+
+    def write_slice(values: np.ndarray, destination: Path, instance_number: int) -> None:
+        ds = copy.deepcopy(ref)
+        ds.SeriesInstanceUID = series_uid
+        ds.SOPInstanceUID = pydicom.uid.generate_uid()
+        ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+        ds.InstanceNumber = instance_number
+        ds.PixelData = stored_values(values).astype(pixel_dtype, copy=False).tobytes()
+        ds.Rows, ds.Columns = values.shape
+        ds.save_as(str(destination), **write_options)
 
     p = Path(path)
     if arr.ndim == 3:
         out_dir = p.with_suffix("")
         out_dir.mkdir(parents=True, exist_ok=True)
-        for i in range(arr.shape[0]):
-            ds = copy.deepcopy(ref)
-            stored = np.asarray(arr[i] - intercept).astype(pixel_dtype)
-            ds.PixelData = stored.tobytes()
-            ds.Rows, ds.Columns = stored.shape
-            ds.InstanceNumber = i + 1
-            ds.save_as(str(out_dir / f"{i:04d}.dcm"), write_like_original=False)
-    elif arr.ndim == 2:
-        ds = copy.deepcopy(ref)
-        stored = np.asarray(arr - intercept).astype(pixel_dtype)
-        ds.PixelData = stored.tobytes()
-        ds.Rows, ds.Columns = stored.shape
-        ds.save_as(str(p), write_like_original=False)
+        for i, values in enumerate(arr):
+            write_slice(values, out_dir / f"{i:04d}.dcm", i + 1)
     else:
-        raise ValueError("DICOM saving expects a 2D image or 3D series.")
+        write_slice(arr, p, 1)
 
 
 def save_image(

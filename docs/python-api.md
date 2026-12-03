@@ -86,13 +86,23 @@ np.save("ph.npy", ph)
 np.savetxt("ph.csv", ph, delimiter=",")
 ```
 
-With `representatives=True`, the result is `(pairs, cycles)` and `cycles[i]`
-corresponds to `pairs[i]`. See [representative cycles](cycles.md).
+With `representatives=True`, `cycles[i]` in the returned `(pairs, cycles)`
+is matched to `pairs[i]` by dimension, birth and death. Repeated intervals
+can have different spatial locations. See [representative cycles](cycles.md).
 
 ## Low-level bindings
 
-The low-level functions accept the same computation arguments except
-`filtration` and `inf_cutoff`. Select the construction by choosing the function:
+The Python entry points share the following options.
+
+| Option | NumPy `compute_ph` | Native `computePH` / `computePH_T` | PyTorch `compute_ph_torch` |
+| --- | --- | --- | --- |
+| Construction | `filtration="V"` or `"T"` | Choose `computePH` for V or `computePH_T` for T | `filtration="V"` or `"T"` |
+| `maxdim`, `top_dim`, `embedded`, `periodic`, `location` | Supported | Supported | Supported |
+| `representatives`, `n_threads` | Supported | Supported | Unavailable |
+| `threshold` | Numeric cutoff, `None` or `np.inf` | Numeric cutoff. Omit it or pass `np.inf` for no cutoff | Unavailable |
+| Essential deaths | `np.inf` by default, raw with `inf_cutoff=False` | Raw `DBL_MAX` | `np.inf` |
+
+For example, the two native functions compute different constructions on the same array.
 
 ```python
 raw_v = cripser.computePH(image, maxdim=1)

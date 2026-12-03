@@ -132,7 +132,7 @@ InputImage read_csv(const std::string &filename) {
 }
 
 InputImage read_numpy(const std::string &filename) {
-  std::vector<unsigned long> shape;
+  std::vector<size_t> shape;
   InputImage image;
   try {
     npy::LoadArrayFromNumpy(filename.c_str(), shape,

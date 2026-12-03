@@ -9,6 +9,46 @@ from cripser import datasets
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_cli_npy_output(run_cli_process, tmp_path, filtration, order):
+    # Only T connects the two diagonal minima before the saddle at value 3.
+    image = np.array([[0, 3, 5], [4, 1, 6]], dtype=np.float64, order=order)
+    run_cli_process(image, filtration, output_name="output.npy").check_returncode()
+    pairs = np.load(tmp_path / "output.npy", allow_pickle=False)
+    expected = [[0, 0, np.finfo(np.float64).max, 0, 0, 0, -1, -1, -1]]
+    if filtration == "V":
+        expected.insert(0, [0, 1, 3, 1, 1, 0, 0, 1, 0])
+    assert pairs.dtype == np.float64
+    np.testing.assert_array_equal(pairs, expected)
+
+
+@pytest.mark.parametrize("version,length_bytes", [((1, 0), 2), ((2, 0), 4)])
+def test_cli_padded_npy_header(run_cli_process, tmp_path, version, length_bytes):
+    image = np.array([0., 2., 1.])
+    magic = np.lib.format.magic(*version)
+    # Align data at offset 256 so the low byte of HEADER_LEN exceeds 127.
+    header_len = 256 - len(magic) - length_bytes
+    fields = {"descr": image.dtype.str, "fortran_order": False, "shape": image.shape}
+    header = repr(fields).encode("ascii").ljust(header_len - 1) + b"\n"
+    src = tmp_path / "padded.npy"
+    src.write_bytes(magic + header_len.to_bytes(length_bytes, "little") + header + image.tobytes())
+    np.testing.assert_array_equal(np.load(src, allow_pickle=False), image)
+    run_cli_process(src, "V", output_name="output.npy").check_returncode()
+    pairs = np.load(tmp_path / "output.npy", allow_pickle=False)
+    np.testing.assert_array_equal(pairs[:, :3], [[0, 1, 2], [0, 0, np.finfo(float).max]])
+
+
+def test_cli_rejects_incomplete_npy_data(run_cli_process, tmp_path):
+    src = tmp_path / "incomplete.npy"
+    np.save(src, np.array([0., 2., 1.]))
+    with src.open("r+b") as stream:
+        stream.truncate(src.stat().st_size - 1)
+    result = run_cli_process(src, "V")
+    assert result.returncode == 1
+    assert "fewer values than the npy header states" in result.stderr
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
 def test_algorithm_option_keeps_top_dim(run_cli, filtration):
     arr = datasets.uniform_noise((9, 10), seed=1)
     top = run_cli(arr, filtration, "--top_dim")
