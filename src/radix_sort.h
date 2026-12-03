@@ -14,7 +14,9 @@ namespace cubicalripser {
 inline uint64_t double_to_monotone_uint(double value) {
   uint64_t bits = 0;
   std::memcpy(&bits, &value, sizeof(bits));
-  return (bits >> 63) != 0 ? ~bits : (bits ^ (1ULL << 63));
+  // Unsigned negation reverses negative values and maps -0.0 to the
+  // same key as +0.0. The Cube itself retains the original birth bits.
+  return (bits >> 63) != 0 ? uint64_t{0} - bits : (bits ^ (1ULL << 63));
 }
 
 template <typename KeyFn>
@@ -60,7 +62,9 @@ inline void radix_sort_cubes_by_u64(std::vector<Cube> &cubes, KeyFn key_fn) {
   }
 }
 
-inline void radix_sort_cubes(std::vector<Cube> &cubes) {
+// The grid scans emit cells in increasing packed index. Stable radix passes
+// on the birth key therefore retain CubeComparator's tie order.
+inline void sort_cubes_from_index_order(std::vector<Cube> &cubes) {
   if (cubes.size() < 4096) {
     std::sort(cubes.begin(), cubes.end(), CubeComparator());
     return;
@@ -71,21 +75,6 @@ inline void radix_sort_cubes(std::vector<Cube> &cubes) {
   radix_sort_cubes_by_u64(cubes, [](const Cube &cube) {
     return ~double_to_monotone_uint(cube.birth);
   });
-
-  for (size_t begin = 0; begin < cubes.size();) {
-    size_t end = begin + 1;
-    while (end < cubes.size() && cubes[end].birth == cubes[begin].birth) {
-      ++end;
-    }
-    if (end - begin > 1) {
-      std::sort(cubes.begin() + static_cast<ptrdiff_t>(begin),
-                cubes.begin() + static_cast<ptrdiff_t>(end),
-                [](const Cube &lhs, const Cube &rhs) {
-                  return lhs.index < rhs.index;
-                });
-    }
-    begin = end;
-  }
 }
 
 } // namespace cubicalripser

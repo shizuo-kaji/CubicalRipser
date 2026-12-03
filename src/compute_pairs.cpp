@@ -458,7 +458,7 @@ void ComputePairs::assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim) {
     });
   }
   clock_t start = clock();
-  cubicalripser::radix_sort_cubes(ctr);
+  cubicalripser::sort_cubes_from_index_order(ctr);
   if (config->verbose) {
     clock_t end = clock();
     const double time =

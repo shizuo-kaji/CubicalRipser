@@ -41,21 +41,11 @@ private:
   std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
 };
 
-// Edge types for H_0.  1D input under the T-construction is a strip one
-// square wide, whose two rows of vertices are joined by y-edges.
-std::vector<uint8_t> h0_edge_types(const DenseCubicalGrids &dcg,
-                                   const Config &config) {
-  std::vector<uint8_t> edge_types(
-      (dcg.dim == 1 && config.tconstruction) ? 2 : dcg.dim);
-  std::iota(edge_types.begin(), edge_types.end(), uint8_t{0});
-  return edge_types;
-}
-
 // H_0 by union-find over the axis-aligned edges of a built grid.
 void union_find_h0(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
-                   std::vector<Cube> &ctr, Config &config) {
+                   std::vector<Cube> &ctr) {
   JointPairs jp(&dcg, pairs);
-  jp.enum_edges(h0_edge_types(dcg, config), ctr);
+  jp.enum_edges(ctr);
   jp.joint_pairs_main(ctr);
 }
 
@@ -148,7 +138,7 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
   {
     std::vector<Cube> ctr;
     JointPairs jp(&grid, pairs);
-    jp.enum_edges(h0_edge_types(grid, dual), ctr);
+    jp.enum_edges(ctr);
     if (open_axes == 0) torus_classes = winding_rank_jumps(grid, ctr);
     jp.joint_pairs_main(ctr);
   }
@@ -226,7 +216,7 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
     // H_0 by union-find over the axis-aligned edges, then one cohomology
     // reduction per dimension.
     std::vector<Cube> ctr;
-    union_find_h0(dcg, pairs, ctr, config);
+    union_find_h0(dcg, pairs, ctr);
     timer.report("Dimension 0");
     if (config.maxdim > 0) {
       ComputePairs cp(&dcg, pairs);

@@ -31,8 +31,8 @@ public:
     // Constructor for initializing JointPairs
     JointPairs(DenseCubicalGrids* _dcg, std::vector<WritePairs>& _wp);
 
-    // Method to enumerate all edges based on provided types
-    void enum_edges(const std::vector<uint8_t>& types, std::vector<Cube>& ctr);
+    // Enumerate the axis-aligned edges, then sort by birth and packed index.
+    void enum_edges(std::vector<Cube>& ctr);
 
     // H_0 by union-find over the edges in ctr; with maxdim > 0, the edges
     // that merge no components are left in ctr for H_1

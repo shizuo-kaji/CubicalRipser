@@ -30,11 +30,13 @@ using namespace std;
 JointPairs::JointPairs(DenseCubicalGrids* _dcg, vector<WritePairs>& _wp)
     : wp(&_wp), config(_dcg->config), dcg(_dcg) {}
 
-// Enumerate all edges based on given types
-void JointPairs::enum_edges(const vector<uint8_t>& types, vector<Cube>& ctr) {
+void JointPairs::enum_edges(vector<Cube>& ctr) {
+    // In 1D the T-construction is a strip one square wide: y-edges join
+    // the two rows of vertices.
+    const uint8_t type_count = (dcg->dim == 1 && config->tconstruction) ? 2 : dcg->dim;
     ctr.clear();
     const size_t max_edges =
-        static_cast<size_t>(types.size()) *
+        static_cast<size_t>(type_count) *
         static_cast<size_t>(dcg->ax) *
         static_cast<size_t>(dcg->ay) *
         static_cast<size_t>(dcg->az) *
@@ -42,15 +44,14 @@ void JointPairs::enum_edges(const vector<uint8_t>& types, vector<Cube>& ctr) {
     // Cap reserve to avoid huge upfront allocations on large grids.
     const size_t reserve_target = std::min(max_edges, static_cast<size_t>(8000000));
     ctr.reserve(reserve_target);
-    // One type after another (the order of the loops matters for performance)
-    for (const uint8_t m : types) {
+    // Type first, then w,z,y,x: the packed index is increasing.
+    for (uint8_t m = 0; m < type_count; ++m) {
         dcg->for_each_cell(1, m, [&](double birth, uint32_t x, uint32_t y,
                                      uint32_t z, uint32_t w) {
             ctr.emplace_back(birth, x, y, z, w, m);
         });
     }
-    // Sort the cubes based on birth values
-    cubicalripser::radix_sort_cubes(ctr);
+    cubicalripser::sort_cubes_from_index_order(ctr);
 }
 
 // Compute H_0 by union-find

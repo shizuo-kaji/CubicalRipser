@@ -117,3 +117,17 @@ CASES = sorted(GOLDEN)
 def test_golden_output(case):
     name, filtration, option = case.split("-")
     assert _run(name, filtration, option) == GOLDEN[case]
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+def test_signed_zero_radix_ties_preserve_pairs_and_coordinates(filtration):
+    # The 3D edge scan exceeds the radix cutoff of 4096 cubes. Both zero
+    # signs must keep their common index order even though their bits differ.
+    mixed = np.random.default_rng(19).choice([-1.0, -0.0, 0.0, 1.0], (16, 16, 16))
+    positive = mixed.copy()
+    positive[positive == 0] = 0.0
+    pairs = cripser.compute_ph(mixed, filtration=filtration)
+    expected = cripser.compute_ph(positive, filtration=filtration)
+    np.testing.assert_array_equal(pairs, expected)
+    endpoints = pairs[:, 1:3]
+    assert np.signbit(endpoints[endpoints == 0]).any()
