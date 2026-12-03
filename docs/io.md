@@ -30,6 +30,8 @@ See [CLI output files](cli.md#output-files) for persistence-table formats.
 Perseus text starts with the number of dimensions, then one axis length per
 line, then one value per line with the first axis varying fastest (Fortran
 order). Helpers are `cripser.load_perseus` and `cripser.save_perseus`.
+The Python reader raises `ValueError` if an axis length is missing or
+negative, or if the file ends before the declared number of values.
 
 **The sentinel `-1` has special meaning:** the CLI replaces it with its
 filtration threshold, while `load_perseus` replaces it with 0 by default

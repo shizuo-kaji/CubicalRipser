@@ -61,8 +61,10 @@ def _numeric_sort_key(path: Path) -> tuple[int, str]:
 
 def _perseus_expected_size(shape: Sequence[int]) -> int:
     size = 1
-    for s in shape:
-        size *= int(s)
+    for length in shape:
+        if length < 0:
+            raise ValueError(f"PERSEUS axis lengths must be nonnegative, got {length}.")
+        size *= length
     return size
 
 
@@ -114,24 +116,27 @@ def load_perseus(path: PathLike, *, replace_minus_one_with: float = 0.0) -> np.n
     with Path(path).open("r", encoding="utf-8") as f:
         lines = [line.strip() for line in f if line.strip()]
 
-    if len(lines) < 2:
+    if not lines:
         raise ValueError("Invalid PERSEUS format: insufficient header lines.")
 
     dim = int(lines[0])
     if dim < 1 or dim > 4:
         raise ValueError(f"PERSEUS dimension must be 1-4, got {dim}.")
 
-    header_shape = [int(lines[i + 1]) for i in range(dim)]
+    data_start = dim + 1
+    if len(lines) < data_start:
+        raise ValueError(f"Incomplete PERSEUS header: expected {dim} axis lengths, got {len(lines) - 1}.")
+
+    header_shape = [int(length) for length in lines[1:data_start]]
     expected_size = _perseus_expected_size(header_shape)
-    data_lines = lines[dim + 1 :]
+    value_count = len(lines) - data_start
+    if value_count < expected_size:
+        raise ValueError(f"Incomplete PERSEUS data: expected {expected_size} values, got {value_count}.")
 
     values: list[float] = []
-    for line in data_lines[:expected_size]:
+    for line in lines[data_start : data_start + expected_size]:
         val = float(line)
         values.append(replace_minus_one_with if val == -1.0 else val)
-
-    while len(values) < expected_size:
-        values.append(replace_minus_one_with)
 
     return np.array(values, dtype=np.float64).reshape(tuple(header_shape), order="F")
 
