@@ -28,7 +28,7 @@ using namespace std;
 
 // Constructor for JointPairs
 JointPairs::JointPairs(DenseCubicalGrids* _dcg, vector<WritePairs>& _wp)
-    : wp(&_wp), config(_dcg->config), dcg(_dcg) {}
+    : dcg(_dcg), wp(&_wp), config(_dcg->config) {}
 
 void JointPairs::enum_edges(vector<Cube>& ctr) {
     // In 1D the T-construction is a strip one square wide: y-edges join
