@@ -15,7 +15,17 @@ TensorLike2D = Union[torch.Tensor, Sequence[float], Sequence[Sequence[float]]]
 
 
 def _as_2d_tensor(data: TensorLike2D, *, name: str) -> torch.Tensor:
-    points = data if isinstance(data, torch.Tensor) else torch.as_tensor(data)
+    if isinstance(data, torch.Tensor):
+        points = data
+    else:
+        if isinstance(data, Sequence) and len(data):
+            # NumPy preserves Python floats as doubles and honors typed NumPy scalars.
+            try:
+                data = np.asarray(data)
+            except (TypeError, RuntimeError):
+                # Sequences of bfloat16 or gradient-tracking scalar tensors need PyTorch.
+                pass
+        points = torch.as_tensor(data)
     if points.ndim == 1:
         points = points.unsqueeze(-1)
     if points.ndim != 2:

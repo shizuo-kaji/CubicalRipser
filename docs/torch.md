@@ -92,6 +92,10 @@ Nonfinite pairs are dropped. With full PH tables, use `dim=k` to compare
 one homology dimension. By default all dimensions are pooled.
 Both inputs must be on the same device. The result uses that device and the
 promoted input dtype, with at least float32 precision.
+Lists and tuples of Python numbers with `float` coordinates use float64.
+Use float32 NumPy arrays or PyTorch tensors for both inputs to obtain a float32
+distance. For large coordinate offsets, supply float64 values at the start
+to preserve small differences between endpoints.
 `return_pth_power=True` returns the transport cost before taking the p-th root.
 
 At extreme coordinate scales (for example, float64 distances around

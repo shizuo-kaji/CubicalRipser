@@ -4,6 +4,7 @@
 
 - **Unreleased**
   - `load_perseus` and `load_image` now raise `ValueError` for missing or negative axis lengths and truncated Perseus data. Previously, missing values at the end were filled with the replacement for `-1`, which could introduce spurious persistence intervals.
+  - `wasserstein_distance` now reads lists and tuples of Python floats at float64 precision. Previously, the default PyTorch float32 conversion could round distinct intervals to the same endpoints and give distance zero.
   - `wasserstein_distance` computes distances between closely spaced bars at large coordinate offsets and returns zero gradients for identical diagrams. Results use the inputs’ common device and promoted dtype (at least float32). An empty diagram needs only linear time and memory. The transport order `p` must be finite. Distances and first derivatives at extreme scales can retain a small interval’s contribution in a diagram with a much larger interval. If the matching cannot be verified and a positive transport cost has rounded to zero or infinity, the function raises `FloatingPointError`.
   - `import cripser` works on Python 3.9 and loads PyTorch and POT on first access to a function that needs them.
   - The dedicated 2D computation uses less memory. On a 2000 × 2000 random image, median peak RSS fell from 1,111 to 1,035 MiB for V and from 1,082 to 1,029 MiB for T during the cleanup.

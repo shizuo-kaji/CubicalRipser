@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -60,6 +61,34 @@ def test_wasserstein_distance_both_empty_returns_zero_scalar():
     assert d.dtype == x.dtype
     assert d.device == x.device
     assert torch.equal(d, torch.zeros((), dtype=x.dtype, device=x.device))
+
+
+def test_python_float_sequences_preserve_translated_intervals():
+    x = [[1e8, 1e8 + 3.0]]
+    y = ((1e8 + 1.0, 1e8 + 4.0),)
+    expected = torch.tensor(2.0, dtype=torch.float64).sqrt()
+    torch.testing.assert_close(wasserstein_distance(x, y), expected)
+    torch.testing.assert_close(wasserstein_distance(np.asarray(x), np.asarray(y)), expected)
+
+
+def test_numpy_float32_and_tensor_preserve_dtype_and_gradient():
+    x = np.array([[0., 3.]], dtype=np.float32)
+    y = torch.tensor([[1., 4.]], dtype=torch.float32, requires_grad=True)
+    distance = wasserstein_distance(x, y)
+    torch.testing.assert_close(distance, y.new_tensor(2.0).sqrt())
+    distance.backward()
+    torch.testing.assert_close(y.grad, torch.full_like(y, 2 ** -0.5))
+
+
+def test_empty_python_sequence_keeps_torch_default_dtype():
+    other = torch.empty((0, 1))
+    torch.testing.assert_close(wasserstein_distance([], other), other.new_zeros(()))
+
+
+def test_python_sequence_of_bfloat16_scalars():
+    x = [[torch.tensor(0., dtype=torch.bfloat16), torch.tensor(3., dtype=torch.bfloat16)]]
+    y = torch.tensor([[1., 3.]], dtype=torch.bfloat16)
+    torch.testing.assert_close(wasserstein_distance(x, y), torch.tensor(1.0, dtype=torch.float32))
 
 
 @pytest.mark.parametrize("reverse", [False, True])
