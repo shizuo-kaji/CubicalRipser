@@ -195,3 +195,16 @@ def test_torch_persistence_image_infers_default_quantile_ranges():
     _, metadata = persistence_image(ph, return_metadata=True)
     np.testing.assert_allclose(metadata["birth_range"], (0.1, 0.9))
     np.testing.assert_allclose(metadata["life_range"], (0.4, 1.4))
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_torch_persistence_image_matches_with_and_without_grad(dtype):
+    torch = pytest.importorskip("torch")
+    ph = torch.tensor([[0, 0.2, 0.7], [0, 0.5, 0.9], [1, 0.1, 0.6]],
+                      dtype=getattr(torch, dtype), requires_grad=True)
+    options = dict(n_birth_bins=7, n_life_bins=5, birth_range=(0, 1),
+                   life_range=(0, 1), weight_power=1.4)
+    reference = persistence_image(ph, **options)
+    with torch.no_grad():
+        image = persistence_image(ph, **options)
+    assert torch.equal(image, reference)

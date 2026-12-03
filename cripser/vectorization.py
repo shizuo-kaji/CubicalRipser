@@ -377,6 +377,13 @@ def _persistence_image_torch(
             births_c = births_v[mask].view(-1, 1, 1)
             lifes_c = lifetimes_v[mask].view(-1, 1, 1)
             sqdist = (births_c - birth_grid).pow(2) + (lifes_c - life_grid).pow(2)
+            if not sqdist.requires_grad and sqdist.dtype in (torch.float32, torch.float64):
+                # Reuse the pair-by-pixel buffer. In-place ops bypass low-precision autocast.
+                sqdist.mul_(-0.5).div_(sigma_sq).exp_()
+                weights = torch.clamp(lifes_c, min=0.0).pow(float(weight_power))
+                image[channel] = sqdist.mul_(weights).sum(dim=0)
+                del sqdist
+                continue
             kernels = torch.exp(-0.5 * sqdist / sigma_sq)
             weights = torch.clamp(lifes_c, min=0.0).pow(float(weight_power))
             image[channel] = (weights * kernels).sum(dim=0)
