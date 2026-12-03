@@ -16,11 +16,18 @@ from typing import Any, Sequence, Union
 
 import numpy as np
 
+from .transform import _require_rescale
+
 PathLike = Union[str, Path]
 
 _DIPHA_MAGIC = 8067171840
 _DIPHA_COMPLEX_TYPE = 1
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif"}
+_FORMAT_BY_EXT = {
+    ".npy": "numpy", ".npz": "numpy", ".complex": "dipha", ".txt": "perseus",
+    ".dcm": "dicom", ".nrrd": "nrrd",
+    **dict.fromkeys(_IMAGE_EXTENSIONS | {".pgm", ".raw", ".csv"}, "image"),
+}
 
 
 def _require_pil():
@@ -47,21 +54,9 @@ def _require_pydicom():
     return pydicom
 
 
-def _require_skimage_rescale():
-    try:
-        from skimage.transform import rescale  # type: ignore
-    except ImportError as exc:  # pragma: no cover - optional dependency
-        raise ImportError("scikit-image is required for DICOM force-spacing rescaling.") from exc
-    return rescale
-
-
 def _numeric_sort_key(path: Path) -> tuple[int, str]:
     digits = re.sub(r"\D", "", path.name)
     return (int(digits) if digits else -1, path.name)
-
-
-def _normalise_ext(path: PathLike) -> str:
-    return Path(path).suffix.lower()
 
 
 def _perseus_expected_size(shape: Sequence[int]) -> int:
@@ -176,7 +171,7 @@ def _load_dicom(path: PathLike, *, force_spacing: float | None = None) -> tuple[
     arr = np.asarray(ds.pixel_array) + intercept
 
     if force_spacing is not None and hasattr(ds, "PixelSpacing"):
-        rescale = _require_skimage_rescale()
+        rescale = _require_rescale()
         scaling = float(ds.PixelSpacing[0]) / float(force_spacing)
         arr = rescale(arr, scaling, mode="reflect", preserve_range=True)
 
@@ -396,20 +391,7 @@ def save_image(
 
 def detect_format(path: PathLike) -> str:
     """Return a logical format label from extension."""
-    ext = _normalise_ext(path)
-    if ext in {".npy", ".npz"}:
-        return "numpy"
-    if ext == ".complex":
-        return "dipha"
-    if ext == ".txt":
-        return "perseus"
-    if ext == ".dcm":
-        return "dicom"
-    if ext == ".nrrd":
-        return "nrrd"
-    if ext in _IMAGE_EXTENSIONS or ext in {".pgm", ".raw", ".csv"}:
-        return "image"
-    return "unknown"
+    return _FORMAT_BY_EXT.get(Path(path).suffix.lower(), "unknown")
 
 
 __all__ = [

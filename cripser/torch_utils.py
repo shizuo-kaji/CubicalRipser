@@ -11,66 +11,18 @@ from typing import Sequence, Tuple
 import numpy as np
 import torch
 
-from .utils import compute_ph
-
-_INF_CUTOFF = np.finfo(np.float64).max / 2.0
+from .utils import _INF_CUTOFF, compute_ph
 
 
-def _coord_columns(ndim: int, num_columns: int) -> Tuple[list[int], list[int]]:
-    if ndim < 1 or ndim > 4:
-        raise ValueError(f"Expected ndim in [1, 4], got {ndim}")
-    if num_columns < 9:
-        raise ValueError(f"Expected at least 9 columns in PH output, got {num_columns}")
-
-    birth_cols = list(range(3, 3 + ndim))
-    if ndim == 4 and num_columns >= 11:
-        death_start = 7
-    else:
-        death_start = 6
-    death_cols = list(range(death_start, death_start + ndim))
-    return birth_cols, death_cols
-
-
-def _in_bounds_mask(coords: np.ndarray, shape: Sequence[int]) -> np.ndarray:
-    shape_arr = np.asarray(shape, dtype=np.int64)
-    return np.all((coords >= 0) & (coords < shape_arr), axis=1)
-
-
-def _coords_to_linear(coords: np.ndarray, shape: Sequence[int]) -> np.ndarray:
-    shape_arr = np.asarray(shape, dtype=np.int64)
-    strides = np.ones(len(shape_arr), dtype=np.int64)
-    for i in range(len(shape_arr) - 2, -1, -1):
-        strides[i] = strides[i + 1] * shape_arr[i + 1]
-    return np.sum(coords * strides, axis=1, dtype=np.int64)
-
-
-def _prepare_indices(ph: np.ndarray, shape: Sequence[int]) -> Tuple[np.ndarray, ...]:
-    n_pairs = ph.shape[0]
-    ndim = len(shape)
-    birth_lin = np.zeros(n_pairs, dtype=np.int64)
-    death_lin = np.zeros(n_pairs, dtype=np.int64)
-    birth_mask = np.zeros(n_pairs, dtype=bool)
-    death_mask = np.zeros(n_pairs, dtype=bool)
-
-    if n_pairs == 0:
-        return birth_lin, death_lin, birth_mask, death_mask
-
-    birth_cols, death_cols = _coord_columns(ndim, ph.shape[1])
-    birth_coords = np.rint(ph[:, birth_cols]).astype(np.int64, copy=False)
-    death_coords = np.rint(ph[:, death_cols]).astype(np.int64, copy=False)
-
-    birth_finite = np.isfinite(ph[:, 1]) & (np.abs(ph[:, 1]) < _INF_CUTOFF)
-    death_finite = np.isfinite(ph[:, 2]) & (np.abs(ph[:, 2]) < _INF_CUTOFF)
-
-    birth_mask = birth_finite & _in_bounds_mask(birth_coords, shape)
-    death_mask = death_finite & _in_bounds_mask(death_coords, shape)
-
-    if np.any(birth_mask):
-        birth_lin[birth_mask] = _coords_to_linear(birth_coords[birth_mask], shape)
-    if np.any(death_mask):
-        death_lin[death_mask] = _coords_to_linear(death_coords[death_mask], shape)
-
-    return birth_lin, death_lin, birth_mask, death_mask
+def _endpoint_indices(
+    values: np.ndarray, coords: np.ndarray, shape: Sequence[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    # Keep each coordinate column contiguous for the bounds and stride calculations.
+    coords = np.rint(coords, order="F").astype(np.int64, copy=False)
+    valid = (np.abs(values) < _INF_CUTOFF) & np.all((coords >= 0) & (coords < shape), axis=1)
+    indices = np.ravel_multi_index(coords.T, shape, mode="clip").astype(np.int64, copy=False)
+    indices[~valid] = 0
+    return indices, valid
 
 
 class _ComputePHTorch(torch.autograd.Function):
@@ -100,15 +52,14 @@ class _ComputePHTorch(torch.autograd.Function):
             location=location,
             periodic=periodic,
         )
-        if ph_np.size:
-            inf_mask = ph_np[:, 2] >= _INF_CUTOFF
-            if np.any(inf_mask):
-                ph_np = ph_np.copy()
-                ph_np[inf_mask, 2] = np.inf
-
         if ctx.needs_input_grad[0]:
-            birth_lin_np, death_lin_np, birth_mask_np, death_mask_np = _prepare_indices(
-                ph_np, tuple(arr.shape)
+            # Low-dimensional tables reserve three columns for each endpoint.
+            death_start = 3 + max(3, arr.ndim)
+            birth_lin_np, birth_mask_np = _endpoint_indices(
+                ph_np[:, 1], ph_np[:, 3 : 3 + arr.ndim], arr.shape
+            )
+            death_lin_np, death_mask_np = _endpoint_indices(
+                ph_np[:, 2], ph_np[:, death_start : death_start + arr.ndim], arr.shape
             )
             birth_lin = torch.from_numpy(birth_lin_np).to(device=arr.device)
             death_lin = torch.from_numpy(death_lin_np).to(device=arr.device)

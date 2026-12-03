@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal, Sequence
+import sys
+from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 import numpy as np
 
 # Pairs per block when accumulating persistence-image kernels. Diagrams at or
 # below this size are processed in a single block, so their result is unchanged.
 _PI_CHUNK = 16384
-try:
+if TYPE_CHECKING:
     import torch
-except ModuleNotFoundError:
-    torch = None  # type: ignore[assignment]
 
 LocationMode = Literal["birth", "death"]
 
@@ -52,87 +51,37 @@ def _validate_resolved_ranges(
 
 
 def _resolve_ranges(
-    births: np.ndarray,
-    lifetimes: np.ndarray,
+    births: np.ndarray | torch.Tensor,
+    lifetimes: np.ndarray | torch.Tensor,
     *,
     birth_range: tuple[float, float] | None,
     life_range: tuple[float, float] | None,
     quantile_range: tuple[float, float],
+    range_name: str = "Histogram",
 ) -> tuple[tuple[float, float], tuple[float, float]]:
-    if births.size == 0 or lifetimes.size == 0:
-        if birth_range is None or life_range is None:
-            raise ValueError("No finite PH pairs available to estimate histogram ranges.")
-        b_min, b_max = (float(birth_range[0]), float(birth_range[1]))
-        l_min, l_max = (float(life_range[0]), float(life_range[1]))
-        return _validate_resolved_ranges(
-            b_min,
-            b_max,
-            l_min,
-            l_max,
-            name="Histogram",
-        )
-
-    q_low, q_high = quantile_range
-    if not (0.0 <= q_low < q_high <= 1.0):
-        raise ValueError("`quantile_range` must satisfy 0 <= low < high <= 1.")
-
-    if birth_range is None:
-        b_min, b_max = (float(v) for v in np.quantile(births, [q_low, q_high]))
-    else:
-        b_min, b_max = (float(birth_range[0]), float(birth_range[1]))
-
-    if life_range is None:
-        l_min, l_max = (float(v) for v in np.quantile(lifetimes, [q_low, q_high]))
-    else:
-        l_min, l_max = (float(life_range[0]), float(life_range[1]))
-
-    return _validate_resolved_ranges(
-        b_min,
-        b_max,
-        l_min,
-        l_max,
-        name="Histogram",
-    )
-
-
-def _resolve_ranges_torch(
-    births: "torch.Tensor",
-    lifetimes: "torch.Tensor",
-    *,
-    birth_range: tuple[float, float] | None,
-    life_range: tuple[float, float] | None,
-    quantile_range: tuple[float, float],
-    range_name: str,
-) -> tuple[tuple[float, float], tuple[float, float]]:
-    births_det = births.detach().to(dtype=torch.float64)
-    lifetimes_det = lifetimes.detach().to(dtype=torch.float64)
-
-    if births_det.numel() == 0 or lifetimes_det.numel() == 0:
+    if len(births) == 0 or len(lifetimes) == 0:
         if birth_range is None or life_range is None:
             raise ValueError(f"No finite PH pairs available to estimate {range_name.lower()} ranges.")
-        b_min, b_max = (float(birth_range[0]), float(birth_range[1]))
-        l_min, l_max = (float(life_range[0]), float(life_range[1]))
-        return _validate_resolved_ranges(b_min, b_max, l_min, l_max, name=range_name)
-
-    q_low, q_high = quantile_range
-    if not (0.0 <= q_low < q_high <= 1.0):
-        raise ValueError("`quantile_range` must satisfy 0 <= low < high <= 1.")
-
-    if birth_range is None:
-        b_q = torch.quantile(births_det, torch.tensor([q_low, q_high], device=births_det.device))
-        b_min, b_max = (float(b_q[0]), float(b_q[1]))
     else:
-        b_min, b_max = (float(birth_range[0]), float(birth_range[1]))
+        q_low, q_high = quantile_range
+        if not (0.0 <= q_low < q_high <= 1.0):
+            raise ValueError("`quantile_range` must satisfy 0 <= low < high <= 1.")
 
-    if life_range is None:
-        l_q = torch.quantile(
-            lifetimes_det, torch.tensor([q_low, q_high], device=lifetimes_det.device)
-        )
-        l_min, l_max = (float(l_q[0]), float(l_q[1]))
-    else:
-        l_min, l_max = (float(life_range[0]), float(life_range[1]))
+    def bounds(values, explicit):
+        if explicit is not None:
+            return float(explicit[0]), float(explicit[1])
+        if isinstance(values, np.ndarray):
+            lo, hi = np.quantile(values, quantile_range)
+        else:
+            import torch
 
-    return _validate_resolved_ranges(b_min, b_max, l_min, l_max, name=range_name)
+            values = values.detach().to(dtype=torch.float64)
+            lo, hi = torch.quantile(values, values.new_tensor(quantile_range))
+        return float(lo), float(hi)
+
+    return _validate_resolved_ranges(
+        *bounds(births, birth_range), *bounds(lifetimes, life_range), name=range_name
+    )
 
 
 def _interior_edges(value_range: tuple[float, float], n_bins: int) -> np.ndarray:
@@ -167,8 +116,8 @@ def _resolve_torch_float_dtype(
     *,
     fallback: "torch.dtype",
 ) -> "torch.dtype":
-    if torch is None:
-        raise RuntimeError("PyTorch is required to resolve torch dtypes.")
+    import torch
+
     if dtype is None:
         resolved = fallback
     elif isinstance(dtype, torch.dtype):
@@ -197,6 +146,8 @@ def _default_dims_from_numpy(dims_raw: np.ndarray) -> tuple[int, ...]:
 
 
 def _default_dims_from_torch(dims_raw: "torch.Tensor") -> tuple[int, ...]:
+    import torch
+
     finite = torch.isfinite(dims_raw)
     if not bool(torch.any(finite)):
         return (0,)
@@ -347,8 +298,8 @@ def _persistence_image_torch(
     dtype: Any | None,
     return_metadata: bool,
 ) -> "torch.Tensor" | tuple["torch.Tensor", dict[str, Any]]:
-    if torch is None:
-        raise RuntimeError("PyTorch is required for torch tensor inputs.")
+    import torch
+
     if ph.ndim != 2 or ph.shape[1] < 3:
         raise ValueError("`ph` must be a 2D tensor with at least 3 columns.")
     if not ph.is_floating_point():
@@ -385,7 +336,7 @@ def _persistence_image_torch(
 
     finite_births = births_work[torch.isfinite(births_work)].detach()
     finite_lifetimes = lifetimes_work[torch.isfinite(lifetimes_work)].detach()
-    (b_min, b_max), (l_min, l_max) = _resolve_ranges_torch(
+    (b_min, b_max), (l_min, l_max) = _resolve_ranges(
         finite_births,
         finite_lifetimes,
         birth_range=birth_range,
@@ -427,9 +378,7 @@ def _persistence_image_torch(
             lifes_c = lifetimes_v[mask].view(-1, 1, 1)
             sqdist = (births_c - birth_grid).pow(2) + (lifes_c - life_grid).pow(2)
             kernels = torch.exp(-0.5 * sqdist / sigma_sq)
-            weights = torch.clamp(lifetimes_v[mask], min=0.0).pow(float(weight_power)).view(
-                -1, 1, 1
-            )
+            weights = torch.clamp(lifes_c, min=0.0).pow(float(weight_power))
             image[channel] = (weights * kernels).sum(dim=0)
 
     if normalize:
@@ -512,7 +461,8 @@ def persistence_image(
     if weight_power < 0:
         raise ValueError("`weight_power` must be >= 0.")
 
-    if torch is not None and isinstance(ph, torch.Tensor):
+    # A tensor's defining module is loaded before the tensor can reach us.
+    if isinstance(ph, getattr(sys.modules.get("torch"), "Tensor", ())):
         return _persistence_image_torch(
             ph,
             homology_dims=homology_dims,

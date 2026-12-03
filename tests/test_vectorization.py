@@ -187,3 +187,11 @@ def test_persistence_image_matches_persim_on_fixed_pairs(tmp_path, monkeypatch):
         assert mean_abs < 5e-4
         assert rmse < 1e-3
         assert corr > 0.99
+
+
+def test_torch_persistence_image_infers_default_quantile_ranges():
+    torch = pytest.importorskip("torch")
+    ph = torch.tensor([[0, 0.0, 1.0], [0, 0.5, 0.75], [0, 1.0, 2.5]], dtype=torch.float32)
+    _, metadata = persistence_image(ph, return_metadata=True)
+    np.testing.assert_allclose(metadata["birth_range"], (0.1, 0.9))
+    np.testing.assert_allclose(metadata["life_range"], (0.4, 1.4))

@@ -29,6 +29,16 @@ ArrayLike = Union[np.ndarray, Sequence[float], Sequence[Sequence[float]]]
 _INF_CUTOFF = np.finfo(np.float64).max / 2.0  # heuristic to detect DBL_MAX
 
 
+def _normalize_deaths(deaths: np.ndarray, *, copy: bool = False) -> np.ndarray:
+    """Replace raw essential deaths in place, or return a converted copy."""
+    mask = deaths >= _INF_CUTOFF
+    if copy:
+        return np.where(mask, np.inf, deaths)
+    if mask.any():
+        deaths[mask] = np.inf
+    return deaths
+
+
 def dual_embedding(arr: ArrayLike) -> np.ndarray:
     """Embed values onto the dual grid by taking local minima.
 
@@ -81,16 +91,16 @@ def compute_ph(
     - representatives: if ``True``, also return F₂ homology-cycle
       representatives aligned with the rows of the persistence table; it
       cannot be combined with ``top_dim=True``
-    - n_threads: worker threads for the parallelisable phases. ``1`` (default)
-      is sequential; ``0`` means auto (hardware concurrency, overridable with
-      the ``CRIPSER_NUM_THREADS`` environment variable). The result is
-      identical for every value. Leave it at ``1`` when you already parallelise
-      over images yourself, since the GIL is released during the computation.
+    - n_threads: workers for grid scans and sorts on the specialized 1D/2D
+      path. ``1`` (default) runs those phases sequentially. ``0`` selects
+      hardware concurrency, overridable with ``CRIPSER_NUM_THREADS``. The 2D
+      path can compute H0 and H1 concurrently even with ``n_threads=1``.
+      The general path ignores this setting.
     - threshold: compute only the subcomplex of cells whose filtration value is
       below ``threshold``, as the CLI ``--threshold`` does. Classes born below
       it are reported; those still alive at it have death ``threshold`` and
       no destroyer. ``None`` (default) or ``inf`` means no threshold.
-    - inf_cutoff: value to use as cutoff for detecting DBL_MAX (default is _INF_CUTOFF)
+    - inf_cutoff: convert deaths at or above half of DBL_MAX to np.inf (default True)
 
     Returns
     - Normally, an np.ndarray of shape (n, 9) (or (n,11) in 4D case):
@@ -129,25 +139,10 @@ def compute_ph(
     cycles = None
     if representatives:
         out, cycles = out
-    # Convert CubicalRipser's DBL_MAX to np.inf
     if inf_cutoff:
-        mask = out[:, 2] >= _INF_CUTOFF  # death column is index 2
-        if mask.any():
-            out[mask, 2] = np.inf
+        _normalize_deaths(out[:, 2])
     if representatives:
         return out, cycles
-    return out
-
-
-def _as_2col_pairs(bd: np.ndarray) -> np.ndarray:
-    """Ensure an array of shape (k, 2) with inf conversion."""
-    out = np.asarray(bd, dtype=np.float64)
-    if out.ndim != 2 or out.shape[1] != 2:
-        raise ValueError("Expected array of shape (k, 2)")
-    # Convert CubicalRipser's DBL_MAX to np.inf
-    mask = out[:, 1] >= _INF_CUTOFF
-    if mask.any():
-        out[mask, 1] = np.inf
     return out
 
 
@@ -186,8 +181,9 @@ def to_gudhi_diagrams(
             if include_empty:
                 diagrams.append(np.empty((0, 2), dtype=np.float64))
             continue
-        pairs = np.column_stack((b[sel], d[sel]))
-        diagrams.append(_as_2col_pairs(pairs))
+        pairs = np.column_stack((b[sel], d[sel])).astype(np.float64, copy=False)
+        _normalize_deaths(pairs[:, 1])
+        diagrams.append(pairs)
     return diagrams
 
 
@@ -202,7 +198,7 @@ def to_gudhi_persistence(ph: np.ndarray) -> List[Tuple[int, Tuple[float, float]]
         raise ValueError("Expected (n, 9) or at least (n, 3) array from computePH")
     dims = a[:, 0].astype(int, copy=False)
     births = a[:, 1].astype(float, copy=False)
-    deaths = np.where(a[:, 2] >= _INF_CUTOFF, np.inf, a[:, 2])
+    deaths = _normalize_deaths(a[:, 2], copy=True)
     return [
         (dim, (birth, death))
         for dim, birth, death in zip(dims.tolist(), births.tolist(), deaths.tolist())
