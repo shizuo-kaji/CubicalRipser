@@ -46,43 +46,16 @@ def _parse_location(location: str | bool) -> bool:
     raise ValueError("`location` must be one of {'yes', 'no'} or a boolean.")
 
 
-def _as_int_matrix(values: Any, n_cols: int) -> np.ndarray:
-    out = np.asarray(values, dtype=np.int64)
-    if out.size == 0:
-        return np.empty((0, n_cols), dtype=np.int64)
-    return out.reshape(-1, n_cols)
-
-
-def _as_int_vector(values: Any) -> np.ndarray:
-    out = np.asarray(values, dtype=np.int64)
-    if out.size == 0:
-        return np.empty((0,), dtype=np.int64)
-    return out.reshape(-1)
-
-
-def _edge_lengths_numpy(points: np.ndarray, edges: np.ndarray, *, p: float) -> np.ndarray:
-    if edges.shape[0] == 0:
-        return np.empty((0,), dtype=np.float64)
+def _edge_lengths(points, edges):
     diff = points[edges[:, 0]] - points[edges[:, 1]]
-    return np.linalg.norm(diff, ord=float(p), axis=1).astype(np.float64, copy=False)
-
-
-def _edge_lengths_torch(
-    points: "torch.Tensor",
-    edges: np.ndarray,
-    *,
-    p: float,
-) -> "torch.Tensor":
-    if edges.shape[0] == 0:
-        return torch.empty((0,), dtype=points.dtype, device=points.device)
-    edge_idx = torch.as_tensor(edges, dtype=torch.long, device=points.device)
-    diff = points[edge_idx[:, 0]] - points[edge_idx[:, 1]]
-    return torch.linalg.vector_norm(diff, ord=float(p), dim=1)
+    if isinstance(points, np.ndarray):
+        return np.linalg.norm(diff, ord=2, axis=1)
+    return torch.linalg.vector_norm(diff, ord=2, dim=1)
 
 
 def _normalize_point_cloud(
     point_cloud: ArrayLike | "torch.Tensor",
-) -> tuple[bool, np.ndarray, Any]:
+) -> tuple[np.ndarray, Any]:
     if torch is not None and isinstance(point_cloud, torch.Tensor):
         if point_cloud.ndim != 2:
             raise ValueError(
@@ -94,7 +67,7 @@ def _normalize_point_cloud(
         if not points.is_floating_point():
             points = points.to(dtype=torch.float64)
         points_np = points.detach().to(device="cpu", dtype=torch.float64).numpy()
-        return True, points_np, points
+        return points_np, points
 
     points_np = np.asarray(point_cloud, dtype=np.float64)
     if points_np.ndim != 2:
@@ -103,205 +76,66 @@ def _normalize_point_cloud(
         )
     if points_np.shape[0] == 0:
         raise ValueError("`point_cloud` must contain at least one point.")
-    return False, points_np, points_np
+    return points_np, points_np
 
 
-def _build_numpy_rows(
-    points_np: np.ndarray,
-    *,
-    p: float,
-    maxdim: int,
-    include_location: bool,
-    regular_0: np.ndarray,
-    regular_higher: list[np.ndarray],
-    essential_0: np.ndarray,
-    essential_higher: list[np.ndarray],
-) -> tuple[np.ndarray, list[np.ndarray], list[dict[str, np.ndarray]]]:
-    rows: list[np.ndarray] = []
-    diagrams: list[np.ndarray] = []
-    pairing: list[dict[str, np.ndarray]] = []
+def _build_rows(points, generators, maxdim, include_location):
+    """Fill birth/death values and generator indices in GUDHI's row order."""
+    regular_0, regular_higher, essential_0, essential_higher = generators
+    is_numpy = isinstance(points, np.ndarray)
+    full = np.full if is_numpy else points.new_full
+    concatenate = np.concatenate if is_numpy else torch.cat
+    n_cols = 9 if include_location else 3
+    rows, diagrams, pairing = [], [], []
 
     for dim in range(maxdim + 1):
         if dim == 0:
-            finite = regular_0
-            essential = essential_0
-
-            births_f = np.zeros((finite.shape[0],), dtype=np.float64)
-            deaths_f = _edge_lengths_numpy(points_np, finite[:, 1:3], p=p)
-            births_e = np.zeros((essential.shape[0],), dtype=np.float64)
-            deaths_e = np.full((essential.shape[0],), np.inf, dtype=np.float64)
-
-            birth_coords_f = np.full((finite.shape[0], 3), -1.0, dtype=np.float64)
-            death_coords_f = np.full((finite.shape[0], 3), -1.0, dtype=np.float64)
-            if finite.shape[0] > 0:
-                birth_coords_f[:, 0] = finite[:, 0]
-                death_coords_f[:, :2] = finite[:, 1:3]
-
-            birth_coords_e = np.full((essential.shape[0], 3), -1.0, dtype=np.float64)
-            death_coords_e = np.full((essential.shape[0], 3), -1.0, dtype=np.float64)
-            if essential.shape[0] > 0:
-                birth_coords_e[:, 0] = essential
-
-            pairing.append({"finite": finite.copy(), "essential": essential.copy()})
-
+            finite = np.asarray(regular_0, dtype=np.int64).reshape(-1, 3)
+            essential = np.asarray(essential_0, dtype=np.int64).reshape(-1)
         else:
-            finite = (
-                regular_higher[dim - 1]
-                if dim - 1 < len(regular_higher)
-                else np.empty((0, 4), dtype=np.int64)
-            )
-            essential = (
-                essential_higher[dim - 1]
-                if dim - 1 < len(essential_higher)
-                else np.empty((0, 2), dtype=np.int64)
-            )
+            i = dim - 1
+            finite = np.asarray(regular_higher[i] if i < len(regular_higher) else [],
+                                dtype=np.int64).reshape(-1, 4)
+            essential = np.asarray(essential_higher[i] if i < len(essential_higher) else [],
+                                   dtype=np.int64).reshape(-1, 2)
 
-            births_f = _edge_lengths_numpy(points_np, finite[:, :2], p=p)
-            deaths_f = _edge_lengths_numpy(points_np, finite[:, 2:4], p=p)
-            births_e = _edge_lengths_numpy(points_np, essential[:, :2], p=p)
-            deaths_e = np.full((essential.shape[0],), np.inf, dtype=np.float64)
-
-            birth_coords_f = np.full((finite.shape[0], 3), -1.0, dtype=np.float64)
-            death_coords_f = np.full((finite.shape[0], 3), -1.0, dtype=np.float64)
-            if finite.shape[0] > 0:
-                birth_coords_f[:, :2] = finite[:, :2]
-                death_coords_f[:, :2] = finite[:, 2:4]
-
-            birth_coords_e = np.full((essential.shape[0], 3), -1.0, dtype=np.float64)
-            death_coords_e = np.full((essential.shape[0], 3), -1.0, dtype=np.float64)
-            if essential.shape[0] > 0:
-                birth_coords_e[:, :2] = essential[:, :2]
-
+        if is_numpy:
             pairing.append({"finite": finite.copy(), "essential": essential.copy()})
+        else:
+            finite = torch.as_tensor(finite, device=points.device)
+            essential = torch.as_tensor(essential, device=points.device)
+            pairing.append({"finite": finite, "essential": essential})
 
-        births = np.concatenate((births_f, births_e), axis=0)
-        deaths = np.concatenate((deaths_f, deaths_e), axis=0)
-        diagrams.append(np.stack((births, deaths), axis=1))
-        if births.size == 0:
+        n_finite = len(finite)
+        n = n_finite + len(essential)
+        diagram = full((n, 2), float("inf"))
+        diagrams.append(diagram)
+        if n == 0:
             continue
 
-        dim_col = np.full((births.shape[0], 1), float(dim), dtype=np.float64)
-        base = np.concatenate((dim_col, births[:, None], deaths[:, None]), axis=1)
-        if include_location:
-            birth_coords = np.concatenate((birth_coords_f, birth_coords_e), axis=0)
-            death_coords = np.concatenate((death_coords_f, death_coords_e), axis=0)
-            rows.append(np.concatenate((base, birth_coords, death_coords), axis=1))
-        else:
-            rows.append(base)
-
-    n_cols = 9 if include_location else 3
-    ph = np.concatenate(rows, axis=0) if rows else np.empty((0, n_cols), dtype=np.float64)
-    return ph, diagrams, pairing
-
-
-def _build_torch_rows(
-    points_t: "torch.Tensor",
-    *,
-    p: float,
-    maxdim: int,
-    include_location: bool,
-    regular_0: np.ndarray,
-    regular_higher: list[np.ndarray],
-    essential_0: np.ndarray,
-    essential_higher: list[np.ndarray],
-) -> tuple["torch.Tensor", list["torch.Tensor"], list[dict[str, "torch.Tensor"]]]:
-    rows: list[torch.Tensor] = []
-    diagrams: list[torch.Tensor] = []
-    pairing: list[dict[str, torch.Tensor]] = []
-
-    device = points_t.device
-    out_dtype = points_t.dtype
-
-    for dim in range(maxdim + 1):
+        # H0 is born on one vertex. Higher generators are born on an edge.
+        birth_width = 1 if dim == 0 else 2
+        death_edges = finite[:, birth_width:]
         if dim == 0:
-            finite = regular_0
-            essential = essential_0
-
-            births_f = torch.zeros((finite.shape[0],), dtype=out_dtype, device=device)
-            deaths_f = _edge_lengths_torch(points_t, finite[:, 1:3], p=p)
-            births_e = torch.zeros((essential.shape[0],), dtype=out_dtype, device=device)
-            deaths_e = torch.full((essential.shape[0],), float("inf"), dtype=out_dtype, device=device)
-
-            birth_coords_f = torch.full((finite.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            death_coords_f = torch.full((finite.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            if finite.shape[0] > 0:
-                birth_coords_f[:, 0] = torch.as_tensor(finite[:, 0], dtype=out_dtype, device=device)
-                death_coords_f[:, :2] = torch.as_tensor(
-                    finite[:, 1:3], dtype=out_dtype, device=device
-                )
-
-            birth_coords_e = torch.full((essential.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            death_coords_e = torch.full((essential.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            if essential.shape[0] > 0:
-                birth_coords_e[:, 0] = torch.as_tensor(essential, dtype=out_dtype, device=device)
-
-            pairing.append(
-                {
-                    "finite": torch.as_tensor(finite, dtype=torch.long, device=device),
-                    "essential": torch.as_tensor(essential, dtype=torch.long, device=device),
-                }
-            )
-
+            diagram[:, 0] = 0.0
         else:
-            finite = (
-                regular_higher[dim - 1]
-                if dim - 1 < len(regular_higher)
-                else np.empty((0, 4), dtype=np.int64)
-            )
-            essential = (
-                essential_higher[dim - 1]
-                if dim - 1 < len(essential_higher)
-                else np.empty((0, 2), dtype=np.int64)
-            )
+            if n_finite:
+                diagram[:n_finite, 0] = _edge_lengths(points, finite[:, :2])
+            if len(essential):
+                diagram[n_finite:, 0] = _edge_lengths(points, essential)
+        if n_finite:
+            diagram[:n_finite, 1] = _edge_lengths(points, death_edges)
 
-            births_f = _edge_lengths_torch(points_t, finite[:, :2], p=p)
-            deaths_f = _edge_lengths_torch(points_t, finite[:, 2:4], p=p)
-            births_e = _edge_lengths_torch(points_t, essential[:, :2], p=p)
-            deaths_e = torch.full((essential.shape[0],), float("inf"), dtype=out_dtype, device=device)
-
-            birth_coords_f = torch.full((finite.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            death_coords_f = torch.full((finite.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            if finite.shape[0] > 0:
-                birth_coords_f[:, :2] = torch.as_tensor(finite[:, :2], dtype=out_dtype, device=device)
-                death_coords_f[:, :2] = torch.as_tensor(
-                    finite[:, 2:4], dtype=out_dtype, device=device
-                )
-
-            birth_coords_e = torch.full((essential.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            death_coords_e = torch.full((essential.shape[0], 3), -1.0, dtype=out_dtype, device=device)
-            if essential.shape[0] > 0:
-                birth_coords_e[:, :2] = torch.as_tensor(
-                    essential[:, :2], dtype=out_dtype, device=device
-                )
-
-            pairing.append(
-                {
-                    "finite": torch.as_tensor(finite, dtype=torch.long, device=device),
-                    "essential": torch.as_tensor(essential, dtype=torch.long, device=device),
-                }
-            )
-
-        births = torch.cat((births_f, births_e), dim=0)
-        deaths = torch.cat((deaths_f, deaths_e), dim=0)
-        diagrams.append(torch.stack((births, deaths), dim=1))
-        if births.numel() == 0:
-            continue
-
-        dim_col = torch.full((births.shape[0], 1), float(dim), dtype=out_dtype, device=device)
-        base = torch.cat((dim_col, births[:, None], deaths[:, None]), dim=1)
+        table = full((n, n_cols), -1.0)
+        table[:, 0] = dim
         if include_location:
-            birth_coords = torch.cat((birth_coords_f, birth_coords_e), dim=0)
-            death_coords = torch.cat((death_coords_f, death_coords_e), dim=0)
-            rows.append(torch.cat((base, birth_coords, death_coords), dim=1))
-        else:
-            rows.append(base)
+            table[:n_finite, 3 : 3 + birth_width] = finite[:, :birth_width]
+            table[n_finite:, 3 : 3 + birth_width] = essential.reshape(-1, birth_width)
+            table[:n_finite, 6:8] = death_edges
+        table[:, 1:3] = diagram
+        rows.append(table)
 
-    n_cols = 9 if include_location else 3
-    ph = (
-        torch.cat(rows, dim=0)
-        if rows
-        else torch.empty((0, n_cols), dtype=out_dtype, device=device)
-    )
+    ph = concatenate(rows) if rows else full((0, n_cols), 0.0)
     return ph, diagrams, pairing
 
 
@@ -327,7 +161,7 @@ def _compute_rips_ph(
     if max_edge_length is not None and max_edge_length <= 0:
         raise ValueError("`max_edge_length` must be positive when provided.")
 
-    is_torch, points_np, points_data = _normalize_point_cloud(point_cloud)
+    points_np, points_data = _normalize_point_cloud(point_cloud)
 
     rips_kwargs: dict[str, float] = {}
     if max_edge_length is not None:
@@ -340,33 +174,7 @@ def _compute_rips_ph(
         min_persistence=float(min_persistence),
     )
 
-    generators = simplex_tree.flag_persistence_generators()
-    regular_0 = _as_int_matrix(generators[0], 3)
-    regular_higher = [_as_int_matrix(arr, 4) for arr in generators[1]]
-    essential_0 = _as_int_vector(generators[2])
-    essential_higher = [_as_int_matrix(arr, 2) for arr in generators[3]]
-
-    if is_torch:
-        return _build_torch_rows(
-            points_data,
-            p=p,
-            maxdim=maxdim,
-            include_location=include_location,
-            regular_0=regular_0,
-            regular_higher=regular_higher,
-            essential_0=essential_0,
-            essential_higher=essential_higher,
-        )
-    return _build_numpy_rows(
-        points_np,
-        p=p,
-        maxdim=maxdim,
-        include_location=include_location,
-        regular_0=regular_0,
-        regular_higher=regular_higher,
-        essential_0=essential_0,
-        essential_higher=essential_higher,
-    )
+    return _build_rows(points_data, simplex_tree.flag_persistence_generators(), maxdim, include_location)
 
 
 def compute_ph(
