@@ -12,11 +12,6 @@ namespace {
 // Ranks of the up-down filtration (2 * runs + 1 cells) must fit in uint32_t.
 constexpr size_t kMaxRuns = 0x7fffffffU;
 
-uint8_t popcount3(uint8_t axes) {
-  static const uint8_t popcount[8] = {0, 1, 1, 2, 1, 2, 2, 3};
-  return popcount[axes];
-}
-
 // Visits every anchor point in linear order with its coordinates.
 template <class F> void for_each_anchor(const ZigzagCellGrid &grid, F &&f) {
   uint64_t lin = 0;
@@ -120,12 +115,12 @@ ZigzagRunTable build_zigzag_runs(const ZigzagMasks &masks, bool tconstruction,
   for (uint8_t axes = 0; axes < type_count; ++axes)
     up_types[axes] = axes;
   std::stable_sort(up_types.begin(), up_types.end(), [](uint8_t a, uint8_t b) {
-    return popcount3(a) < popcount3(b);
+    return ZigzagCellGrid::type_dim[a] < ZigzagCellGrid::type_dim[b];
   });
   std::vector<uint8_t> down_types(up_types);
   std::stable_sort(down_types.begin(), down_types.end(),
                    [](uint8_t a, uint8_t b) {
-                     return popcount3(a) > popcount3(b);
+                     return ZigzagCellGrid::type_dim[a] > ZigzagCellGrid::type_dim[b];
                    });
 
   std::vector<uint8_t> before(cell_count, 0);

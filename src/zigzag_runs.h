@@ -34,9 +34,9 @@ struct ZigzagCellGrid {
   uint32_t coord(uint64_t anchor, int axis) const {
     return static_cast<uint32_t>((anchor / stride[axis]) % extent[axis]);
   }
+  static constexpr uint8_t type_dim[8] = {0, 1, 1, 2, 1, 2, 2, 3};
   uint8_t cell_dim(uint64_t cell) const {
-    static const uint8_t popcount[8] = {0, 1, 1, 2, 1, 2, 2, 3};
-    return popcount[axes(cell)];
+    return type_dim[axes(cell)];
   }
 };
 

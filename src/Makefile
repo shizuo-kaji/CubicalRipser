@@ -34,9 +34,9 @@ LDFLAGS     = $(ARCHFLAGS) -pthread
 TARGET1     = cubicalripser
 TARGET2     = tcubicalripser
 
-SRCS_COMMON = coboundary_enumerator.cpp coboundary_enumerator_periodic.cpp joint_pairs.cpp compute_pairs.cpp \
-              persistence.cpp ph_2d.cpp representatives.cpp zigzag.cpp zigzag_reduction.cpp zigzag_runs.cpp
-SRCS        = image_io.cpp dense_cubical_grids.cpp $(SRCS_COMMON)
+SRCS        = image_io.cpp dense_cubical_grids.cpp coboundary_enumerator.cpp \
+              coboundary_enumerator_periodic.cpp joint_pairs.cpp compute_pairs.cpp \
+              persistence.cpp ph_2d.cpp
 
 OBJDIR      = build
 OBJS        = $(SRCS:%=$(OBJDIR)/%.o)

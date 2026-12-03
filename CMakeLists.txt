@@ -43,6 +43,10 @@ add_library(mylib STATIC
     src/joint_pairs.cpp
     src/persistence.cpp
     src/ph_2d.cpp
+)
+
+# Only the Python bindings expose representative cycles and zigzag persistence.
+add_library(python_algorithms OBJECT
     src/representatives.cpp
     src/zigzag.cpp
     src/zigzag_reduction.cpp
@@ -57,7 +61,7 @@ target_link_libraries(mylib PUBLIC Threads::Threads)
 # single wheel built on Python ≥3.12 cover all newer CPython versions
 # (Limited API / abi3).
 nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp src/zigzag_pybind.cpp)
-target_link_libraries(_cripser PRIVATE mylib)
+target_link_libraries(_cripser PRIVATE mylib python_algorithms)
 
 # Inject package version from setup.py if provided
 if(DEFINED CRIPSER_VERSION)
@@ -74,4 +78,4 @@ target_link_libraries(tcubicalripser PRIVATE mylib)
 target_compile_definitions(tcubicalripser PRIVATE CRIPSER_TCONSTRUCTION)
 
 # Optional: Group libraries and executables in folders in IDEs
-set_target_properties(mylib _cripser cubicalripser tcubicalripser PROPERTIES FOLDER "cripser")
+set_target_properties(mylib python_algorithms _cripser cubicalripser tcubicalripser PROPERTIES FOLDER "cripser")
