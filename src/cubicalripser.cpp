@@ -19,8 +19,8 @@ with this program. If not, see <http://www.gnu.org/licenses/>.
 #include <cstdint>
 #include <chrono>
 #include <stdexcept>
-#include <memory>
-#include <sstream>
+#include <cctype>
+#include <cstdlib>
 #include <array>
 #include <iomanip>
 #include <limits>
@@ -53,56 +53,52 @@ private:
     TimePoint start_;
 };
 
-void print_usage() {
-    std::cerr << "Usage: cubicalripser [options] [input_filename]\n"
+void print_usage(const char* program) {
+    std::cerr << "Usage: " << program << " [options] input_filename\n"
               << "\nOptions:\n\n"
               << "  --help, -h          print this screen\n"
               << "  --verbose, -v       enable verbose output\n"
-              << "  --threshold <t>, -t compute cubical complexes up to birth time <t>\n"
+              << "  --threshold <t>, -t include cells with birth below <t>\n"
               << "  --maxdim <t>, -m    compute persistent homology up to dimension <t>\n"
-              << "  --threads <n>       worker threads for grid scans and sorts\n"
-              << "                      (1 = sequential, default; 0 = auto). Output is identical either way.\n"
+              << "  --threads <n>       workers for scans and sorts on the 1D/2D fast path\n"
+              << "                      (default 1; 0 = auto). 2D H0 and H1 run concurrently.\n"
               << "  --algorithm, -a     algorithm for the 0-dim persistent homology; only\n"
               << "                    link_find (union-find) is available\n"
               << "  --min_recursion_to_cache, -mc  minimum number of recursion for a reduced column to be cached\n"
               << "  --cache_size, -c    maximum number of reduced columns to be cached\n"
               << "  --output, -o        name of the output file\n"
               << "  --print, -p         print persistence pairs on console\n"
-              << "  --top_dim          compute only for top dimension using Alexander duality\n"
-              << "  --embedded, -e      Take the Alexander dual\n"
+              << "  --top_dim           compute only for top dimension using Alexander duality\n"
+              << "  --embedded, -e      embed the input for Alexander duality\n"
               << "  --periodic          identify the two ends of every axis (compute on the torus)\n"
-              << "  --location, -l      whether creator/destroyer location is included in the output:\n"
+              << "  --location, -l      whether CSV output includes creator/destroyer locations:\n"
               << "                    yes     (default)\n"
               << "                    none\n"
               << std::endl;
 }
 
-class ArgumentParser {
-public:
-    explicit ArgumentParser(int argc, char** argv) {
-        parse(argc, argv);
-    }
+struct CliOptions {
+    Config config;
+    std::string filename;
+    std::string output_filename = "output.csv";
+    bool print = false;
+    bool csv_locations = true;
 
-    const Config& get_config() const { return config_; }
-
-private:
-    Config config_;
-
-    void parse(int argc, char** argv) {
+    CliOptions(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             std::string arg(argv[i]);
 
             if (arg == "--help" || arg == "-h") {
-                print_usage();
+                print_usage(argv[0]);
                 std::exit(0);
             }
             else if (arg == "--verbose" || arg == "-v") {
-                config_.verbose = true;
+                config.verbose = true;
             }
             else if (arg == "--threshold" || arg == "-t") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing threshold value");
                 try {
-                    config_.threshold = std::stod(argv[++i]);
+                    config.threshold = std::stod(argv[++i]);
                 } catch (const std::exception& e) {
                     throw std::runtime_error("Invalid threshold value");
                 }
@@ -110,7 +106,7 @@ private:
             else if (arg == "--maxdim" || arg == "-m") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing maxdim value");
                 try {
-                    config_.maxdim = std::stoi(argv[++i]);
+                    config.maxdim = std::stoi(argv[++i]);
                 } catch (const std::exception& e) {
                     throw std::runtime_error("Invalid maxdim value");
                 }
@@ -131,12 +127,12 @@ private:
             }
             else if (arg == "--output" || arg == "-o") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing output filename");
-                config_.output_filename = argv[++i];
+                output_filename = argv[++i];
             }
             else if (arg == "--min_recursion_to_cache" || arg == "-mc") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing min recursion value");
                 try {
-                    config_.min_recursion_to_cache = std::stoi(argv[++i]);
+                    config.min_recursion_to_cache = std::stoi(argv[++i]);
                 } catch (const std::exception& e) {
                     throw std::runtime_error("Invalid min recursion value");
                 }
@@ -144,27 +140,27 @@ private:
             else if (arg == "--cache_size" || arg == "-c") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing cache size value");
                 try {
-                    config_.cache_size = std::stoi(argv[++i]);
+                    config.cache_size = std::stoi(argv[++i]);
                 } catch (const std::exception& e) {
                     throw std::runtime_error("Invalid cache size value");
                 }
             }
             else if (arg == "--print" || arg == "-p") {
-                config_.print = true;
+                print = true;
             }
             else if (arg == "--embedded" || arg == "-e") {
-                config_.embedded = true;
+                config.embedded = true;
             }
             else if (arg == "--periodic") {
-                config_.periodic = 0xf; // every axis; reduced to the input's in main()
+                config.periodic = 0xf; // every axis; reduced to the input's in main()
             }
             else if (arg == "--top_dim") {
-                config_.method = ALEXANDER;
+                config.method = ALEXANDER;
             }
             else if (arg == "--threads") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing threads value");
                 try {
-                    config_.num_threads = std::stoi(argv[++i]);
+                    config.num_threads = std::stoi(argv[++i]);
                 } catch (const std::exception&) {
                     throw std::runtime_error("Invalid threads value");
                 }
@@ -173,7 +169,7 @@ private:
                 if (i + 1 >= argc) throw std::runtime_error("Missing location value");
                 std::string param(argv[++i]);
                 if (param == "none") {
-                    config_.location = LOC_NONE;
+                    csv_locations = false;
                 }
                 else if (param != "yes") {
                     throw std::runtime_error("Invalid location value");
@@ -183,14 +179,14 @@ private:
                 if (!arg.empty() && arg[0] == '-') {
                     throw std::runtime_error("Unknown option: " + arg);
                 }
-                if (!config_.filename.empty()) {
+                if (!filename.empty()) {
                     throw std::runtime_error("Multiple input files specified");
                 }
-                config_.filename = argv[i];
+                filename = argv[i];
             }
         }
 
-        if (config_.filename.empty()) {
+        if (filename.empty()) {
             throw std::runtime_error("No input file specified");
         }
     }
@@ -202,13 +198,13 @@ std::string get_file_extension(const std::string& filename) {
     return filename.substr(pos);
 }
 
-void determine_file_format(Config& config) {
+file_format determine_file_format(const std::string& filename) {
     static const std::unordered_map<std::string, file_format> format_map{{".txt", PERSEUS},
                                                                         {".npy", NUMPY},
                                                                         {".csv", CSV},
                                                                         {".complex", DIPHA}};
 
-    std::string ext = get_file_extension(config.filename);
+    std::string ext = get_file_extension(filename);
     // Convert to lowercase
     std::transform(ext.begin(), ext.end(), ext.begin(),
                   [](unsigned char c){ return std::tolower(c); });
@@ -218,7 +214,7 @@ void determine_file_format(Config& config) {
         throw std::runtime_error(
             "Unknown input file format (supported: .npy, .txt, .csv, .complex)");
     }
-    config.format = it->second;
+    return it->second;
 }
 
 bool file_exists(const std::string& filename) {
@@ -244,7 +240,7 @@ void print_pairs(const Persistence& persistence, uint8_t dim) {
 }
 
 void write_output(const Persistence& persistence, uint8_t dim,
-                 const Config& config) {
+                 const CliOptions& options) {
     const std::vector<WritePairs>& writepairs = persistence.pairs;
     const InputCoordinates& input_voxel = persistence.input_voxel;
     const int num_axes = (dim < 4) ? 3 : 4;
@@ -252,9 +248,9 @@ void write_output(const Persistence& persistence, uint8_t dim,
     const auto num_pairs = writepairs.size();
     std::cout << "Total number of pairs: " << num_pairs << std::endl;
 
-    const std::string ext = get_file_extension(config.output_filename);
+    const std::string ext = get_file_extension(options.output_filename);
     if (ext == ".csv") {
-        std::ofstream out(config.output_filename.c_str());
+        std::ofstream out(options.output_filename.c_str());
         if (!out) {
             throw std::runtime_error("Failed to open output file");
         }
@@ -262,7 +258,7 @@ void write_output(const Persistence& persistence, uint8_t dim,
 
         for (const auto& pair : writepairs) {
             out << static_cast<unsigned int>(pair.dim) << "," << pair.birth << "," << pair.death;
-            if (config.location != LOC_NONE) {
+            if (options.csv_locations) {
                 const auto b = input_voxel(pair.birth_x, pair.birth_y, pair.birth_z, pair.birth_w);
                 const auto d = input_voxel(pair.death_x, pair.death_y, pair.death_z, pair.death_w);
                 for (int a = 0; a < num_axes; ++a) out << "," << b[a];
@@ -291,13 +287,13 @@ void write_output(const Persistence& persistence, uint8_t dim,
         }
 
         try {
-            npy::SaveArrayAsNumpy(config.output_filename, false, 2, shape.data(), data);
+            npy::SaveArrayAsNumpy(options.output_filename, false, 2, shape.data(), data);
         } catch (const std::exception& e) {
             throw std::runtime_error("Failed to write NPY file: " + std::string(e.what()));
         }
     }
-    else if (config.output_filename != "none") {
-        std::ofstream out(config.output_filename.c_str(), std::ios::binary);
+    else if (options.output_filename != "none") {
+        std::ofstream out(options.output_filename.c_str(), std::ios::binary);
         if (!out) {
             throw std::runtime_error("Failed to open output file");
         }
@@ -331,24 +327,24 @@ constexpr bool kTConstruction = false;
 
 int main(int argc, char** argv) {
     try {
-        ArgumentParser parser(argc, argv);
-        auto& config = const_cast<Config&>(parser.get_config());
+        CliOptions options(argc, argv);
+        Config& config = options.config;
         config.tconstruction = kTConstruction;
 
-        if (!file_exists(config.filename)) {
-            throw std::runtime_error("Input file not found: " + config.filename);
+        if (!file_exists(options.filename)) {
+            throw std::runtime_error("Input file not found: " + options.filename);
         }
 
-        determine_file_format(config);
+        const file_format format = determine_file_format(options.filename);
 
-        std::cout << "Reading " << config.filename << std::endl;
-        const InputImage image = read_input_image(config);
+        std::cout << "Reading " << options.filename << std::endl;
+        const InputImage image = read_input_image(options.filename, format, config.threshold);
         config.threshold = checked_threshold(config.threshold);
         DenseCubicalGrids dcg(config, image.dim, image.shape[0], image.shape[1],
                               image.shape[2], image.shape[3]);
         std::cout << "dim = " << static_cast<int>(dcg.dim)
                   << " T-construction = " << config.tconstruction
-                  << " method = " << config.method << std::endl;
+                  << " method = " << (config.method == ALEXANDER ? "top_dim" : "link_find") << std::endl;
         std::cout << "x : y : z" << (dcg.dim < 4 ? "" : " : w") << " = " << image.shape[0]
                   << " : " << image.shape[1] << " : " << image.shape[2];
         if (dcg.dim == 4) std::cout << " : " << image.shape[3];
@@ -358,7 +354,7 @@ int main(int argc, char** argv) {
         Timer timer;
         const Persistence persistence = compute_persistence(
             dcg, image.values.data(), image.fortran_order, config);
-        if (config.print) print_pairs(persistence, dcg.dim);
+        if (options.print) print_pairs(persistence, dcg.dim);
         std::map<unsigned, uint64_t> pairs_per_dim;
         for (const auto& pair : persistence.pairs) ++pairs_per_dim[pair.dim];
         for (const auto& [dim, count] : pairs_per_dim) {
@@ -366,7 +362,7 @@ int main(int argc, char** argv) {
         }
         std::cout << "Total computation took " << timer.milliseconds() << " [msec]" << std::endl;
 
-        write_output(persistence, dcg.dim, config);
+        write_output(persistence, dcg.dim, options);
         return 0;
 
     } catch (const std::exception& e) {

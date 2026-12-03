@@ -46,7 +46,7 @@ cripser.compute_ph(
 | `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). |
 | `location` | Compatibility argument. The current Python binding always returns coordinate columns, even with `"none"`. |
 | `representatives` | If true, return `(pairs, cycles)`; incompatible with `top_dim=True`. |
-| `n_threads` | 1 for sequential execution, 0 for automatic selection, or a positive worker count. |
+| `n_threads` | Worker count for grid scans and sorting on the dedicated 1D/2D path. The default is 1, and 0 selects the count automatically. See [parallelism](#parallelism). |
 | `threshold` | Compute only the subcomplex of cells with filtration value below `threshold`, as the CLI [`--threshold`](cli.md#options) does. Classes still alive at `threshold` have death `threshold` and no destroyer. `None` (default) or `np.inf` means no threshold. |
 | `inf_cutoff` | Boolean switch: convert deaths ≥ `np.finfo(np.float64).max / 2` to `np.inf`. Set false to keep raw values. |
 
@@ -105,8 +105,8 @@ Raw essential deaths use `DBL_MAX` (the largest finite `float64`) rather than
 
 ## Parallelism
 
-The native computation releases the Python GIL. Process independent images
-with threads, keeping each computation sequential to avoid nested worker pools:
+The native computation releases the Python GIL, so independent images can be
+processed concurrently.
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -119,15 +119,16 @@ with ThreadPoolExecutor(max_workers=4) as pool:
     results = list(pool.map(lambda a: cripser.compute_ph(a, maxdim=1), images))
 ```
 
-Within one computation, `n_threads` parallelizes grid scans and sorts:
+On the dedicated 1D/2D path, `n_threads=1` runs the grid scans and edge sort
+on one thread. A positive count sets an upper bound for those phases.
+`n_threads=0` uses the hardware thread count or the value of
+`CRIPSER_NUM_THREADS`. Small inputs use fewer workers.
 
-- `n_threads=1` (default): sequential.
-- `n_threads=0`: hardware concurrency, overridden by `CRIPSER_NUM_THREADS`.
-- `n_threads=k`: at most `k` workers.
-
-Results are independent of the worker count. Not all phases run in parallel;
-measure your own data before choosing a worker count. Concurrent computations
-also multiply the memory needed for grids and reduction state.
+When the 2D path computes both H₀ and H₁, it runs them on two threads even
+with `n_threads=1`. The general 3D/4D computation and the dual-grid
+`top_dim` shortcut ignore this setting. Results are independent of the worker
+count. When processing a batch, each active image needs its own grid and
+reduction state.
 
 ## Synthetic arrays
 

@@ -40,7 +40,7 @@ C++ CLI. Input file extensions select the loader; see [formats](io.md#cli-input-
 | `--embedded`, `-e` | Use the [Alexander-dual embedded convention](concepts.md#alexander-duality-and-embedding). |
 | `--top_dim` | Use the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
 | `--periodic` | Identify the two ends of every axis: compute on a torus; see [periodic boundaries](concepts.md#periodic-boundaries). Selected axes only are available in Python. |
-| `--threads n` | Workers for grid scans and sorts: 1 (default), 0 (auto), or a positive count. |
+| `--threads n` | Worker count for scans and sorting on the dedicated 1D/2D path. The default is 1, and 0 selects the count automatically. |
 | `--verbose`, `-v` | Additional computation details. |
 
 Advanced reduction settings:
@@ -52,7 +52,9 @@ Advanced reduction settings:
 | `--min_recursion_to_cache n`, `-mc n` | Minimum recursion count for caching; default 0. |
 
 Measure workload-specific time and memory before changing advanced settings.
-`--threads 0` respects `CRIPSER_NUM_THREADS`, as in the [Python API](python-api.md#parallelism).
+`--threads 0` respects `CRIPSER_NUM_THREADS`. When the dedicated 2D path
+computes both H₀ and H₁, it runs them concurrently even with `--threads 1`.
+See the [Python API](python-api.md#parallelism).
 
 ## Output files
 
