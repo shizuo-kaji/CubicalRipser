@@ -76,9 +76,9 @@ public:
 class DenseCubicalGrids{
 public:
 	Config *config;
-	double threshold;
+	const double threshold;
 	uint8_t dim;
-	uint32_t img_x, img_y, img_z, img_w;
+	const uint32_t img_x, img_y, img_z, img_w;
 	uint32_t ax, ay, az, aw;
     uint32_t axy, axyz;
 	std::unique_ptr<NDArray<double>> dense;
@@ -86,7 +86,7 @@ public:
 
 	// Birth evaluation over `dense` (see cubical_cells.h), set up by
 	// build_birth_stencils() once the padded array exists.
-	bool tconstruction_{false};
+	const bool tconstruction_;
 	const double *birth_base_{nullptr};
 	int64_t birth_stride_[4]{0, 0, 0, 0};
 	cubical_cells::CellStencil stencil_[5][cubical_cells::kMaxTypes];
@@ -104,7 +104,6 @@ public:
 
 	void build_birth_stencils() {
 		const bool four_d = dim == 4;
-		tconstruction_ = config->tconstruction;
 		birth_base_ = dense->data();
 		for (int a = 0; a < 4; ++a)
 			birth_stride_[a] = a < (four_d ? 4 : 3) ? static_cast<int64_t>(dense->stride(static_cast<size_t>(a))) : 0;
@@ -253,7 +252,9 @@ public:
 		return {0, 0, 0, 0};
 	}
 
-	void finalisePadding(){
+	void gridFromArray(const double *arr, bool fortran_order) {
+		validateShape();
+		fillValues(arr, fortran_order);
 		// T-construction (the number of vertices = that of the top cells plus one, in each dimension;
 		// equal to it along a periodic axis)
 		if(config->tconstruction){
@@ -312,14 +313,9 @@ public:
 		}
 	}
 
-	// construct volume with boundary
-	void gridFromArray(const double *arr, bool embedded, bool fortran_order){
-		validateShape();
-		img_x = ax;
-		img_y = ay;
-		img_z = az;
-		img_w = aw;
-        planar_fastpath_dense.clear();
+private:
+	void fillValues(const double *arr, bool fortran_order) {
+		const bool embedded = config->embedded;
 		const double sgn = embedded ? -1 : 1;
         const bool use_planar_fastpath_storage = !embedded && usesPlanarFastPath();
         if (use_planar_fastpath_storage) {
@@ -389,7 +385,7 @@ public:
 						if (in_z && inside(3, w)) {
 							*out++ = std::min(sgn * arr[source_index(x - lo[0], y - lo[1], z - lo[2], w - lo[3])], threshold);
 						} else if (out_z || on_outer(3, w)) {
-							*out++ = config->threshold;
+							*out++ = threshold;
 						} else {
 							*out++ = -DBL_MAX; // inner boundary (only when embedded)
 						}

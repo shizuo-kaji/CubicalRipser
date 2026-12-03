@@ -135,8 +135,7 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
   dual.maxdim = 0;
   dual.threshold = DBL_MAX;
   DenseCubicalGrids grid(dual, dcg.dim, dcg.ax, dcg.ay, dcg.az, dcg.aw);
-  grid.gridFromArray(values, dual.embedded, fortran_order);
-  grid.finalisePadding();
+  grid.gridFromArray(values, fortran_order);
 
   const uint8_t all_axes = static_cast<uint8_t>((1u << grid.dim) - 1u);
   const uint8_t periodic = static_cast<uint8_t>(config.periodic & all_axes);
@@ -214,8 +213,7 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
     top_only = true;
   }
 
-  dcg.gridFromArray(values, config.embedded, fortran_order);
-  dcg.finalisePadding();
+  dcg.gridFromArray(values, fortran_order);
   Persistence result{{}, InputCoordinates(dcg)};
   std::vector<WritePairs> &pairs = result.pairs;
 
