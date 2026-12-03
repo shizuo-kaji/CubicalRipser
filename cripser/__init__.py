@@ -1,11 +1,17 @@
 """Python package for CubicalRipser bindings and utilities.
 
-This package exposes the pybind implementation from ``. _cripser`` as a
+This package exposes the native implementation from ``._cripser`` as a
 stable import path ``cripser.computePH`` and provides helpers in
 ``cripser.utils``.
 """
 
-from .utils import *
+from importlib import import_module as _import_module
+
+# Preserve attributes that the former wildcard import exposed outside __all__.
+from .utils import ArrayLike, List, Sequence, Tuple, Union, annotations, np, product
+from .utils import (
+    compute_ph, dual_embedding, group_by_dim, to_gudhi_diagrams, to_gudhi_persistence,
+)
 from ._cripser import computePH, computePH_T, __version__  # type: ignore
 from .image_loader import (
     detect_format,
@@ -22,44 +28,47 @@ from .vectorization import create_PH_histogram_volume, persistence_image
 from .zigzag import compute_zigzag
 from . import datasets
 from . import tcripser  # cripser.tcripser.computePH, the former name of computePH_T
+from .plots import plot_cycle, plot_cycles, plot_diagrams
 
-try:
-    from .torch_utils import compute_ph_torch, finite_lifetimes
-except ModuleNotFoundError as exc:
-    if exc.name != "torch":
-        raise
 
-    def _torch_required(*args, **kwargs):
-        raise ImportError(
-            "PyTorch is required for `compute_ph_torch` and `finite_lifetimes`."
-        )
+_OPTIONAL_MODULES = {
+    "compute_ph_torch": "torch_utils",
+    "finite_lifetimes": "torch_utils",
+    "wasserstein_distance": "distance",
+}
 
-    compute_ph_torch = _torch_required
-    finite_lifetimes = _torch_required
 
-try:
-    from .distance import wasserstein_distance
-except ModuleNotFoundError as exc:
-    if exc.name not in {"torch", "ot"}:
-        raise
+def _torch_required(*args, **kwargs):
+    raise ImportError("PyTorch is required for `compute_ph_torch` and `finite_lifetimes`.")
 
-    def _distance_deps_required(*args, **kwargs):
-        raise ImportError("PyTorch and POT (`ot`) are required for `wasserstein_distance`.")
 
-    wasserstein_distance = _distance_deps_required
+def _distance_deps_required(*args, **kwargs):
+    raise ImportError("PyTorch and POT (`ot`) are required for `wasserstein_distance`.")
 
-try:
-    from .plots import plot_cycle, plot_cycles, plot_diagrams
-except ModuleNotFoundError as exc:
-    if exc.name != "matplotlib":
-        raise
 
-    def _matplotlib_required(*args, **kwargs):
-        raise ImportError("matplotlib is required for the plotting helpers.")
+def __getattr__(name):
+    module_name = _OPTIONAL_MODULES.get(name)
+    if module_name is None:
+        if name not in {"distance", "torch_utils"}:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        module_name = name
+    try:
+        module = _import_module("." + module_name, __name__)
+    except ModuleNotFoundError as exc:
+        if exc.name != "torch" and not (module_name == "distance" and exc.name == "ot"):
+            raise
+        if name == module_name:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from exc
+        result = _torch_required if module_name == "torch_utils" else _distance_deps_required
+    else:
+        result = module if name == module_name else getattr(module, name)
+    globals()[name] = result
+    return result
 
-    plot_cycle = _matplotlib_required
-    plot_cycles = _matplotlib_required
-    plot_diagrams = _matplotlib_required
+
+def __dir__():
+    return sorted(set(globals()) | _OPTIONAL_MODULES.keys() | set(_OPTIONAL_MODULES.values()))
+
 
 __all__ = ["computePH", "computePH_T",
     "__version__", "compute_ph",
