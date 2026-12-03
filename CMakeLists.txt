@@ -63,6 +63,10 @@ target_link_libraries(mylib PUBLIC Threads::Threads)
 nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp src/zigzag_pybind.cpp)
 target_link_libraries(_cripser PRIVATE mylib python_algorithms)
 
+# setup.py packages this target, including with multi-config generators.
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/_cripser-$<CONFIG>.path"
+              CONTENT "$<TARGET_FILE:_cripser>")
+
 # Inject package version from setup.py if provided
 if(DEFINED CRIPSER_VERSION)
   message(STATUS "Injecting version ${CRIPSER_VERSION} into the extension")

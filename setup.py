@@ -57,27 +57,11 @@ class CMakeBuild(build_ext):
         build_temp = Path(self.build_temp).resolve()
         build_temp.mkdir(parents=True, exist_ok=True)
 
-        # Configure CMake only once per build directory
+        cfg = "Debug" if self.debug else "Release"
         if not getattr(self, "_configured", False):
-            cfg = "Debug" if self.debug else "Release"
-            # Determine package version from pyproject.toml for injection
-            version = os.environ.get("CRIPSER_VERSION")
-            if not version:
-                try:
-                    if sys.version_info >= (3, 11):
-                        import tomllib  # type: ignore[attr-defined]
-                    else:  # pragma: no cover
-                        import tomli as tomllib  # type: ignore
-                    with open("pyproject.toml", "rb") as f:
-                        data = tomllib.load(f)
-                    version = data.get("project", {}).get("version", "dev")
-                except Exception:
-                    version = "dev"
+            version = os.environ.get("CRIPSER_VERSION") or self.distribution.get_version()
             configure_cmd: List[str] = [
                 "cmake",
-                f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={build_temp}",
-                f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={build_temp}",
-                f"-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY={build_temp}",
                 f"-DCMAKE_BUILD_TYPE={cfg}",
                 "-DPython_EXECUTABLE=" + sys.executable,
                 f"-DCRIPSER_VERSION={version}",
@@ -110,18 +94,13 @@ class CMakeBuild(build_ext):
             "--target",
             ext.target,
             "--config",
-            "Debug" if self.debug else "Release",
+            cfg,
         ]
         subprocess.check_call(build_cmd, cwd=build_temp)  # noqa: S603,S607
 
-        # Locate the built artifact in the build_temp directory (search recursively for MSVC Release/)
-        built_candidates: List[str] = []
-        for pat in (f"{ext.target}*.so", f"{ext.target}*.pyd", f"{ext.target}*.dylib"):
-            built_candidates.extend([str(p) for p in build_temp.rglob(pat)])
-        if not built_candidates:
-            raise RuntimeError(f"Could not find built artifact for {ext.target} in {build_temp}")
-
-        built_path = Path(sorted(built_candidates, key=len)[-1])  # pick the most specific suffix
+        # CMake knows the actual ABI suffix and configuration-specific directory.
+        target_file = build_temp / "CMakeFiles" / f"{ext.target}-{cfg}.path"
+        built_path = Path(target_file.read_text(encoding="utf-8"))
 
         # Ensure destination directory exists
         extdir.mkdir(parents=True, exist_ok=True)
@@ -147,13 +126,5 @@ if __name__ == "__main__":
             CMakeExtension("cripser._cripser", target="_cripser", py_limited_api=use_limited_api),
         ],
         cmdclass={"build_ext": CMakeBuild},
-        packages=[
-            "cripser*",
-        ],
-        # Backward-compatible top-level import: `import tcripser`
-        py_modules=["tcripser"],
-        # Avoid copying arbitrary files (e.g., egg-info) into wheels on Windows
-        include_package_data=False,
-        zip_safe=False,
         options=setup_options,
     )

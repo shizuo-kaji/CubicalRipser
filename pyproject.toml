@@ -44,6 +44,9 @@ environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
 archs = ["AMD64"]
 
 [tool.setuptools]
+# Backward-compatible top-level import: import tcripser
+py-modules = ["tcripser"]
+include-package-data = false
 zip-safe = false
 
 [tool.setuptools.packages.find]
