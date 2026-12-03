@@ -129,3 +129,150 @@ def test_infinite_wasserstein_order_is_rejected():
     x = torch.tensor([[0., 2.]])
     with pytest.raises(ValueError, match="positive and finite"):
         wasserstein_distance(x, x, p=float("inf"))
+
+
+@pytest.mark.parametrize("dtype,large,small", [
+    (torch.float32, 1e30, 1e-30), (torch.float64, 1e200, 1e-200),
+])
+@pytest.mark.parametrize("power", [False, True])
+def test_empty_diagram_at_extreme_scales(dtype, large, small, power):
+    for gap in (large, small):
+        x = torch.tensor([[0.0, gap]], dtype=dtype, requires_grad=True)
+        empty = x.new_empty((0, 2), requires_grad=True)
+        value = wasserstein_distance(empty, x, return_pth_power=power)
+        # A single bar has W = |gap| / sqrt(2) and W^2 = gap^2 / 2.
+        length = x.detach()[0, 1] / (2.0 ** 0.5)
+        expected = length.square() if power else length
+        derivative = x.detach()[0, 1] if power else x.new_tensor(2.0 ** -0.5)
+        torch.testing.assert_close(value, expected, atol=0, rtol=1e-6)
+        value.backward()
+        torch.testing.assert_close(x.grad[0], torch.stack((-derivative, derivative)), atol=0, rtol=1e-6)
+        torch.testing.assert_close(empty.grad, torch.empty_like(empty))
+
+
+@pytest.mark.parametrize("power", [False, True])
+def test_empty_diagram_with_mixed_scales_and_fractional_orders(power):
+    x = torch.tensor([[0., 1e-300], [0., 1e300], [1., 1.]], dtype=torch.float64, requires_grad=True)
+    value = wasserstein_distance(x, x.new_empty((0, 2)), p=0.5, q=0.5, return_pth_power=power)
+    # With q=1/2 the midpoint cost is twice the gap.
+    expected = 2.0 ** 0.5 * 1e150 if power else 2e300
+    gradients = [2.0 ** -0.5 * 1e150, 2.0 ** -0.5 * 1e-150, 0.] if power else [2e300, 2., 0.]
+    torch.testing.assert_close(value, x.new_tensor(expected), atol=0, rtol=1e-12)
+    value.backward()
+    death_grad = x.new_tensor(gradients)
+    torch.testing.assert_close(x.grad, torch.stack((-death_grad, death_grad), dim=1), atol=0, rtol=1e-12)
+
+
+def test_empty_diagram_overflowing_endpoint_difference():
+    limit = torch.finfo(torch.float64).max
+    x = torch.tensor([[-limit, limit]], dtype=torch.float64, requires_grad=True)
+    value = wasserstein_distance(x, x.new_empty((0, 2)), q=float("inf"))
+    torch.testing.assert_close(value, x.new_tensor(limit), atol=0, rtol=1e-12)
+    value.backward()
+    torch.testing.assert_close(x.grad, x.new_tensor([[-0.5, 0.5]]))
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+@pytest.mark.parametrize("p", [1.0, 2.0])
+@pytest.mark.parametrize("power", [False, True])
+def test_extreme_singleton_matching_and_gradients(scale, p, power):
+    x = torch.tensor([[0.0, 3 * scale]], dtype=torch.float64, requires_grad=True)
+    y = x.new_tensor([[scale, 4 * scale]]).requires_grad_()
+    distance = wasserstein_distance(x, y, p=p, return_pth_power=power)
+    norm = x.new_tensor(2.0).sqrt() * scale
+    torch.testing.assert_close(distance, norm.pow(p) if power else norm, rtol=1e-12, atol=0)
+    distance.backward()
+    component = 2 * scale if power and p == 2 else 2 ** -0.5
+    torch.testing.assert_close(x.grad, torch.full_like(x, -component), rtol=1e-12, atol=0)
+    torch.testing.assert_close(y.grad, torch.full_like(y, component), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("power", [False, True])
+def test_extreme_singletons_can_both_match_the_diagonal(power):
+    x = torch.tensor([[1e200, 1e200]], dtype=torch.float64, requires_grad=True)
+    y = x.new_tensor([[0.0, 2.0]]).requires_grad_()
+    distance = wasserstein_distance(x, y, return_pth_power=power)
+    expected = x.new_tensor(2.0)
+    torch.testing.assert_close(distance, expected if power else expected.sqrt())
+    distance.backward()
+    torch.testing.assert_close(x.grad, torch.zeros_like(x))
+    factor = 2.0 if power else 2 ** -0.5
+    torch.testing.assert_close(y.grad, y.new_tensor([[-factor, factor]]))
+
+
+def test_empty_diagram_fractional_power_with_unrepresentable_ground_cost():
+    order = 1e-307
+    x = torch.tensor([[0., 1.]], dtype=torch.float64, requires_grad=True)
+    cost = wasserstein_distance(x, x[:0], p=order, q=order, return_pth_power=True)
+    # For p=q, the midpoint cost raised to p is 2 * (gap / 2)**p.
+    expected = 2.0 ** (1.0 - order)
+    torch.testing.assert_close(cost, x.new_tensor(expected))
+    cost.backward()
+    torch.testing.assert_close(x.grad, x.new_tensor([[-order * expected, order * expected]]),
+                               atol=0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("small, shared", [(1., 1e200), (1e-200, 1.)])
+def test_extreme_shared_interval_preserves_the_other_match(small, shared):
+    x = torch.tensor([[-small, 4 * small], [shared, 3 * shared]],
+                     dtype=torch.float64, requires_grad=True)
+    # The rows are reversed to exercise the assignment independently of order.
+    y = x.new_tensor([[shared, 3 * shared], [0., 5 * small]]).requires_grad_()
+    w = wasserstein_distance(x, y)
+    torch.testing.assert_close(w, x.new_tensor(2 ** 0.5 * small), atol=0, rtol=1e-12)
+    w.backward()
+    component = 2 ** -0.5
+    torch.testing.assert_close(x.grad, x.new_tensor([[-component, -component], [0., 0.]]))
+    torch.testing.assert_close(y.grad, y.new_tensor([[0., 0.], [component, component]]))
+
+
+def test_zero_lifetime_outlier_preserves_small_translation():
+    x = torch.tensor([[-1e-15, 4e-15], [1e153, 1e153]], dtype=torch.float64)
+    y = x.new_tensor([[0., 5e-15]])
+    expected = x.new_tensor(2 ** 0.5 * 1e-15)
+    for a, b in ((x, y), (y, x)):
+        torch.testing.assert_close(wasserstein_distance(a, b), expected, atol=0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("scale", [2.0 ** -660, 2.0 ** 660])
+def test_extreme_scaled_matching_keeps_shared_intervals(scale):
+    x = torch.tensor([[0., 100.], [1., 101.]], dtype=torch.float64) * scale
+    y = torch.tensor([[1., 101.], [2., 102.]], dtype=torch.float64) * scale
+    x.requires_grad_()
+    y.requires_grad_()
+    value = wasserstein_distance(x, y)
+    torch.testing.assert_close(value, x.new_tensor(2.0 * scale), rtol=1e-12, atol=0)
+    value.backward()
+    torch.testing.assert_close(x.grad, torch.full_like(x, -0.5))
+    torch.testing.assert_close(y.grad, torch.full_like(y, 0.5))
+
+
+def test_unrepresentable_transport_costs_do_not_return_spurious_zero():
+    small = 1e-200
+    x = [[0., 3e200]] + [[k * small, (k + 24) * small] for k in (0, 1, 2)]
+    y = [[1e200, 4e200]] + [[k * small, (k + 24) * small] for k in (0, 9, 10)]
+    with pytest.raises(FloatingPointError, match="precision"):
+        wasserstein_distance(torch.tensor(x, dtype=torch.float64),
+                             torch.tensor(y, dtype=torch.float64), p=1.0)
+
+
+def test_quadratic_matching_resolves_competing_small_bars():
+    tiny, huge = 2.0 ** -660, 2.0 ** 660
+    x = torch.tensor([[0., 3 * huge]] + [[k * tiny, (k + 24) * tiny] for k in (0, 1, 2)],
+                     dtype=torch.float64, requires_grad=True)
+    y = x.new_tensor([[huge, 4 * huge]] + [[k * tiny, (k + 24) * tiny] for k in (10, 0, 9)])
+    cost = wasserstein_distance(x, y, return_pth_power=True)
+    # The large term overflows. The optimal small bars pair in sorted order,
+    # and their derivatives can still be represented in float64.
+    assert cost.isposinf()
+    cost.backward()
+    expected = x.new_tensor([[-2 * huge] * 2, [0.] * 2, [-16 * tiny] * 2, [-16 * tiny] * 2])
+    torch.testing.assert_close(x.grad, expected, atol=0, rtol=1e-12)
+
+
+def test_empty_diagram_gradient_under_torch_func():
+    if not hasattr(torch, "func"):
+        pytest.skip("torch.func requires PyTorch 2")
+    x = torch.tensor([[0., 1.], [1., 2.]], dtype=torch.float64)
+    gradient = torch.func.grad(lambda a: wasserstein_distance(a, a[:0]))(x)
+    torch.testing.assert_close(gradient, x.new_tensor([[-0.5, 0.5]]).expand_as(x))

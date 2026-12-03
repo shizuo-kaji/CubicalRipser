@@ -94,13 +94,21 @@ Both inputs must be on the same device. The result uses that device and the
 promoted input dtype, with at least float32 precision.
 `return_pth_power=True` returns the transport cost before taking the p-th root.
 
-Ground distances and their powers use floating-point arithmetic. For example,
-with `p=1` and `q=2`, Euclidean distances between float64 points separated
-by about `1e200` or `1e-200` can overflow or underflow internally and yield
-an incorrect zero. When all bars share such a scale `s > 0`, compute the
-distance in common units as `wasserstein_distance(x / s, y / s, p=p, q=q) * s`
-for two-column diagrams. Diagrams that mix very
-different scales can still lose smaller costs.
+At extreme coordinate scales (for example, float64 distances around
+`1e200` or `1e-200`), the function can evaluate a selected matching and
+its first derivatives in log space on the CPU. This also applies to an
+empty diagram. The result and gradients are returned on the input device.
+A powered result may round to zero or infinity even when its coordinate
+gradients are representable.
+
+For two nonempty diagrams with comparable scales, the solver can change
+units by a power of two before calling POT. It can also verify a matching directly
+when very large and very small bars occur together. Some mixed-scale
+assignments remain ambiguous at working precision. If a positive cost has
+underflowed to zero or a cost has overflowed, and the matching could not
+be verified, the function raises `FloatingPointError`. When it uses POT
+with a wide range of finite costs, it warns that the matching and gradients
+may be inaccurate.
 
 Applications: [Homology-enhanced CNNs](https://github.com/shizuo-kaji/HomologyCNN)
 and [Pretraining CNNs without Data](https://github.com/shizuo-kaji/PretrainCNNwithNoData).

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Sequence, Union
 
+import numpy as np
 import ot
 import torch
 
@@ -44,6 +46,12 @@ def _extract_ot_points(
 
     # GUDHI-style diagram: (birth, death)
     if points.shape[1] == 2:
+        if points.shape[0] == 0:
+            return points
+        if points.device.type == "cpu":
+            low, high = torch.aminmax(points.detach())
+            if math.isfinite(low.item()) and math.isfinite(high.item()):
+                return points
         keep = torch.isfinite(points).all(dim=1)
         return points[keep]
 
@@ -83,6 +91,60 @@ def _cost_power(cost: torch.Tensor, exponent: float) -> torch.Tensor:
         zero = cost == 0
         return cost.masked_fill(zero, 1.0).pow(exponent).masked_fill(zero, 0.0)
     return cost.pow(exponent)
+
+
+def _diagonal_only_distance(points, p, q, power):
+    if points.shape[1] != 2:
+        raise ValueError("Diagonal projection requires point arrays of shape (n, 2).")
+    gap = (points[:, 1] - points[:, 0]).abs()
+    low, high = (x.item() for x in torch.aminmax(gap.detach()))
+    if high == 0.0:
+        return gap.sum()
+    if low == 0.0:
+        low = gap.detach().masked_fill(gap == 0.0, torch.inf).min().item()
+
+    # Reserve exponent range for diagonal projection, the sum of n powers,
+    # its p-th root and ratios between costs in the ordinary Torch backward.
+    log_factor = 1.0 / q - 1.0
+    extent = max(abs(math.log2(low)), abs(math.log2(high))) + abs(log_factor)
+    budget = 0.5 * math.log2(torch.finfo(gap.dtype).max)
+    if (extent + math.log2(len(gap))) * max(p, 1.0 / p, 1.0) < budget:
+        if q < 1.0:
+            costs = _distance_to_diagonal(points, q=q)
+        else:
+            costs = gap if q == 1.0 else gap * (2.0 ** log_factor)
+        return _cost_power(costs, p).sum() if power else torch.linalg.vector_norm(costs, ord=p)
+
+    from ._distance_matching import matched_distance
+
+    return matched_distance(points[:0], points[:0], points, p, q, power)
+
+
+def _needs_wide_costs(x, y, p, q):
+    # Bound the powers formed by cdist and the transport objective, including
+    # the smallest difference between adjacent input coordinates.
+    info = torch.finfo(x.dtype)
+    q_power = q if math.isfinite(q) else 1.0
+    budget = (math.log2(info.max) - math.log2(len(x) + len(y)) - 3.0)
+    budget /= max(p, q_power, 1.0)
+    budget -= max(1.0 / q - 1.0, 0.0)
+    low = -budget - math.log2(info.eps)
+    if low >= 0:
+        return True
+    if x.device.type == "cpu":
+        # Exponents are zero at zero, which cannot overflow or underflow.
+        for points in (x, y):
+            exponents = np.frexp(points.detach().resolve_neg().numpy())[1]
+            if exponents.min() < low or exponents.max() > budget:
+                return True
+        return False
+
+    def outside(points):
+        magnitude = points.abs()
+        return ((magnitude >= 2.0 ** (budget - 1.0))
+                | ((magnitude > 0) & (magnitude < 2.0 ** low))).any()
+
+    return bool(outside(x) | outside(y))
 
 
 def wasserstein_distance(
@@ -139,12 +201,26 @@ def wasserstein_distance(
         return x_points.sum() + y_points.sum()
     if n == 0 or m == 0:
         points, empty = (x_points, y_points) if n else (y_points, x_points)
-        costs = _distance_to_diagonal(points, q=q)
-        if return_pth_power:
-            distance = _cost_power(costs, p).sum()
-        else:
-            distance = torch.linalg.vector_norm(costs, ord=p)
-        return distance + empty.sum()
+        return _diagonal_only_distance(points, p, q, return_pth_power) + empty.sum()
+
+    wide = x_points.shape[1] == 2 and _needs_wide_costs(x_points, y_points, p, q)
+    if wide:
+        from ._distance_assignment import wide_matching
+        from ._distance_matching import matched_distance
+
+        plan = wide_matching(
+            x_points.detach().cpu().resolve_neg().numpy(),
+            y_points.detach().cpu().resolve_neg().numpy(),
+            p, q, int(num_iter_max),
+        )
+        if plan is not None:
+            ix, iy = (torch.as_tensor(idx, device=x_points.device, dtype=torch.long) for idx in plan)
+            x_diagonal = torch.ones(n, device=x_points.device, dtype=torch.bool)
+            y_diagonal = torch.ones(m, device=y_points.device, dtype=torch.bool)
+            x_diagonal[ix] = False
+            y_diagonal[iy] = False
+            diagonal = torch.cat((x_points[x_diagonal], y_points[y_diagonal]))
+            return matched_distance(x_points[ix], y_points[iy], diagonal, p, q, return_pth_power)
 
     cost_matrix = torch.zeros(
         (n + 1, m + 1),
@@ -159,6 +235,23 @@ def wasserstein_distance(
     cost_matrix[:n, m] = _distance_to_diagonal(x_points, q=q)
     cost_matrix[n, :m] = _distance_to_diagonal(y_points, q=q)
     cost_matrix = _cost_power(cost_matrix, p)
+    if wide:
+        # A zero cost is valid only at identical endpoints or on the diagonal.
+        # Sending a nonfinite matrix to POT can produce a spurious zero result.
+        zero = cost_matrix[:n, :m] == 0
+        lost = ((zero & (x_points[:, None, 0] != y_points[:, 0])).any()
+                | (zero & (x_points[:, None, 1] != y_points[:, 1])).any()
+                | ((cost_matrix[:n, m] == 0) & (x_points[:, 0] != x_points[:, 1])).any()
+                | ((cost_matrix[n, :m] == 0) & (y_points[:, 0] != y_points[:, 1])).any())
+        if bool(lost | ~torch.isfinite(cost_matrix).all()):
+            raise FloatingPointError(
+                "The transport costs exceed the available precision and the optimal "
+                "matching could not be verified at these coordinate scales."
+            )
+        warnings.warn(
+            "Transport costs span a wide range. The POT matching and its gradients "
+            "may be inaccurate.", RuntimeWarning, stacklevel=2,
+        )
 
     a = cost_matrix.new_ones(n + 1)
     a[-1] = m
