@@ -115,7 +115,7 @@ private:
   Config *config;
 
 public:
-  ComputePairs(DenseCubicalGrids *_dcg, vector<WritePairs> &_wp, Config &);
+  ComputePairs(DenseCubicalGrids *_dcg, vector<WritePairs> &_wp);
   void compute_pairs_main(vector<Cube> &ctr);
   template <typename Column>
   void reduce_columns(vector<Cube> &ctr, size_t ctl_size,

@@ -54,7 +54,7 @@ std::vector<uint8_t> h0_edge_types(const DenseCubicalGrids &dcg,
 // H_0 by union-find over the axis-aligned edges of a built grid.
 void union_find_h0(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
                    std::vector<Cube> &ctr, Config &config) {
-  JointPairs jp(&dcg, pairs, config);
+  JointPairs jp(&dcg, pairs);
   jp.enum_edges(h0_edge_types(dcg, config), ctr);
   jp.joint_pairs_main(ctr);
 }
@@ -148,7 +148,7 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
   std::vector<Cube> torus_classes;
   {
     std::vector<Cube> ctr;
-    JointPairs jp(&grid, pairs, dual);
+    JointPairs jp(&grid, pairs);
     jp.enum_edges(h0_edge_types(grid, dual), ctr);
     if (open_axes == 0) torus_classes = winding_rank_jumps(grid, ctr);
     jp.joint_pairs_main(ctr);
@@ -231,7 +231,7 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
     union_find_h0(dcg, pairs, ctr, config);
     timer.report("Dimension 0");
     if (config.maxdim > 0) {
-      ComputePairs cp(&dcg, pairs, config);
+      ComputePairs cp(&dcg, pairs);
       cp.compute_pairs_main(ctr); // the edges left by union-find
       timer.report("Dimension 1");
       // Up to dim - 1, or dim when every axis is periodic.

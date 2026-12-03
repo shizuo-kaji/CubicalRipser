@@ -30,7 +30,7 @@ using namespace std;
 #endif
 
 CoboundaryEnumerator::CoboundaryEnumerator(DenseCubicalGrids* _dcg, uint8_t _dim)
-    : position(0), dim(_dim), table_count(0),
+    : position(0), start_position(0), dim(_dim), table_count(0),
       periodic(_dcg->config->periodic != 0), wrapped(0), dcg(_dcg),
       table_offsets(nullptr), anchor_ptr(nullptr), delta(deltas[0]),
       nextCoface(Cube()) {
@@ -46,18 +46,14 @@ CoboundaryEnumerator::CoboundaryEnumerator(DenseCubicalGrids* _dcg, uint8_t _dim
                            off[2] * dcg->stride(2) + off[3] * dcg->stride(3);
         }
     }
+    // For 2D images under T-construction, skip out-of-plane (z) cofaces.
+    if (dcg->az == 1 && dcg->config->tconstruction && dim < 3) start_position = 2;
     if (periodic) init_periodic();
 }
 
 void CoboundaryEnumerator::setCoboundaryEnumerator(Cube& _s) {
     cube = _s;
-    // current position of coface search
-    if (dcg->az == 1 && dcg->config->tconstruction && dim < 3) {
-        // For 2D images under T-construction, skip out-of-plane (z) cofaces
-        position = 2;
-    } else {
-        position = 0;
-    }
+    position = start_position;
     table_offsets = cubical_cells::coface_table(dcg->dim >= 4, dim, cube.m(), table_count);
     if (table_offsets != nullptr) {
         anchor_ptr = dcg->cell_ptr(cube.x(), cube.y(), cube.z(), cube.w());

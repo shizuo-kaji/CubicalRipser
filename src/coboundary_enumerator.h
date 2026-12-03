@@ -20,6 +20,7 @@ class DenseCubicalGrids;
 class CoboundaryEnumerator {
 private:
   uint8_t position;
+  uint8_t start_position;   // where every coface search starts
   uint8_t dim;
   uint8_t table_count;
   bool periodic;            // some axis wraps around

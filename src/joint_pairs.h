@@ -24,12 +24,12 @@ class DenseCubicalGrids;
 class JointPairs {
 private:
     std::vector<WritePairs>* wp;  // Pointer to vector of WritePairs for storing results
-    Config* config;               // Pointer to configuration settings
+    Config* config;               // the grid's configuration
     DenseCubicalGrids* dcg;        // Pointer to the dense cubical grids object
 
 public:
     // Constructor for initializing JointPairs
-    JointPairs(DenseCubicalGrids* _dcg, std::vector<WritePairs>& _wp, Config& _config);
+    JointPairs(DenseCubicalGrids* _dcg, std::vector<WritePairs>& _wp);
 
     // Method to enumerate all edges based on provided types
     void enum_edges(const std::vector<uint8_t>& types, std::vector<Cube>& ctr);

@@ -27,8 +27,8 @@ using namespace std;
 
 
 // Constructor for JointPairs
-JointPairs::JointPairs(DenseCubicalGrids* _dcg, vector<WritePairs>& _wp, Config& _config)
-    : dcg(_dcg), wp(&_wp), config(&_config) {}
+JointPairs::JointPairs(DenseCubicalGrids* _dcg, vector<WritePairs>& _wp)
+    : wp(&_wp), config(_dcg->config), dcg(_dcg) {}
 
 // Enumerate all edges based on given types
 void JointPairs::enum_edges(const vector<uint8_t>& types, vector<Cube>& ctr) {

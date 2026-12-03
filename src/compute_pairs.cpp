@@ -279,9 +279,9 @@ void DensePivotTable::compress_to_clearing_bits() {
 }
 
 ComputePairs::ComputePairs(DenseCubicalGrids *_dcg,
-                           std::vector<WritePairs> &_wp, Config &_config)
+                           std::vector<WritePairs> &_wp)
     : dcg(_dcg), pivot_column_index(nullptr), dim(1), wp(&_wp),
-      config(&_config) { // dim starts at 1: union-find computes H_0
+      config(_dcg->config) { // dim starts at 1: union-find computes H_0
 }
 
 // Standard left-to-right cohomology column reduction, with the heap working
