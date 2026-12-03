@@ -94,5 +94,13 @@ Both inputs must be on the same device. The result uses that device and the
 promoted input dtype, with at least float32 precision.
 `return_pth_power=True` returns the transport cost before taking the p-th root.
 
+Ground distances and their powers use floating-point arithmetic. For example,
+with `p=1` and `q=2`, Euclidean distances between float64 points separated
+by about `1e200` or `1e-200` can overflow or underflow internally and yield
+an incorrect zero. When all bars share such a scale `s > 0`, compute the
+distance in common units as `wasserstein_distance(x / s, y / s, p=p, q=q) * s`
+for two-column diagrams. Diagrams that mix very
+different scales can still lose smaller costs.
+
 Applications: [Homology-enhanced CNNs](https://github.com/shizuo-kaji/HomologyCNN)
 and [Pretraining CNNs without Data](https://github.com/shizuo-kaji/PretrainCNNwithNoData).
