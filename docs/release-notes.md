@@ -9,6 +9,7 @@
   - `import cripser` works on Python 3.9 and loads PyTorch and POT on first access to a function that needs them.
   - The dedicated 2D computation uses less memory. On a 2000 × 2000 random image, median peak RSS fell from 1,111 to 1,035 MiB for V and from 1,082 to 1,029 MiB for T during the cleanup.
   - `persistence_image` can estimate its birth and lifetime ranges from a PyTorch tensor with the default PyTorch dtype. When computing float32 or float64 images without gradients it reuses the Gaussian kernel buffer. On bonsai128, peak RSS for a 32 × 32 float64 image fell from 1,184 to 531 MiB.
+  - Both CLI executables reject malformed numeric arguments such as `--maxdim 0.9` or `--threshold 2e`. Previously they used the numeric prefix and continued the computation.
   - The CLI reports the computation method as `link_find` or `top_dim`. The help for each executable describes its own invocation and the 1D/2D thread setting.
   - The general reduction now finishes columns that require more than a million additions. Large grids and column counts that exceed the internal index limits raise an error. The Python output table can address more than 2³¹ entries.
   - Source builds require CMake 3.26 or newer and link the standard threading library. Single-configuration CMake builds default to Release. Wheel builds now package the extension from the requested configuration even when the build directory also contains a Debug or older extension.

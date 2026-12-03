@@ -51,6 +51,10 @@ Advanced reduction settings:
 | `--cache_size n`, `-c n` | Maximum cached reduced columns; default `2^31`. |
 | `--min_recursion_to_cache n`, `-mc n` | Minimum recursion count for caching; default 0. |
 
+The dimension, cache settings and thread count take whole numbers.
+For example, `--maxdim 0.9` and `--maxdim 1oops` both produce an error.
+The threshold also accepts floating-point values such as `1.5e2` and `inf`.
+
 Measure workload-specific time and memory before changing advanced settings.
 `--threads 0` respects `CRIPSER_NUM_THREADS`. When the dedicated 2D path
 computes both H₀ and H₁, it runs them concurrently even with `--threads 1`.

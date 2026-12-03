@@ -32,6 +32,30 @@ def test_threshold_and_maxdim_are_checked_as_in_python(run_cli, run_cli_process,
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("option,value,name", [
+    ("--maxdim", "0.9", "maxdim"),
+    ("-m", "1oops", "maxdim"),
+    ("--threshold", "2e", "threshold"),
+    ("-mc", "1x", "min recursion"),
+    ("--cache_size", "20 30", "cache size"),
+    ("--threads", "1.5", "threads"),
+])
+def test_numeric_options_reject_trailing_characters(run_cli_process, filtration, option, value, name):
+    result = run_cli_process(np.array([0., 1.]), filtration, option, value)
+    assert result.returncode == 1
+    assert f"Invalid {name} value" in result.stderr
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+def test_numeric_options_accept_complete_numbers(run_cli, filtration):
+    arr = np.array([0., 2., 1.])
+    expected = run_cli(arr, filtration, "--threshold", "1.5")
+    actual = run_cli(arr, filtration, "-t", "+1.5e0", "-m", " +0 ", "-mc", "0",
+                     "-c", "20", "--threads", "+1")
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("shape", [(30, 31), (5, 6, 7), (4, 5, 4, 5)])
 @pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"]])
 def test_print_shows_the_output_table(tmp_path, run_cli_process, filtration, shape, options):

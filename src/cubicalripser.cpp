@@ -16,6 +16,7 @@ with this program. If not, see <http://www.gnu.org/licenses/>.
 #include <vector>
 #include <unordered_map>
 #include <string>
+#include <type_traits>
 #include <cstdint>
 #include <chrono>
 #include <stdexcept>
@@ -77,6 +78,25 @@ void print_usage(const char* program) {
               << std::endl;
 }
 
+template <typename Number>
+Number parse_number(const std::string& text, const char* name) {
+    try {
+        size_t end;
+        Number value;
+        if constexpr (std::is_same_v<Number, int>) {
+            value = std::stoi(text, &end);
+        } else {
+            value = std::stod(text, &end);
+        }
+        if (text.find_first_not_of(" \t\r\n\f\v", end) == std::string::npos) {
+            return value;
+        }
+    } catch (const std::logic_error&) {
+        // stoi and stod throw for a missing number or an out-of-range value.
+    }
+    throw std::runtime_error(std::string("Invalid ") + name + " value");
+}
+
 struct CliOptions {
     Config config;
     std::string filename;
@@ -97,19 +117,11 @@ struct CliOptions {
             }
             else if (arg == "--threshold" || arg == "-t") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing threshold value");
-                try {
-                    config.threshold = std::stod(argv[++i]);
-                } catch (const std::exception& e) {
-                    throw std::runtime_error("Invalid threshold value");
-                }
+                config.threshold = parse_number<double>(argv[++i], "threshold");
             }
             else if (arg == "--maxdim" || arg == "-m") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing maxdim value");
-                try {
-                    config.maxdim = std::stoi(argv[++i]);
-                } catch (const std::exception& e) {
-                    throw std::runtime_error("Invalid maxdim value");
-                }
+                config.maxdim = parse_number<int>(argv[++i], "maxdim");
             }
             else if (arg == "--algorithm" || arg == "-a") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing algorithm value");
@@ -131,19 +143,11 @@ struct CliOptions {
             }
             else if (arg == "--min_recursion_to_cache" || arg == "-mc") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing min recursion value");
-                try {
-                    config.min_recursion_to_cache = std::stoi(argv[++i]);
-                } catch (const std::exception& e) {
-                    throw std::runtime_error("Invalid min recursion value");
-                }
+                config.min_recursion_to_cache = parse_number<int>(argv[++i], "min recursion");
             }
             else if (arg == "--cache_size" || arg == "-c") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing cache size value");
-                try {
-                    config.cache_size = std::stoi(argv[++i]);
-                } catch (const std::exception& e) {
-                    throw std::runtime_error("Invalid cache size value");
-                }
+                config.cache_size = parse_number<int>(argv[++i], "cache size");
             }
             else if (arg == "--print" || arg == "-p") {
                 print = true;
@@ -159,11 +163,7 @@ struct CliOptions {
             }
             else if (arg == "--threads") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing threads value");
-                try {
-                    config.num_threads = std::stoi(argv[++i]);
-                } catch (const std::exception&) {
-                    throw std::runtime_error("Invalid threads value");
-                }
+                config.num_threads = parse_number<int>(argv[++i], "threads");
             }
             else if (arg == "--location" || arg == "-l") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing location value");
