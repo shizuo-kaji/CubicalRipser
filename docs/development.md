@@ -40,6 +40,10 @@ Coverage includes known 3D/4D topology, Alexander duality, C/Fortran array
 layouts, creator/destroyer locations, input limits, memory behavior, threading,
 representative-cycle boundaries, GUDHI comparisons, and Python helpers.
 
+Wheel CI runs `tests/test_wheel_smoke.py` against the installed package.
+It checks the V and T barcodes of two diagonally touching minima with both
+C- and Fortran-contiguous input. Cross-built macOS x86_64 slices are skipped.
+
 ## Timing and memory regression checks
 
 Measure performance-sensitive changes before and after on the same nontrivial

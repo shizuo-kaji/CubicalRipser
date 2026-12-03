@@ -29,8 +29,8 @@ build-backend = "setuptools.build_meta"
 # nanobind requires Python 3.9 or higher; additionally, jobs for 3.13/3.14 are not required.
 build = ["cp39-*", "cp310-*", "cp311-*", "cp312-*"]
 skip = "pp* cp31?t-*"
-# Every wheel must at least import (x86_64 macOS wheels are built on arm64 runners).
-test-command = "python -c \"import cripser\""
+# Exercise both constructions in the installed wheel (macOS x86_64 is cross-built).
+test-command = 'python -I "{project}/tests/test_wheel_smoke.py"'
 test-skip = "*-macosx_x86_64 *-macosx_universal2:x86_64"
 
 [tool.cibuildwheel.linux]
