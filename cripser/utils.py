@@ -92,7 +92,7 @@ def compute_ph(
     - representatives: if ``True``, also return F₂ homology-cycle
       representatives. Each generator is matched to a row by dimension, birth
       and death (``-0.0`` and ``0.0`` alike). This option is incompatible with
-      ``top_dim=True`` and with NaN values in ``arr``.
+      ``top_dim=True``.
     - n_threads: workers for grid scans and sorts on the specialized 1D/2D
       path, and for the computation selected by ``critical``. ``1``
       (default) runs those phases sequentially. ``0`` selects hardware

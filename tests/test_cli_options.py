@@ -133,3 +133,14 @@ def test_embedded_1d_input(run_cli_process, tmp_path, filtration, periodic):
     # The two ends of the line are born at -DBL_MAX; the circle has none.
     born_outside = np.sum(pairs[:, 1] == -np.finfo(np.float64).max)
     assert born_outside == (0 if periodic else 2)
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("shape,index", [((5, 6), (1, 2)), ((4, 3, 5), (1, 2, 3))])
+@pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"]])
+def test_nan_input_is_an_error(run_cli_process, filtration, shape, index, options):
+    arr = datasets.uniform_noise(shape, seed=4)
+    arr[index] = np.nan
+    result = run_cli_process(arr, filtration, "--maxdim", "0", *options)
+    assert result.returncode == 1
+    assert f"input value at index {index} is NaN" in result.stderr

@@ -27,6 +27,24 @@ The reported birth/death values are then in the negated filtration.
 Negating the input and enabling `embedded` are different operations: embedding
 also changes boundary treatment for Alexander duality.
 
+### Missing values
+
+A NaN value cannot be placed in the order of a filtration, so an input with a
+NaN value is an error: `compute_ph` raises `ValueError`, and the CLI programs
+exit with status 1. The message gives the NaN's index. To leave values out of
+the filtration, such as missing ones, replace them with `np.inf`, which never
+enters because cells at or above the threshold never enter. With
+`embedded=True`, which negates the values, use `-np.inf`.
+
+```python
+missing = np.isnan(image)
+ph = cripser.compute_ph(np.where(missing, np.inf, image), maxdim=1)
+```
+
+Under the V-construction, no cell containing such a vertex enters. Under the
+T-construction, the top-dimensional cell itself is left out, but its faces can
+still enter with neighboring top-dimensional cells.
+
 ## V and T constructions
 
 | | V-construction | T-construction |

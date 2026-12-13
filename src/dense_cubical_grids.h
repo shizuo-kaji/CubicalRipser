@@ -317,9 +317,26 @@ private:
 	// A NaN value is neither below nor above any other, so it has no place
 	// in the filtration: the copies below reject input with one, as a NaN
 	// threshold is rejected.  They test every value and throw after the
-	// loop, which keeps the loop free of branches.
-	[[noreturn]] static void reject_nan() {
-		throw std::invalid_argument("input values must not be NaN");
+	// loop, which keeps the loop free of branches; only then is the input
+	// searched again, for the index of its first NaN in memory order.
+	[[noreturn]] void reject_nan(const double *arr, bool fortran_order) const {
+		const uint32_t n[4] = {img_x, img_y, img_z, img_w};
+		const size_t count = static_cast<size_t>(n[0]) * n[1] * n[2] * n[3];
+		size_t i = 0;
+		while (i < count && arr[i] == arr[i]) ++i;
+		size_t c[4];
+		size_t rest = i;
+		if (fortran_order) {
+			for (int a = 0; a < 4; ++a) { c[a] = rest % n[a]; rest /= n[a]; }
+		} else {
+			for (int a = 3; a >= 0; --a) { c[a] = rest % n[a]; rest /= n[a]; }
+		}
+		std::string index;
+		for (int a = 0; a < dim; ++a) index += (a > 0 ? ", " : "") + std::to_string(c[a]);
+		if (dim == 1) index += ",";
+		throw std::invalid_argument(
+			"input value at index (" + index + ") is NaN, which has no place in a "
+			"filtration; replace NaN values before computing");
 	}
 
 	void fillValues(const double *arr, bool fortran_order) {
@@ -353,7 +370,7 @@ private:
                     ] = std::min(sgn * v, threshold);
                 }
             }
-            if (nan) reject_nan();
+            if (nan) reject_nan(arr, fortran_order);
             return;
         }
 		// Padded copy: an outer layer at the threshold on every axis and, when
@@ -411,7 +428,7 @@ private:
 				}
 			}
 		}
-		if (nan) reject_nan();
+		if (nan) reject_nan(arr, fortran_order);
 		// A periodic axis has no boundary: its two padding layers repeat the
 		// input's opposite ends, so a cell crossing an end takes its values
 		// from the other side.  Each axis is wrapped over the whole padded

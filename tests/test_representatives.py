@@ -184,10 +184,8 @@ def test_representatives_with_signed_zeros(compute_ph_raw, shape, embedded, thre
 def test_representatives_reject_nan(compute_ph_raw, shape, order):
     arr = np.asarray(np.random.default_rng(6).random(shape), order=order)
     arr.flat[arr.size // 2] = np.nan
-    with pytest.raises(ValueError, match="NaN"):
+    with pytest.raises(ValueError, match="is NaN"):
         compute_ph_raw(arr, maxdim=len(shape) - 1, representatives=True)
-    # Without representatives the input is computed as before.
-    compute_ph_raw(arr, maxdim=len(shape) - 1)
 
 
 # A 1D input has cells on y as well: a second row of vertices under the

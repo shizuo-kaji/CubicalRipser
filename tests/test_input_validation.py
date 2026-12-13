@@ -1,9 +1,12 @@
 """Regression tests for input shapes that used to crash or return wrong values."""
 
+import re
+
 import numpy as np
 import pytest
 
 import cripser
+from cripser import datasets
 
 
 # An axis longer than 2^15 overflowed the 15-bit coordinate packing in Cube:
@@ -105,7 +108,8 @@ def test_maxdim_beyond_the_dimensions(compute_ph_raw, shape):
 # away if the check is lost.
 NAN_SHAPES = [(7,), (5, 6), (4, 5, 3), (3, 4, 2, 3)]
 NAN_OPTIONS = [{}, {"embedded": True}, {"top_dim": True}, {"periodic": True},
-               {"representatives": True}, {"threshold": 0.5}]
+               {"top_dim": True, "embedded": True}, {"representatives": True},
+               {"threshold": 0.5}, {"n_threads": 0}]
 
 
 @pytest.mark.parametrize("shape", NAN_SHAPES)
@@ -116,7 +120,8 @@ NAN_OPTIONS = [{}, {"embedded": True}, {"top_dim": True}, {"periodic": True},
 def test_nan_is_rejected(compute_ph_raw, shape, options, order, sign, where):
     arr = np.asarray(np.random.default_rng(3).random(shape), order=order)
     arr.flat[where] = np.copysign(np.nan, sign)  # NaN from 0/0 has its sign bit set
-    with pytest.raises(ValueError, match="input values must not be NaN"):
+    index = tuple(int(i) for i in np.unravel_index(where % arr.size, shape))
+    with pytest.raises(ValueError, match=re.escape(f"input value at index {index} is NaN")):
         compute_ph_raw(arr, maxdim=0, **options)
 
 
@@ -124,10 +129,10 @@ def test_nan_is_rejected_by_the_python_functions():
     arr = np.zeros((3, 4, 5))
     arr[1, 2, 3] = np.nan
     for filtration in ("V", "T"):
-        with pytest.raises(ValueError, match="input values must not be NaN"):
+        with pytest.raises(ValueError, match=re.escape("input value at index (1, 2, 3) is NaN")):
             cripser.compute_ph(arr, filtration=filtration, maxdim=0)
     torch = pytest.importorskip("torch")
-    with pytest.raises(ValueError, match="input values must not be NaN"):
+    with pytest.raises(ValueError, match=re.escape("input value at index (1, 2, 3) is NaN")):
         cripser.compute_ph_torch(torch.tensor(arr), maxdim=0)
 
 
@@ -140,4 +145,37 @@ def test_nan_is_rejected_by_the_cli(run_cli_process, filtration, options, shape)
     arr.flat[arr.size // 2] = np.nan
     result = run_cli_process(arr, filtration, "--maxdim", "0", *options)
     assert result.returncode == 1
-    assert "input values must not be NaN" in result.stderr
+    assert " is NaN, which has no place in a filtration" in result.stderr
+
+
+# Two inputs whose 3D reduction took memory until the process failed (T) or
+# never finished (V) before NaN was rejected.  maxdim 0 keeps them bounded
+# should the check be lost.
+@pytest.mark.parametrize("filtration, shape, seed, step, periodic, threshold", [
+    ("T", (3, 4, 2), 0, 4, [False, False, True], 0.66),
+    ("V", (3, 2, 4), 1, 3, [True, True, False], 0.0),
+])
+def test_nan_input_that_ran_away_is_rejected(filtration, shape, seed, step, periodic, threshold):
+    arr = datasets.uniform_noise(shape, seed=seed)
+    arr.flat[::step] = np.nan
+    with pytest.raises(ValueError, match=re.escape("input value at index (0, 0, 0) is NaN")):
+        cripser.compute_ph(arr, filtration=filtration, maxdim=0, embedded=True,
+                           periodic=periodic, threshold=threshold)
+
+
+# Values to leave out of the filtration, such as missing ones, can be given
+# inf (-inf with embedded=True, which negates the values): a value at or above
+# the threshold never enters, and top_dim's duality holds for them.
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("shape", [(9, 10), (5, 6, 7), (4, 3, 5, 4)])
+def test_values_left_out_as_infinite(filtration, embedded, shape):
+    arr = datasets.uniform_noise(shape, seed=5)
+    arr[datasets.uniform_noise(shape, seed=6) < 0.2] = np.nan
+    filled = np.where(np.isnan(arr), -np.inf if embedded else np.inf, arr)
+    d = arr.ndim
+    full = cripser.compute_ph(filled, filtration=filtration, embedded=embedded, maxdim=d - 1)
+    assert np.all(np.isfinite(full[:, 1]))
+    top = cripser.compute_ph(filled, filtration=filtration, embedded=embedded, top_dim=True)
+    full = full[full[:, 0] == d - 1]
+    assert sorted(map(tuple, top[:, :3])) == sorted(map(tuple, full[:, :3]))

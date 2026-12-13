@@ -11,7 +11,6 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <cfloat>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -103,20 +102,6 @@ nb::object computePH(
         // strides are reported in element units; trailing stride 1 ⇒ C-contig,
         // leading stride 1 ⇒ F-contig.
         fortran_order = (img.stride(0) == 1);
-    }
-
-    // A NaN compares false with every value, so the cells around it have no
-    // consistent filtration order, and the direct reduction below cannot
-    // reproduce the pairs computed with one.
-    if (representatives) {
-        const double *values = img.data();
-        const size_t count = img.size();
-        for (size_t i = 0; i < count; ++i) {
-            if (std::isnan(values[i])) {
-                throw std::invalid_argument(
-                    "representatives=True does not support NaN values in the input");
-            }
-        }
     }
 
     const uint8_t ndim = static_cast<uint8_t>(nd);
