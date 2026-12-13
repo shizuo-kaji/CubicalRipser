@@ -214,3 +214,14 @@ def test_representatives_of_a_1d_input(compute_ph_raw, periodic, embedded, thres
             for vertex in ((x, y), ((x + 1) % 17, y) if cell_type == 0 else (x, y + 1)):
                 boundary[vertex] ^= 1
         assert all(v == 0 for v in boundary.values())
+
+
+@pytest.mark.parametrize("periodic", [False, True])
+@pytest.mark.parametrize("embedded", [False, True])
+def test_representatives_of_a_1d_input_agree_for_v_and_t(periodic, embedded):
+    arr = np.random.default_rng(8).random(17)
+    kwargs = {"maxdim": 1, "embedded": embedded, "periodic": periodic, "representatives": True}
+    v_pairs, _ = cripser.computePH(arr, **kwargs)
+    t_pairs, _ = cripser.computePH_T(arr, **kwargs)
+    order = lambda t: t[np.lexsort(t.T[::-1])]
+    np.testing.assert_array_equal(order(v_pairs), order(t_pairs))

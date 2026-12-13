@@ -106,3 +106,19 @@ def test_alexander_1d_periodic(filtration):
     essential = dual[~np.isfinite(dual[:, 2])]
     np.testing.assert_array_equal(
         _rows(essential[:, :2]), [[0, -arr.max()], [1, -arr.min()]])
+
+
+# A 2D input one pixel wide is still padded across: a strip in the plane,
+# with the 2D duality, H_0 <-> H_1.  The strip's H_1 is the line's H_0.
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("shape", [(30, 1), (1, 30)])
+def test_embedded_strip_of_a_1d_signal(filtration, shape):
+    arr = np.random.default_rng(4).random(30)
+    other = "T" if filtration == "V" else "V"
+    pairs = cripser.compute_ph(arr, filtration=filtration)
+    strip = cripser.compute_ph(arr.reshape(shape), filtration=other, embedded=True, maxdim=1)
+    np.testing.assert_array_equal(strip[strip[:, 0] == 0, 1:3], [[-DBL_MAX, np.inf]])
+
+    mapped = np.c_[-pairs[:, 2], -pairs[:, 1]]
+    mapped[np.isinf(mapped[:, 0]), 0] = -DBL_MAX
+    np.testing.assert_array_equal(_rows(mapped), _rows(strip[strip[:, 0] == 1, 1:3]))
