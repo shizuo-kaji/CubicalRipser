@@ -78,6 +78,55 @@ def test_nan_threshold_is_rejected():
         compute_ph(np.zeros((3, 3)), threshold=np.nan)
 
 
+def _periodic(name, ndim):
+    return {"none": False, "all": True, "first": [True] + [False] * (ndim - 1),
+            "all_but_last": [True] * (ndim - 1) + [False]}[name]
+
+
+def _with_infinities(shape, seed):
+    # Embedded, +inf enters at -inf (before the frame at -DBL_MAX) and -inf
+    # never enters; without the embedding, the other way round.
+    arr = np.random.default_rng(seed).random(shape)
+    arr.flat[::4] = np.inf
+    arr.flat[2::5] = -np.inf
+    return arr
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("shape", [(9,), (4, 5), (6, 7), (4, 5, 3), (3, 4, 3, 3)])
+@pytest.mark.parametrize("top_dim", [False, True])
+@pytest.mark.parametrize("periodic", ["none", "first", "all_but_last", "all"])
+@pytest.mark.parametrize("t", [-np.inf, -np.finfo(np.float64).max])
+def test_threshold_at_the_bottom_truncates_the_unthresholded_output(
+    filtration, embedded, shape, top_dim, periodic, t
+):
+    # Nothing is born below -inf, and only values at -inf below -DBL_MAX: the
+    # embedding's frame, at -DBL_MAX, is not.  It used to enter under -inf
+    # (2D H_1 classes born at -inf dying at -DBL_MAX), and with top_dim and
+    # one axis that is not periodic, its class was reported at either.
+    arr = _with_infinities(shape, seed=1)
+    kwargs = dict(filtration=filtration, embedded=embedded, top_dim=top_dim,
+                  periodic=_periodic(periodic, arr.ndim), maxdim=arr.ndim, inf_cutoff=False)
+    full = compute_ph(arr, **kwargs)
+    expected = full[full[:, 1] < t].copy()
+    expected[expected[:, 2] >= t, 2] = t
+    table = compute_ph(arr, threshold=t, **kwargs)
+    assert _pairs(table) == _pairs(expected)
+    if t == -np.inf:
+        assert len(table) == 0
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+def test_embedded_minus_inf_threshold_with_representatives(filtration):
+    # The pairs born at -inf used to make the reduction fail ("did not
+    # reproduce a persistence interval").
+    arr = np.random.default_rng(0).random((4, 5))
+    pairs, cycles = compute_ph(arr, filtration=filtration, embedded=True, maxdim=1,
+                               threshold=-np.inf, representatives=True)
+    assert len(pairs) == 0 and len(cycles) == 0
+
+
 def test_low_level_binding_reports_the_threshold_as_death():
     arr = np.full((3, 2), 9.0)
     arr[0] = 1.0

@@ -170,7 +170,7 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
     pairs.emplace_back(top, birth, config.threshold, b[0], b[1], b[2], b[3],
                        NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
   }
-  if (config.embedded && open_axes == 1) {
+  if (config.embedded && open_axes == 1 && -DBL_MAX < config.threshold) {
     pairs.emplace_back(top, -DBL_MAX, config.threshold, NO_VOXEL, NO_VOXEL,
                        NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL,
                        NO_VOXEL);
