@@ -78,9 +78,9 @@ class _ComputePHTorch(torch.autograd.Function):
     @staticmethod
     def backward(  # type: ignore[override]
         ctx: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
-    ) -> Tuple[torch.Tensor | None, None, None, None, None, None, None]:
+    ) -> Tuple[torch.Tensor | None, None, None, None, None, None, None, None, None]:
         if not ctx.needs_input_grad[0]:
-            return None, None, None, None, None, None, None
+            return None, None, None, None, None, None, None, None, None
 
         birth_lin, death_lin, birth_mask, death_mask = ctx.saved_tensors
         total_size = int(np.prod(ctx.input_shape))
