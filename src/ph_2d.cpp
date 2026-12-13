@@ -369,8 +369,9 @@ struct PlanarGrid {
     }
 };
 
-// What the apparent-pair scan learns about the edge births below the
-// threshold (and the pixels) on its way.
+// What the apparent-pair scan learns on its way about the edge births the
+// sort below sees (those below the threshold, and in 2D without a threshold
+// below DBL_MAX also those at it) and about the pixels.
 struct ScanFlags {
     bool small_int = true;   // every birth is an integer in [0, 65535]
     bool neg_zero = false;   // some birth is -0.0
@@ -543,7 +544,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
     }
 
     // `zero_distinct` orders -0.0 before +0.0 (radix sort) or not (counting
-    // sort).  Returns the flags of the edge births below the threshold, each
+    // sort).  Returns the flags of the edge births the sort sees, each
     // edge counted once, at the vertex it leaves.
     auto find_apparent_pairs = [&](auto zero_distinct) -> ScanFlags {
         const double thr = threshold;
@@ -565,7 +566,14 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 unsigned w, size_t begin, size_t end) {
                 ScanFlags f;
                 auto note = [&f, &g](double t) {
-                    if (!(t < g.threshold)) return;
+                    if (!(t < g.threshold)) {
+                        // In 2D without a threshold below DBL_MAX, the edges
+                        // at the threshold were sorted with the others, and
+                        // their births, DBL_MAX or inf, are not integers in
+                        // [0, 65535]; 1D input always left them out.
+                        if (!g.one_dim && !(g.threshold < DBL_MAX)) f.small_int = false;
+                        return;
+                    }
                     uint32_t bucket;
                     f.small_int = f.small_int && try_uint_bucket(t, 0xffffu, bucket);
                     uint64_t u;
