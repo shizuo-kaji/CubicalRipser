@@ -33,7 +33,6 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
-#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -1390,10 +1389,12 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
 
     std::vector<WritePairs> h0_pairs;
     std::vector<WritePairs> h1_pairs;
-    std::thread h0_thread([&]() { h0_pairs = compute_h0_pairs(); });
-    std::thread h1_thread([&]() { h1_pairs = compute_h1_pairs(); });
-    h0_thread.join();
-    h1_thread.join();
+    // H0 here and H1 on a second thread.  If that thread cannot be started,
+    // H1 runs here after H0; an exception in either is rethrown here.
+    cubicalripser::parallel_blocks(2, 2, [&](unsigned, size_t begin, size_t) {
+        if (begin == 0) h0_pairs = compute_h0_pairs();
+        else h1_pairs = compute_h1_pairs();
+    });
 
     std::vector<WritePairs> h2_pairs;
     if constexpr (Periodic) {

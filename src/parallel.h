@@ -15,7 +15,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // std::thread rather than OpenMP: mixing another libomp into a Python process
 // that has already loaded one (via numpy/torch) is a known source of crashes.
-// ph_2d.cpp uses std::thread for the H0/H1 split too.
+// ph_2d.cpp runs its H0/H1 split through parallel_blocks too.
 
 #include <algorithm>
 #include <cstddef>

@@ -31,7 +31,7 @@
 
     ¹ Without `embedded`, `top_dim` or `representatives`.
   - An input with a NaN value raises a `ValueError` that gives its index; the CLI programs exit with an error. Previously NaN gave wrong pairs, and some 3D/4D inputs ran until memory was exhausted. Use `np.inf` to leave values out (`-np.inf` with `embedded=True`). [Missing values](concepts.md#missing-values)
-  - When a worker thread for the 1D/2D scans and sorts or for the computation from critical cells cannot be started, the calling thread does its work. Previously the program ended.
+  - When a worker thread cannot be started, the calling thread does its work, and an error in any worker, such as running out of memory, is raised by the call. Previously the program ended when a thread could not be started, or on an error in the H₀ or H₁ thread of 2D input.
   - Fix: `representatives=True` failed with “direct homology reduction did not reproduce a persistence interval” when an endpoint was zero with different signs, as with `embedded=True` and a threshold of 0. [Representative cycles](cycles.md#compute-and-select-cycles)
   - Fix: 1D input with `embedded=True` gave only `[0, -DBL_MAX, inf]`, whatever its values. It now gives the pairs dual to those without `embedded`. [Alexander duality](concepts.md#alexander-duality-and-embedding)
   - Fix: a threshold of `-inf` gives no pairs, also with `embedded=True`. Previously 2D input reported H₁ classes born at `-inf`. With `top_dim=True`, `embedded=True` and exactly one axis that is not periodic, a class born at `-DBL_MAX` is no longer reported under a threshold of `-inf` or `-DBL_MAX`. Other thresholds give the same output as before.
