@@ -129,3 +129,94 @@ def test_three_dimensional_representative_is_a_closed_h2_cycle():
                 del boundary[edge]
 
     assert boundary == Counter()
+
+
+def _bits(table: np.ndarray) -> np.ndarray:
+    """The bit patterns of a table, so that -0.0 and 0.0 differ."""
+    return np.ascontiguousarray(table).view(np.uint64)
+
+
+def _check_against_default(compute_ph_raw, arr, **kwargs):
+    """Representatives leave the table unchanged and give one cycle per row."""
+    default_pairs = compute_ph_raw(arr, **kwargs)
+    pairs, cycles = compute_ph_raw(arr, representatives=True, **kwargs)
+    np.testing.assert_array_equal(_bits(pairs), _bits(default_pairs))
+    assert len(cycles) == len(pairs)
+    return pairs, cycles
+
+
+# Embedded, a zero pixel becomes -0.0, at a threshold of 0.0.  The planar path
+# reported a class that never dies with death -0.0, the value of the cell at
+# the threshold, where the direct reduction has the threshold, 0.0; matching
+# the two by bit pattern raised "did not reproduce a persistence interval".
+@pytest.mark.parametrize("periodic", [False, [False, True], [True, False], True])
+@pytest.mark.parametrize("threshold", [0.0, -0.0])
+def test_representatives_of_an_embedded_image_at_a_zero_threshold(
+    compute_ph_raw, periodic, threshold
+):
+    _check_against_default(
+        compute_ph_raw, np.zeros((2, 2)), maxdim=1, embedded=True,
+        periodic=periodic, threshold=threshold,
+    )
+
+
+# Ties of -0.0 and 0.0: the two reductions can take a cell's birth from
+# different vertices (V) or top cells (T), with different signs of zero.
+@pytest.mark.parametrize("shape", [(13, 30), (31,), (5, 6, 4)])
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("threshold", [None, 0.0, -0.0, 1.0])
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_representatives_with_signed_zeros(compute_ph_raw, shape, embedded, threshold, order):
+    rng = np.random.default_rng(5)
+    arr = np.asarray(rng.choice([-1.0, -0.0, 0.0, 1.0], shape), order=order)
+    kwargs = {"maxdim": len(shape) - 1, "embedded": embedded}
+    if threshold is not None:
+        kwargs["threshold"] = threshold
+    pairs, cycles = _check_against_default(compute_ph_raw, arr, **kwargs)
+    if len(shape) == 2:
+        for pair, cycle in zip(pairs, cycles):
+            if int(pair[0]) == 1:
+                assert _boundary_mod_2(cycle) == Counter()
+
+
+@pytest.mark.parametrize("shape", [(9,), (6, 7), (4, 5, 3)])
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_representatives_reject_nan(compute_ph_raw, shape, order):
+    arr = np.asarray(np.random.default_rng(6).random(shape), order=order)
+    arr.flat[arr.size // 2] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        compute_ph_raw(arr, maxdim=len(shape) - 1, representatives=True)
+    # Without representatives the input is computed as before.
+    compute_ph_raw(arr, maxdim=len(shape) - 1)
+
+
+# A 1D input has cells on y as well: a second row of vertices under the
+# T-construction, and the embedding's layers.  The reduction took faces along
+# x only, so the rows stayed apart and, embedded, it found more components
+# than the persistence computation.
+@pytest.mark.parametrize("periodic", [False, True])
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("threshold", [None, -0.5, 0.5])
+def test_representatives_of_a_1d_input(request, compute_ph_raw, periodic, embedded, threshold):
+    if compute_ph_raw is cripser.computePH and embedded and periodic:
+        # The persistence computation keeps the embedding's two layers apart
+        # here, though the data joins them (the T-construction joins them).
+        request.applymarker(pytest.mark.xfail(
+            raises=RuntimeError, strict=True,
+            reason="H_0 of a periodic 1D input embedded under V ignores the y-edges",
+        ))
+    arr = np.random.default_rng(8).random(17)
+    kwargs = {"maxdim": 1, "embedded": embedded, "periodic": periodic}
+    if threshold is not None:
+        kwargs["threshold"] = threshold
+    pairs, cycles = _check_against_default(compute_ph_raw, arr, **kwargs)
+    for pair, cycle in zip(pairs, cycles):
+        if int(pair[0]) == 0:
+            assert len(cycle) == 1
+            continue
+        # The class around the circle: a closed chain, x wrapping at 17.
+        boundary: Counter[tuple[int, int]] = Counter()
+        for x, y, _, cell_type in cycle:
+            for vertex in ((x, y), ((x + 1) % 17, y) if cell_type == 0 else (x, y + 1)):
+                boundary[vertex] ^= 1
+        assert all(v == 0 for v in boundary.values())

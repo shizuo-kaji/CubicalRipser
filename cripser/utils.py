@@ -90,7 +90,8 @@ def compute_ph(
       uses the duality of the torus
     - representatives: if ``True``, also return F₂ homology-cycle
       representatives. Each generator is matched to a row by dimension, birth
-      and death. This option is incompatible with ``top_dim=True``.
+      and death (``-0.0`` and ``0.0`` alike). This option is incompatible with
+      ``top_dim=True`` and with NaN values in ``arr``.
     - n_threads: workers for grid scans and sorts on the specialized 1D/2D
       path. ``1`` (default) runs those phases sequentially. ``0`` selects
       hardware concurrency, overridable with ``CRIPSER_NUM_THREADS``. The 2D
