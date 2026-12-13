@@ -11,6 +11,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <cfloat>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -104,6 +105,20 @@ nb::object computePH(
         fortran_order = (img.stride(0) == 1);
     }
 
+    // A NaN compares false with every value, so the cells around it have no
+    // consistent filtration order, and the direct reduction below cannot
+    // reproduce the pairs computed with one.
+    if (representatives) {
+        const double *values = img.data();
+        const size_t count = img.size();
+        for (size_t i = 0; i < count; ++i) {
+            if (std::isnan(values[i])) {
+                throw std::invalid_argument(
+                    "representatives=True does not support NaN values in the input");
+            }
+        }
+    }
+
     const uint8_t ndim = static_cast<uint8_t>(nd);
     config.periodic = periodic_axes(periodic, nd);
     config.maxdim = maxdim;
@@ -187,32 +202,64 @@ nb::object computePH(
         std::memcpy(&bits, &value, sizeof(bits));
         return bits;
     };
+    // The two reductions may give a value of zero different signs: they take
+    // a cell's birth from its vertices (V) or top cells (T) in different
+    // orders, and the PH reports a class whose dual root is a cell at the
+    // threshold with that cell's value (-0.0 when the threshold is 0.0, as for
+    // a zero pixel embedded).
+    const auto value_bits = [&double_bits](double value) {
+        return double_bits(value == 0.0 ? 0.0 : value);
+    };
 
     // Multiple intervals can have equal endpoints.  Keep each group in its
     // reduction order and consume one cycle per ordinary output row, thereby
     // preserving the established persistence-table order for the public API.
-    std::unordered_map<RepresentativeKey, std::vector<size_t>, RepresentativeKeyHash>
-        cycles_by_interval;
-    cycles_by_interval.reserve(representative_cycles.size());
+    // A row takes the next cycle with the same endpoints bit for bit, and
+    // only when none is left the next one equal in value.
+    struct CycleGroup {
+        std::vector<size_t> cycles;
+        size_t next = 0;
+    };
+    using CycleGroups =
+        std::unordered_map<RepresentativeKey, CycleGroup, RepresentativeKeyHash>;
+    CycleGroups exact_groups;
+    CycleGroups value_groups;
+    exact_groups.reserve(representative_cycles.size());
     for (size_t i = 0; i < representative_cycles.size(); ++i) {
         const auto &cycle = representative_cycles[i];
-        cycles_by_interval[{cycle.dim, double_bits(cycle.birth), double_bits(cycle.death)}]
-            .push_back(i);
+        exact_groups[{cycle.dim, double_bits(cycle.birth), double_bits(cycle.death)}]
+            .cycles.push_back(i);
+        value_groups[{cycle.dim, value_bits(cycle.birth), value_bits(cycle.death)}]
+            .cycles.push_back(i);
     }
-    std::unordered_map<RepresentativeKey, size_t, RepresentativeKeyHash> next_cycle;
+    std::vector<bool> taken(representative_cycles.size(), false);
+    static constexpr size_t kNone = static_cast<size_t>(-1);
+    const auto take = [&taken](CycleGroups &groups, const RepresentativeKey &key) -> size_t {
+        const auto found = groups.find(key);
+        if (found == groups.end()) return kNone;
+        CycleGroup &group = found->second;
+        while (group.next < group.cycles.size() && taken[group.cycles[group.next]])
+            ++group.next;
+        if (group.next == group.cycles.size()) return kNone;
+        const size_t i = group.cycles[group.next++];
+        taken[i] = true;
+        return i;
+    };
 
     nb::list python_cycles;
     for (const auto &pair : writepairs) {
-        const RepresentativeKey key = {
-            pair.dim, double_bits(pair.birth), double_bits(pair.death)};
-        const auto found = cycles_by_interval.find(key);
-        const size_t used = next_cycle[key]++;
-        if (found == cycles_by_interval.end() || used >= found->second.size()) {
+        size_t i = take(exact_groups,
+                        {pair.dim, double_bits(pair.birth), double_bits(pair.death)});
+        if (i == kNone) {
+            i = take(value_groups,
+                     {pair.dim, value_bits(pair.birth), value_bits(pair.death)});
+        }
+        if (i == kNone) {
             throw std::runtime_error(
                 "representatives: direct homology reduction did not reproduce a persistence interval");
         }
 
-        const auto &cycle = representative_cycles[found->second[used]];
+        const auto &cycle = representative_cycles[i];
         nb::list python_chain;
         for (const Cube &cell : cycle.cells) {
             // Lists keep the variable ambient dimension simple while remaining
