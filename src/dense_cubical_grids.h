@@ -358,16 +358,27 @@ private:
             };
 
             bool nan = false;
-            for (uint32_t y = 0; y < ay; ++y) {
-                for (uint32_t x = 0; x < ax; ++x) {
-                    const size_t src_idx = fortran_order
-                        ? arrIndexFortran2D(x, y)
-                        : arrIndexC2D(x, y);
-                    const double v = arr[src_idx];
-                    nan |= v != v;
-                    planar_fastpath_dense[
-                        static_cast<size_t>(x) + static_cast<size_t>(ax) * y
-                    ] = std::min(sgn * v, threshold);
+            // The storage has x fastest, as a Fortran-ordered input has.  A
+            // 2D C-ordered input is read across its rows, in square tiles
+            // whose rows stay in cache.
+            constexpr uint32_t tile = 64;
+            const uint32_t tile_x = (fortran_order || ay == 1) ? ax : tile;
+            for (uint32_t y0 = 0; y0 < ay; y0 += tile) {
+                const uint32_t y1 = ay - y0 > tile ? y0 + tile : ay;
+                for (uint32_t x0 = 0; x0 < ax; x0 += tile_x) {
+                    const uint32_t x1 = ax - x0 > tile_x ? x0 + tile_x : ax;
+                    for (uint32_t y = y0; y < y1; ++y) {
+                        for (uint32_t x = x0; x < x1; ++x) {
+                            const size_t src_idx = fortran_order
+                                ? arrIndexFortran2D(x, y)
+                                : arrIndexC2D(x, y);
+                            const double v = arr[src_idx];
+                            nan |= v != v;
+                            planar_fastpath_dense[
+                                static_cast<size_t>(x) + static_cast<size_t>(ax) * y
+                            ] = std::min(sgn * v, threshold);
+                        }
+                    }
                 }
             }
             if (nan) reject_nan(arr, fortran_order);
