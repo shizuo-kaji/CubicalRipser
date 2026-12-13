@@ -374,9 +374,9 @@ struct PlanarGrid {
 struct ScanFlags {
     bool small_int = true;   // every birth is an integer in [0, 65535]
     bool neg_zero = false;   // some birth is -0.0
-    // Some pixel is NaN or above the threshold (the embedded frame, at
-    // -DBL_MAX, under a threshold of -inf); the order is then not one the
-    // apparent pairs can rely on.
+    // Some pixel is NaN or above the threshold (gridFromArray clamps every
+    // other value, the embedded frame included); the order is then not one
+    // the apparent pairs can rely on.
     bool irregular = false;
 
     void merge(const ScanFlags& o) {

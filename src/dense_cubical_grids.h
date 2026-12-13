@@ -360,7 +360,10 @@ private:
 		// embedded, an inner layer at -DBL_MAX on x, on y unless the input is
 		// 1D, and on the other axes of length > 1, except periodic axes.
 		// Inputs with fewer than 4 axes have no w padding.  Values at or above
-		// the threshold become the threshold: cells never entering.
+		// the threshold become the threshold: cells never entering.  This
+		// includes the inner layer under a threshold of -inf, where nothing
+		// enters.
+		const double frame = std::min(-DBL_MAX, threshold);
 		const bool four_d = dim == 4;
 		const uint32_t n[4] = {ax, ay, az, aw};
 		uint32_t lo[4];   // index of the first input value on each axis
@@ -402,7 +405,7 @@ private:
 						} else if (out_z || on_outer(3, w)) {
 							*out++ = threshold;
 						} else {
-							*out++ = -DBL_MAX; // inner boundary (only when embedded)
+							*out++ = frame; // inner boundary (only when embedded)
 						}
 					}
 				}
