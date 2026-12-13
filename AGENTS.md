@@ -20,6 +20,26 @@ research pipelines and downstream libraries (see [PyTorch integration](docs/torc
 often on large volumes (hundreds of MB+ arrays). **Correctness of the persistence
 computation and its performance characteristics are the product.**
 
+### Where the computation happens
+
+`compute_persistence` (`src/persistence.cpp`), called by the CLI (`src/cubicalripser.cpp`)
+and the binding, picks one path per input. The computation from critical cells and the
+reduction of every cell give the same pairs, values, locations and order; the `top_dim`
+shortcut gives the same pairs as the full computation, with locations that may differ under
+ties.
+
+| Input | Path | Files |
+| --- | --- | --- |
+| 1D and 2D (not periodic 1D) | Local pairing, then union-find sweeps, H₀ and H₁ on two threads; scans and sorts on `n_threads` workers | `ph_2d.cpp` |
+| 3D and 4D, default (`critical=True`) | From critical cells: parallel apparent-pair scan, union-find for H₀ and the top dimension, lock-free reduction of the dimensions between | `critical_pairs.cpp` |
+| `critical=False`, periodic 3D/4D and 1D, `representatives=True` in 3D/4D, past the 32-bit cell limits | Union-find for H₀, then a cohomology reduction of every cell, one thread | `joint_pairs.cpp`, `compute_pairs.cpp`, `coboundary_enumerator*.cpp` |
+| `top_dim=True` on 2D–4D input, every axis longer than 1, no value at `-inf` or `-DBL_MAX` after the embedding's sign | Union-find on the dual grid (Alexander duality); otherwise the full computation, top dimension kept | `persistence.cpp` (`top_dimension`), `joint_pairs.cpp` |
+| `representatives=True` | Extra reduction for the cycles, after the pairs | `representatives.cpp` |
+
+The input is copied once into the grid (`fillValues` in `dense_cubical_grids.h`), which
+also rejects NaN. Worker threads come from `parallel.h` (`worker_count`,
+`parallel_blocks`). Zigzag persistence (`zigzag*.cpp`, `cripser/zigzag.py`) is separate.
+
 ## Non-negotiables when modifying code
 
 These apply to any change touching the C++ core (`src/`), the pybind/nanobind glue
@@ -33,9 +53,10 @@ These apply to any change touching the C++ core (`src/`), the pybind/nanobind gl
 2. **Never regress speed or memory usage.** This library exists because it is faster and
    leaner than the general-purpose alternatives it's benchmarked against
    (see [related software](docs/related-software.md)). Before proposing or landing a change to hot code:
-   - Understand the current complexity/allocation pattern (caching in `compute_pairs.cpp`,
-     union-find in `union_find.h`, radix sort in `radix_sort.h`, the dense grid representation
-     in `dense_cubical_grids*.cpp`) before changing it.
+   - Understand the current complexity/allocation pattern of the path you touch (see the
+     table above: apparent pairs and the lock-free reduction in `critical_pairs.cpp`, local
+     pairing and the radix/counting sorts in `ph_2d.cpp`, caching in `compute_pairs.cpp`,
+     union-find in `union_find.h`, the grid copy in `dense_cubical_grids*`) before changing it.
    - Prefer changes that avoid new heap allocations, extra passes over the grid, or extra
      copies of the (potentially huge) input array in hot loops.
    - When a change plausibly affects performance, run a timing comparison
@@ -58,6 +79,11 @@ These apply to any change touching the C++ core (`src/`), the pybind/nanobind gl
    zero-cost when disabled.** It intentionally trades speed for extra bookkeeping only when
    `representatives=True` is requested, and is incompatible with `top_dim=True`. Don't let
    changes here leak cost into the default (no-representatives) path.
+6. **Output must not depend on threads.** Every worker count (`n_threads`, default 0 = every
+   core) and every schedule gives the same output, byte for byte; for 3D/4D input it is also
+   the output of `critical=False`. Start threads only through `parallel_blocks`: it runs a
+   block on the calling thread when its thread cannot be started and rethrows a worker's
+   exception there. A bare `std::thread` would end the host Python process on either.
 
 ## Before you start
 
@@ -96,11 +122,22 @@ pytest
 ```
 
 `tests/` covers correctness (dimension-by-dimension checks against known topology in
-`test_3d_hole.py`, `test_4d_hole.py`, `test_alexander.py`), Fortran/C layout handling, memory
+`test_3d_hole.py`, `test_4d_hole.py`, `test_alexander.py`), the computation from critical
+cells against the reduction of every cell (`test_critical_cells.py`), `top_dim` against the
+full computation (`test_top_dim.py`, `test_periodic.py`), Fortran/C layout handling, memory
 behavior (`test_cripser_memory.py`), representative cycles, vectorization, and comparison
 against GUDHI (`test_compare_gudhi.py`). **Run the full suite after any change to `src/` or
 `cripser/`, not just tests that look related** — the C++ core is shared across every binding
 and CLI entry point, so a change can break something non-obviously.
+
+Run it twice, since most tests take the default path: `pytest`, then
+`CRIPSER_CRITICAL=0 pytest` for the reduction of every cell. The variable is read once per
+process, so set it before Python starts. The CLI tests use the programs in `build/`, or in
+`CRIPSER_CLI_DIR`.
+
+Run experiments with new kinds of input (NaN, extreme values, large volumes, many ties)
+under a memory limit (`ulimit -v`, or a job object on Windows): a NaN input once made a 3D
+computation grow past 100 GB.
 
 For any change that touches performance-sensitive code, additionally run a timing comparison:
 
@@ -115,9 +152,17 @@ python -m demo.compare gudhi \
 ```
 
 Compare against `demo/logs/reference_timing.csv` with `--reference-csv ... --max-slowdown 1.10
---fail-on-regression` when one exists. If available, consult the timing guides in
+--fail-on-regression` when one exists; it predates the computation from critical cells, so
+also time the build before your change. If available, consult the timing guides in
 `internal_notes/development.md` and `internal_notes/COMPARE.md`. Report the actual
 before/after numbers to the user.
+
+- Run the two builds alternately on the same machine, and say how busy it was.
+- The default uses every core: time one thread as well, and the reduction of every cell if
+  you touched it. `demo.compare` has no options for these: set `CRIPSER_NUM_THREADS=1` or
+  `CRIPSER_CRITICAL=0` in its environment, or run the programs with `--threads 1` or
+  `--no-critical`.
+- bonsai is 3D: for a change to `ph_2d.cpp`, time a 2D input too (e.g. 4096 × 4096 noise).
 
 ## Code conventions
 
