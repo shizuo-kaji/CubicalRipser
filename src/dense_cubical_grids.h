@@ -363,10 +363,11 @@ private:
             // whose rows stay in cache.
             constexpr uint32_t tile = 64;
             const uint32_t tile_x = (fortran_order || ay == 1) ? ax : tile;
-            for (uint32_t y0 = 0; y0 < ay; y0 += tile) {
-                const uint32_t y1 = ay - y0 > tile ? y0 + tile : ay;
-                for (uint32_t x0 = 0; x0 < ax; x0 += tile_x) {
-                    const uint32_t x1 = ax - x0 > tile_x ? x0 + tile_x : ax;
+            // Each tile starts where the last ended: y0 + tile could wrap.
+            for (uint32_t y0 = 0, y1; y0 < ay; y0 = y1) {
+                y1 = ay - y0 > tile ? y0 + tile : ay;
+                for (uint32_t x0 = 0, x1; x0 < ax; x0 = x1) {
+                    x1 = ax - x0 > tile_x ? x0 + tile_x : ax;
                     for (uint32_t y = y0; y < y1; ++y) {
                         for (uint32_t x = x0; x < x1; ++x) {
                             const size_t src_idx = fortran_order
