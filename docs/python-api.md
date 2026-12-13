@@ -46,10 +46,10 @@ cripser.compute_ph(
 | `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). |
 | `location` | Compatibility argument. The current Python binding always returns coordinate columns, even with `"none"`. |
 | `representatives` | If true, return `(pairs, cycles)`; incompatible with `top_dim=True`. |
-| `n_threads` | Worker count for grid scans and sorting on the dedicated 1D/2D path, and for 3D/4D input without periodic axes. The default, 0, selects the count automatically; 1 runs on one thread. See [parallelism](#parallelism). |
+| `n_threads` | Worker count: 0 (default) uses every core, 1 one thread. See [parallelism](#parallelism). |
 | `threshold` | Compute only the subcomplex of cells with filtration value below `threshold`, as the CLI [`--threshold`](cli.md#options) does. Classes still alive at `threshold` have death `threshold` and no destroyer. `None` (default) or `np.inf` means no threshold. |
 | `inf_cutoff` | Boolean switch: convert deaths ≥ `np.finfo(np.float64).max / 2` to `np.inf`. Set false to keep raw values. |
-| `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells) on `n_threads` workers; if false, reduce every cell on one thread, as earlier versions did. The output does not change. |
+| `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells); if false, reduce every cell on one thread, as earlier versions did. The output is the same. |
 
 ### Input shape and memory layout
 
@@ -120,10 +120,14 @@ Raw essential deaths use `DBL_MAX` (the largest finite `float64`) rather than
 
 ## Parallelism
 
-The native computation releases the Python GIL, so independent images can be
-processed concurrently. Each call uses every core by default (`n_threads=0`);
-when several images are processed at once, give each call `n_threads=1`, so
-that the workers do not outnumber the cores.
+Each call uses every core by default (`n_threads=0`); small inputs use fewer
+workers. A positive `n_threads` is an upper bound. `CRIPSER_NUM_THREADS` limits
+the default; it is read once per process, so set it before the first
+computation. The result does not depend on the worker count.
+
+The native computation releases the Python GIL, so independent images can
+also be processed concurrently. Then give each call `n_threads=1`, so that the
+workers do not outnumber the cores:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -136,24 +140,21 @@ with ThreadPoolExecutor(max_workers=4) as pool:
     results = list(pool.map(lambda a: cripser.compute_ph(a, maxdim=1, n_threads=1), images))
 ```
 
-`n_threads=0`, the default, uses the hardware thread count or the value of
-`CRIPSER_NUM_THREADS`, which is read once per process, the first time it is
-needed; small inputs use fewer workers. A positive count sets
-an upper bound, and `n_threads=1` runs on one thread, as earlier versions did
-by default.
+What runs in parallel:
 
-When the 2D path computes both H₀ and H₁, it runs them on two threads even
-with `n_threads=1`. 3D/4D input is computed
-[from its critical cells](cli.md#computation-from-critical-cells) on
-`n_threads` workers: on 24 cores, `n_threads=0` computed 512³ volumes 6–7
-times faster than one thread. On the dedicated 1D/2D path, the workers run the
-grid scans and the edge sort; on 24 cores they shortened a 4096 × 4096 image by
-about a tenth. The reduction of every cell, used with
-`critical=False`, periodic axes and `representatives=True`, and the dual-grid
-`top_dim` shortcut ignore this setting. Results are
-independent of the worker
-count. When processing a batch, each active image needs its own grid and
-reduction state.
+| Computation | On `n_threads` workers | On one thread |
+| --- | --- | --- |
+| 1D and 2D input (not periodic 1D) | Grid scans and edge sort | Union-find sweeps; 2D H₀ and H₁ run on two threads even with `n_threads=1` |
+| 3D and 4D input, [from critical cells](cli.md#computation-from-critical-cells) | Scans, sorts and the matrix reduction | H₀ and top-dimension union-finds |
+| Reduction of every cell: `critical=False`, periodic 1D/3D/4D input, `representatives=True` in 3D/4D | — | All |
+| `top_dim=True` shortcut (every axis longer than 1) | — | All |
+
+| Input, 24 cores | Time with `n_threads=0`, relative to `n_threads=1` |
+| --- | --- |
+| 512³ volumes | 0.14–0.16 |
+| 4096 × 4096 image | about 0.9 |
+
+Each image processed at the same time needs its own grid and reduction state.
 
 ## Synthetic arrays
 

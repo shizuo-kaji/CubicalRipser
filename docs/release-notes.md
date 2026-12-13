@@ -3,16 +3,39 @@
 [Manual](README.md) · [Installation](installation.md)
 
 - **Unreleased**
-  - 3D and 4D input is computed from its critical cells, with the same output: pairs, values, locations and their order. One scan of the grid pairs most cells with a neighbor of equal birth, and only the remaining cells are sorted and reduced, on every worker. With the new default worker count, every 3D/4D input measured (192³ to 512³) took 2.1 to 33 times less time, with a half to a quarter of the peak memory: 512³ volumes took 3.1–3.9 s instead of 90–108 s on 24 cores, with a peak of 4.2 GB instead of 15–16 GB. On one thread, most inputs took 1.6 to 5.3 times less time, but some took longer: H₀ alone of uniform noise 1.4–1.5 times as long at 192³ and about twice as long at 80³ and 24⁴, and periodic patterns of a few values up to 3.1 times. `critical=False` (CLI `--no-critical`, or the environment variable `CRIPSER_CRITICAL=0`) selects the previous computation. `compute_ph_torch` accepts `n_threads` and `critical`. [Computation from critical cells](cli.md#computation-from-critical-cells)
-  - The default worker count is every core: `n_threads=0` (CLI `--threads 0`), limited by `CRIPSER_NUM_THREADS`; small inputs use fewer. Previously it was 1. When processing several inputs in parallel, pass `n_threads=1` (CLI `--threads 1`). [Parallelism](python-api.md#parallelism)
-  - Faster 1D and 2D computations with less memory: one scan of the image pairs most cells before anything is sorted, and only the remaining edges are sorted and swept. On one thread, a 4096 × 4096 Gaussian random field takes 0.6 s instead of 3.6 s, with a peak of 302 MiB instead of 3,071 MiB. A 4096 × 4096 image of uniform noise takes 1.9 s instead of 4.4 s, with a peak of 765 MiB instead of 3,071 MiB; most of that memory now holds its 5.2 million pairs. Pairs, values, locations and their order are unchanged.
-  - Unless `embedded`, `top_dim` or `representatives` is set, a 2D array in C order (NumPy’s default) is now copied into the computation in square tiles. Copying a 4096 × 4096 image takes 44 ms instead of 165 ms. Results are unchanged.
-  - An input with a NaN value raises a `ValueError` that gives its index, and both CLI programs exit with an error. Previously NaN gave wrong pairs on every path, such as NaN births and deaths or intervals that end before they begin, and some 3D/4D inputs kept computing while their memory grew without limit. Use `np.inf` to leave values out of the filtration, or `-np.inf` with `embedded=True`. [Missing values](concepts.md#missing-values)
-  - `representatives=True` no longer fails with “direct homology reduction did not reproduce a persistence interval” when an endpoint is zero with different signs in the two reductions, as with `embedded=True` and a threshold of 0, or for a 1D input embedded under the T-construction. [Representative cycles](cycles.md#compute-and-select-cycles)
-  - When a worker thread for the scans and sorts of the 1D/2D path or for the computation from critical cells cannot be started, the calling thread does its share of the work. Previously the program ended.
-  - Fix: 1D input with `embedded=True` (CLI `--embedded`) gave only `[0, -DBL_MAX, inf]`, whatever its values: the cells at `-DBL_MAX` were also added along a second axis, which 1D input does not have. It now gives the pairs of the negated values between two ends at `-DBL_MAX`, dual to those without `embedded` as for 2D–4D input. [Alexander duality](concepts.md#alexander-duality-and-embedding)
-  - A threshold of `-inf` gives no pairs, since nothing is born below it, also with `embedded=True` (CLI `--embedded`). Previously, the boundary that the embedding adds at `-DBL_MAX` still entered for 2D input: H₁ classes born at `-inf` and dying at `-DBL_MAX` were reported (4 for a 4 × 5 image under V, 12 under T), and `representatives=True` failed on them. With `top_dim=True`, `embedded=True` and exactly one axis that is not periodic, the class born at `-DBL_MAX` is no longer reported under a threshold of `-inf` or `-DBL_MAX`. Other thresholds give the same output as before.
-  - Fix: an array with a first axis of length 1 could be read in the wrong memory order, with wrong pairs or locations and no error. Examples are a one-channel image with its channel axis moved to the front (`np.moveaxis` of an `(H, W, 1)` array, or torch’s `permute(2, 0, 1)`) and a Fortran-ordered array with a new first axis (`np.asfortranarray(a)[None]`). The order is now read from the axes of length more than 1.
+  - 3D and 4D input is computed from its critical cells, on every core by default. Pairs, values, locations and their order are unchanged. `critical=False` (CLI `--no-critical`, or `CRIPSER_CRITICAL=0`) selects the previous computation. [Computation from critical cells](cli.md#computation-from-critical-cells)
+
+    | Input, 24 cores | Before | Now |
+    | --- | --- | --- |
+    | bonsai 128³ | 1.2 s | 0.12 s |
+    | bonsai 256³ | 10.4 s, 2.0 GB | 0.56–0.70 s, 0.57 GB |
+    | 512³ volumes | 90–108 s, 15–16 GB | 3.2–3.9 s, 4.2 GB |
+
+    Every 3D/4D input measured (128³–512³) took 2.1–33 times less time and a half to a quarter of the memory. On one thread most inputs are also faster, but some are slower:
+
+    | Input, one thread | Before | Now |
+    | --- | --- | --- |
+    | 512³ volumes | 90–108 s | 20–25 s |
+    | H₀ of uniform noise, 80³ | 72–84 ms | 140–167 ms |
+    | H₀ of uniform noise, 192³ | 2.1 s | 3.0–3.2 s |
+    | Repeating pattern of four values, 192³, V | 3.0 s | 7.8 s |
+    | Same pattern, H₀ only, T | 1.2 s | 3.6 s |
+  - The default worker count is every core (`n_threads=0`, CLI `--threads 0`; `CRIPSER_NUM_THREADS` limits it). Previously it was 1. Pass `n_threads=1` when processing several inputs in parallel. `compute_ph_torch` accepts `n_threads` and `critical`. [Parallelism](python-api.md#parallelism)
+  - 1D and 2D input is faster and uses less memory: one scan pairs most cells before anything is sorted. Results are unchanged.
+
+    | 4096 × 4096, one thread | Before | Now |
+    | --- | --- | --- |
+    | Gaussian random field | 3.6 s, 3,071 MiB | 0.6 s, 302 MiB |
+    | Uniform noise | 4.4 s, 3,071 MiB | 1.9 s, 765 MiB |
+    | Copy of a C-ordered 2D input¹ | 165 ms | 45 ms |
+
+    ¹ Without `embedded`, `top_dim` or `representatives`.
+  - An input with a NaN value raises a `ValueError` that gives its index; the CLI programs exit with an error. Previously NaN gave wrong pairs, and some 3D/4D inputs ran until memory was exhausted. Use `np.inf` to leave values out (`-np.inf` with `embedded=True`). [Missing values](concepts.md#missing-values)
+  - When a worker thread for the 1D/2D scans and sorts or for the computation from critical cells cannot be started, the calling thread does its work. Previously the program ended.
+  - Fix: `representatives=True` failed with “direct homology reduction did not reproduce a persistence interval” when an endpoint was zero with different signs, as with `embedded=True` and a threshold of 0. [Representative cycles](cycles.md#compute-and-select-cycles)
+  - Fix: 1D input with `embedded=True` gave only `[0, -DBL_MAX, inf]`, whatever its values. It now gives the pairs dual to those without `embedded`. [Alexander duality](concepts.md#alexander-duality-and-embedding)
+  - Fix: a threshold of `-inf` gives no pairs, also with `embedded=True`. Previously 2D input reported H₁ classes born at `-inf`. With `top_dim=True`, `embedded=True` and exactly one axis that is not periodic, a class born at `-DBL_MAX` is no longer reported under a threshold of `-inf` or `-DBL_MAX`. Other thresholds give the same output as before.
+  - Fix: an array with a first axis of length 1 could be read in the wrong memory order, giving wrong pairs or locations without an error. Examples are a one-channel image with its channel axis moved to the front (`np.moveaxis`, torch’s `permute(2, 0, 1)`) and `np.asfortranarray(a)[None]`.
 - **v0.0.39**
   - Both CLI programs build on 64-bit Windows with native-size NPY dimensions. They read padded NumPy v1 and v2 headers correctly and report truncated NPY data before computing a diagram.
   - DICOM export rounds calibrated values to the nearest stored pixel and checks the reference image’s signed or unsigned range before writing a series. Each exported slice receives its own SOP Instance UID. [DICOM output](io.md#images-and-slice-stacks)

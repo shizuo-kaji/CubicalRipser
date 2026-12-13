@@ -93,29 +93,24 @@ def compute_ph(
       representatives. Each generator is matched to a row by dimension, birth
       and death (``-0.0`` and ``0.0`` alike). This option is incompatible with
       ``top_dim=True``.
-    - n_threads: workers for grid scans and sorts on the specialized 1D/2D
-      path, and for the computation of 3D/4D input from its critical cells.
-      ``0`` (default) selects hardware concurrency, overridable with
-      ``CRIPSER_NUM_THREADS``; small inputs use fewer workers. ``1`` runs
-      those phases sequentially, as when processing several inputs in
-      parallel. The 2D path can
-      compute H0 and H1 concurrently even with ``n_threads=1``. The
-      computation selected by ``critical=False`` ignores this setting.
+    - n_threads: worker count. ``0`` (default) uses every core (limited by
+      ``CRIPSER_NUM_THREADS``, read once per process; small inputs use
+      fewer); a positive count is an upper bound, and ``1``, one thread, is
+      the choice when several inputs are processed in parallel. The 2D path
+      computes H0 and H1 on two threads even with ``1``.
     - threshold: compute only the subcomplex of cells whose filtration value is
       below ``threshold``, as the CLI ``--threshold`` does. Classes born below
       it are reported; those still alive at it have death ``threshold`` and
       no destroyer. ``None`` (default) or ``inf`` means no threshold.
     - inf_cutoff: convert deaths at or above half of DBL_MAX to np.inf (default True)
     - critical: if ``True`` (default), compute 3D/4D input from its critical
-      cells, the cells in no apparent pair, on ``n_threads`` workers. If
-      ``False``, reduce every cell on one thread, as earlier versions did
-      (CLI ``--no-critical``). The output is the same. Input with periodic
-      axes and ``representatives=True`` reduce every cell either way; 1D/2D
-      input takes its own path, and so does ``top_dim=True`` when every axis
-      has length more than 1. The environment variable
-      ``CRIPSER_CRITICAL``, when set to ``1`` or ``0``, overrides this
-      argument; it is read once per process, so set it before the first
-      computation.
+      cells; if ``False``, reduce every cell on one thread, as earlier
+      versions did (CLI ``--no-critical``). The output is the same. For
+      3D/4D input, periodic axes and ``representatives=True`` reduce every
+      cell either way; ``top_dim=True`` takes its own shortcut either way
+      when every axis has length more than 1. The environment variable
+      ``CRIPSER_CRITICAL`` (``1`` or ``0``), read once per process, overrides
+      this argument.
 
     Returns
     - Normally, an np.ndarray of shape (n, 9) (or (n,11) in 4D case):

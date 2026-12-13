@@ -29,12 +29,11 @@ also changes boundary treatment for Alexander duality.
 
 ### Missing values
 
-A NaN value cannot be placed in the order of a filtration, so an input with a
-NaN value is an error: `compute_ph` raises `ValueError`, and the CLI programs
-exit with status 1. The message gives the NaN's index. To leave values out of
-the filtration, such as missing ones, replace them with `np.inf`, which never
-enters because cells at or above the threshold never enter. With
-`embedded=True`, which negates the values, use `-np.inf`.
+NaN has no place in the order of a filtration, so an input with a NaN value
+is an error (`ValueError` in Python, exit status 1 for the CLI) whose message
+gives its index. To leave values out, such as missing ones, set them to
+`np.inf`, which never enters; with `embedded=True`, which negates the values,
+use `-np.inf`.
 
 ```python
 missing = np.isnan(image)
@@ -42,8 +41,8 @@ ph = cripser.compute_ph(np.where(missing, np.inf, image), maxdim=1)
 ```
 
 Under the V-construction, no cell containing such a vertex enters. Under the
-T-construction, the top-dimensional cell itself is left out, but its faces can
-still enter with neighboring top-dimensional cells.
+T-construction, the top-dimensional cell is left out, but its faces can still
+enter with neighboring top-dimensional cells.
 
 ## V and T constructions
 
@@ -73,23 +72,20 @@ They are not identical tables. `--embedded` converts the input `I` to
 of permanent cycles. For corresponding **finite** intervals in an ambient
 dimension `d`, the duality reverses dimensions `k ↔ d - 1 - k` and endpoints
 `(birth, death) ↔ (-death, -birth)`. Essential classes need separate treatment.
-In the computation, the negated values are surrounded by cells at `-DBL_MAX`,
-which enter first: at both ends of 1D input, and around 2D–4D input along x,
-y and every other axis of length more than 1, except
-[periodic](#periodic-boundaries) axes.
+The embedding surrounds the negated values with cells at `-DBL_MAX`, which
+enter first: at both ends of 1D input, and along x, y and every other axis of
+length more than 1 of 2D–4D input, except [periodic](#periodic-boundaries)
+axes.
 The reverse V/T correspondence is tested in
 [`test_alexander.py`](../tests/test_alexander.py).
 
-The ambient dimension `d` is the number of input axes, so for 1D input H₀
-corresponds to H₀. The two ends of a 1D input are components born at
-`-DBL_MAX`: one never dies, and the other dies at `-min(I)`, when the last
-value enters. This class is the counterpart of the input's class that never
-dies, so every H₀ interval of one construction, `(min(I), inf)` included, is
-an interval `(-death, -birth)` of the other construction embedded. For 1D
-input, the two constructions give the same pairs. A periodic 1D input has no
-ends: embedded, it is the negated input on the circle. To embed a 1D signal as
-a strip in the plane instead, pass it as a 2D array of shape `(n, 1)`; H₀ then
-corresponds to H₁.
+For 1D input, `d` is 1, so H₀ corresponds to H₀. The two added ends are
+components born at `-DBL_MAX`: one never dies, and the other dies at
+`-min(I)`, as the counterpart of the input's class that never dies. So every
+H₀ interval, `(min(I), inf)` included, has its `(-death, -birth)` in the
+embedded computation, and the two constructions give the same pairs. A
+periodic 1D input has no ends. To embed a 1D signal as a strip in the plane,
+pass shape `(n, 1)`; H₀ then corresponds to H₁.
 
 For the mathematical construction, see
 [Duality in Persistent Homology of Images](https://arxiv.org/abs/2005.04597)
@@ -169,13 +165,16 @@ computes H₁ by the same duality; it takes about 10% longer than without
 periodic axes. 1D input with a periodic axis is computed by the general
 algorithm used for 3D and 4D input, which limits each axis to 32760. In 3D and
 4D, essential classes in dimension 1 and above lengthen the cohomology
-reduction: for a 100³ random volume with every axis periodic, the computation
-takes about 1.7 times as long as reducing every cell without periodic axes, and
-for a 28⁴ random array about 6.5 times as long, with 4.4 times the memory.
-Periodic axes also leave out the faster
-[computation from critical cells](cli.md#computation-from-critical-cells),
-which input without them takes by default. `top_dim=True` is not affected by
-this.
+reduction, and periodic axes rule out the faster
+[computation from critical cells](cli.md#computation-from-critical-cells).
+Compared with reducing every cell without periodic axes:
+
+| Random input, every axis periodic | Time | Memory |
+| --- | --- | --- |
+| 100³ | 1.7× | — |
+| 28⁴ | 6.5× | 4.4× |
+
+`top_dim=True` is not affected by this.
 
 ## Creator and destroyer cells
 

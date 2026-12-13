@@ -40,8 +40,8 @@ C++ CLI. Input file extensions select the loader; see [formats](io.md#cli-input-
 | `--embedded`, `-e` | Use the [Alexander-dual embedded convention](concepts.md#alexander-duality-and-embedding). |
 | `--top_dim` | Use the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
 | `--periodic` | Identify the two ends of every axis: compute on a torus; see [periodic boundaries](concepts.md#periodic-boundaries). Selected axes only are available in Python. |
-| `--threads n` | Worker count for scans and sorting on the dedicated 1D/2D path, and for 3D/4D input without periodic axes. The default, 0, selects the count automatically; 1 runs on one thread. |
-| `--no-critical` | Compute 3D/4D input by reducing every cell, on one thread, instead of [from its critical cells](#computation-from-critical-cells) (the default, `--critical`). The output does not change. |
+| `--threads n` | Worker count. 0 (default) uses every core, 1 one thread. See [computation from critical cells](#computation-from-critical-cells). |
+| `--no-critical` | Reduce every cell of 3D/4D input on one thread, as earlier versions did, instead of computing [from its critical cells](#computation-from-critical-cells) (the default, `--critical`). The output is the same. |
 | `--verbose`, `-v` | Additional computation details. |
 
 Advanced reduction settings (the cache settings apply only where every cell is
@@ -56,9 +56,8 @@ reduced: with `--no-critical` or `--periodic`):
 The dimension, cache settings and thread count take whole numbers.
 For example, `--maxdim 0.9` and `--maxdim 1oops` both produce an error.
 The threshold also accepts floating-point values such as `1.5e2` and `inf`.
-Neither the threshold nor any input value may be NaN: the programs exit with
-an error instead, which gives the index of a NaN value. See
-[missing values](concepts.md#missing-values).
+Neither the threshold nor an input value may be NaN; the error gives the
+index of a NaN value. See [missing values](concepts.md#missing-values).
 
 Measure workload-specific time and memory before changing advanced settings.
 `--threads 0` respects `CRIPSER_NUM_THREADS`. When the dedicated 2D path
@@ -67,31 +66,26 @@ See the [Python API](python-api.md#parallelism).
 
 ## Computation from critical cells
 
-3D and 4D input is computed from its critical cells by default (`--critical`).
-`--no-critical` selects the reduction of every cell that earlier versions
-used. Both write the same pairs, with the same values and locations and in
-the same order, for both constructions and any thread count.
+By default, 3D and 4D input is computed from its critical cells. Most cells
+pair with a neighbor of equal birth; these pairs have zero persistence and
+never reach the output. One parallel scan finds them, and only the remaining
+critical cells are sorted. H₀ and the top dimension come from union-find, the
+dimensions in between from a matrix reduction shared by all workers. The
+output is the same as reducing every cell: the same pairs, values, locations
+and order, for both constructions and any thread count.
 
-Most cells of an image are paired with a neighbor of equal birth that the
-values around them decide alone. One scan on `--threads` workers finds these
-pairs, which have zero persistence and never reach the output. Only the
-remaining critical cells are listed and sorted. H₀ and the top dimension then
-come from union-find, and the dimensions in between from a matrix reduction
-that all workers share.
+| Setting | Effect |
+| --- | --- |
+| `--threads n`, Python `n_threads` | Worker count: 0 (default) uses every core, 1 one thread. |
+| `--no-critical`, Python `critical=False` | Reduce every cell, on one thread. |
+| `CRIPSER_CRITICAL=1` or `0` | Overrides the flag and the keyword, in both programs and in Python. |
+| `CRIPSER_NUM_THREADS=n` | Limits the worker count of `--threads 0`. |
 
-`--threads` gives the worker count: every core by default (`--threads 0`), and
-one with `--threads 1`. Every cell is reduced, on one thread, with `--no-critical`, and in any
-case with `--periodic`, when the padded grid has 2³² or more points, and when
-one dimension has 2³¹ or more critical cells; `--cache_size` and
-`--min_recursion_to_cache` apply only there. 1D and 2D input take their own
-path, and so does `--top_dim` when every axis has length more than 1. In
-Python, `critical=False` selects the reduction of every cell, and `n_threads`
-gives the worker count. The environment variable `CRIPSER_CRITICAL` overrides
-`--critical`, `--no-critical` and `critical`, for both programs and the Python
-functions: `1` selects the computation from critical cells, and `0` the
-reduction of every cell. It is read once per process, the first time it is
-needed, as is `CRIPSER_NUM_THREADS`; in Python, set them before the first
-computation.
+Every cell is reduced anyway with `--periodic`, when the padded grid has
+2³² − 1 points or more, and when one dimension has 2³¹ critical cells or more. 1D and
+2D input have their own paths, and `--top_dim` its shortcut unless an axis
+has length 1. The environment variables are read once per process, the first
+time they are needed; in Python, set them before the first computation.
 
 ## Output files
 
