@@ -68,9 +68,9 @@ bool wants_critical_cells(const Config &config) {
   return env < 0 ? config.critical_cells : env != 0;
 }
 
-// Experimental: the computation that lists only the cells in no apparent
-// pair.  False, with nothing appended to `pairs`, when it is not requested
-// or leaves the input to the default computation.
+// The computation that lists only the cells in no apparent pair (the
+// default).  False, with nothing appended to `pairs`, when it is not
+// requested or leaves the input to the reduction of every cell.
 bool critical_cells(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
                     const Config &config, StageTimer &timer) {
   if (!wants_critical_cells(config) || !CriticalPairs::supports(dcg))

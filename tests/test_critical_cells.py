@@ -1,5 +1,6 @@
-"""--critical and critical=True must give what the default computation gives,
-on any thread count."""
+"""The computation from critical cells (the default, --critical, critical=True)
+must give what the reduction of every cell (--no-critical, critical=False)
+gives, on any thread count."""
 
 import numpy as np
 import pytest
@@ -12,9 +13,13 @@ from cripser import datasets
 MARKER = "ends of the critical edges"
 
 
+# The reference: the reduction of every cell.
+REFERENCE = "--no-critical"
+
+
 @pytest.fixture(autouse=True)
 def flag_selects_the_computation(monkeypatch):
-    # The variable would override --critical in both runs of a comparison.
+    # The variable would override the flags in both runs of a comparison.
     monkeypatch.delenv("CRIPSER_CRITICAL", raising=False)
 
 
@@ -43,7 +48,7 @@ VOLUMES = {
 @pytest.mark.parametrize("name", sorted(VOLUMES))
 def test_critical_matches_default(run_cli, filtration, name):
     arr = VOLUMES[name]()
-    expected = run_cli(arr, filtration)
+    expected = run_cli(arr, filtration, REFERENCE)
     assert len(expected) > 0
     for threads in ("1", "3", "0"):
         got = run_cli(arr, filtration, "--critical", "--threads", threads)
@@ -58,7 +63,7 @@ def test_critical_matches_default(run_cli, filtration, name):
 ], ids=" ".join)
 def test_critical_matches_default_with_options(run_cli, filtration, name, options):
     arr = VOLUMES[name]()
-    expected = run_cli(arr, filtration, *options)
+    expected = run_cli(arr, filtration, REFERENCE, *options)
     assert len(expected) > 0
     got = run_cli(arr, filtration, *options, "--critical", "--threads", "3")
     np.testing.assert_array_equal(got, expected)
@@ -73,7 +78,7 @@ def test_critical_matches_default_with_options(run_cli, filtration, name, option
 ], ids=["noise", "checkerboard4d"])
 def test_critical_with_long_lists(run_cli, filtration, volume, options):
     arr = volume()
-    expected = run_cli(arr, filtration, *options)
+    expected = run_cli(arr, filtration, REFERENCE, *options)
     for threads in ("3", "0"):
         got = run_cli(arr, filtration, *options, "--critical", "--threads", threads)
         np.testing.assert_array_equal(got, expected)
@@ -86,7 +91,7 @@ def test_critical_with_columns_cut_short(run_cli, monkeypatch, filtration, name,
     # A small budget leaves thousands of columns with rows that the reduction,
     # here on several threads, has to look at itself.
     arr = VOLUMES[name]()
-    expected = run_cli(arr, filtration)
+    expected = run_cli(arr, filtration, REFERENCE)
     monkeypatch.setenv("CRIPSER_EXPAND", budget)
     for threads in ("1", "0"):
         got = run_cli(arr, filtration, "--critical", "--threads", threads)
@@ -103,7 +108,7 @@ def test_critical_with_columns_cut_short(run_cli, monkeypatch, filtration, name,
     (np.arange(64.0).reshape(4, 4, 4) % 3, ["--embedded"]),
 ], ids=["point", "constant", "constant4d", "empty", "line", "embedded"])
 def test_critical_on_small_input(run_cli, filtration, arr, options):
-    expected = run_cli(arr, filtration, *options)
+    expected = run_cli(arr, filtration, REFERENCE, *options)
     for threads in ("1", "0"):
         got = run_cli(arr, filtration, *options, "--critical", "--threads", threads)
         np.testing.assert_array_equal(got, expected)
@@ -117,17 +122,19 @@ def test_critical_selection(run_cli_process, monkeypatch):
         result.check_returncode()
         return MARKER in result.stdout
 
+    assert critical()  # the default
     assert critical("--critical")
-    assert not critical()
+    assert not critical("--no-critical")
+    assert critical("--no-critical", "--critical")  # the last flag decides
     for value in ("1", "yes", " TRUE ", "on"):
         monkeypatch.setenv("CRIPSER_CRITICAL", value)
-        assert critical(), value
+        assert critical("--no-critical"), value
     for value in ("0", "no", "False", "off"):
         monkeypatch.setenv("CRIPSER_CRITICAL", value)
-        assert not critical("--critical"), value
-    for value in ("", "maybe"):  # not understood: the flag decides
+        assert not critical() and not critical("--critical"), value
+    for value in ("", "maybe"):  # not understood: the flags decide
         monkeypatch.setenv("CRIPSER_CRITICAL", value)
-        assert critical("--critical") and not critical(), value
+        assert critical() and not critical("--no-critical"), value
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
@@ -137,29 +144,31 @@ def test_critical_leaves_input_to_default(run_cli, run_cli_process, filtration):
         result.check_returncode()
         assert MARKER not in result.stdout
         np.testing.assert_array_equal(run_cli(arr, filtration, "--critical", *options),
-                                      run_cli(arr, filtration, *options))
+                                      run_cli(arr, filtration, REFERENCE, *options))
 
     # 2D input and periodic axes.
     check(datasets.uniform_noise((20, 21), seed=12))
     check(datasets.uniform_noise((9, 10, 11), seed=13), "--periodic")
 
 
-# critical=True selects the same computation from Python, on n_threads workers.
+# critical=True (the default) selects the same computation from Python, on
+# n_threads workers.
 @pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("name", ["levels", "smooth", "fortran", "levels4d"])
 def test_critical_keyword_matches_default(filtration, name):
     arr = VOLUMES[name]()
-    expected = cripser.compute_ph(arr, filtration=filtration)
+    expected = cripser.compute_ph(arr, filtration=filtration, critical=False)
+    assert np.array_equal(cripser.compute_ph(arr, filtration=filtration), expected)
     for n_threads in (1, 3, 0):
         got = cripser.compute_ph(arr, filtration=filtration, critical=True,
                                  n_threads=n_threads)
         np.testing.assert_array_equal(got, expected, err_msg=f"n_threads={n_threads}")
     raw = cripser.computePH_T if filtration == "T" else cripser.computePH
-    np.testing.assert_array_equal(raw(arr, critical=True, n_threads=0), raw(arr))
+    np.testing.assert_array_equal(raw(arr, n_threads=0), raw(arr, critical=False))
 
 
-# With the options the computation handles, and with those that leave the
-# input to the default computation (top_dim, periodic, representatives).
+# With the options the computation handles, and with those that take other
+# paths (top_dim, periodic, representatives).
 @pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("options", [
     {"maxdim": 0}, {"maxdim": 1}, {"embedded": True}, {"threshold": 1.0},
@@ -167,7 +176,7 @@ def test_critical_keyword_matches_default(filtration, name):
 ], ids=lambda o: ",".join(f"{k}={v}" for k, v in o.items()))
 def test_critical_keyword_with_options(filtration, options):
     arr = VOLUMES["levels"]()
-    expected = cripser.compute_ph(arr, filtration=filtration, **options)
+    expected = cripser.compute_ph(arr, filtration=filtration, critical=False, **options)
     got = cripser.compute_ph(arr, filtration=filtration, critical=True, n_threads=3,
                              **options)
     if options.get("representatives"):
@@ -182,7 +191,7 @@ def test_critical_keyword_in_torch(filtration):
     torch = pytest.importorskip("torch")
     arr = VOLUMES["smooth"]()
     tables, gradients = [], []
-    for options in ({}, {"critical": True, "n_threads": 0}):
+    for options in ({"critical": False}, {"n_threads": 0}):
         x = torch.tensor(arr, requires_grad=True)
         ph = cripser.compute_ph_torch(x, filtration=filtration, **options)
         cripser.finite_lifetimes(ph).sum().backward()

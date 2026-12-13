@@ -111,14 +111,14 @@ def compute_ph_torch(
     embedded: bool = False,
     location: str = "yes",
     periodic: bool | Sequence[bool] = False,
-    n_threads: int = 1,
-    critical: bool = False,
+    n_threads: int = 0,
+    critical: bool = True,
 ) -> torch.Tensor:
     """Compute PH using CubicalRipser and expose a differentiable torch output.
 
     ``periodic`` computes on a torus along all (``True``) or the selected axes,
-    and ``n_threads`` and ``critical`` choose the workers and the experimental
-    computation from critical cells, as in :func:`cripser.compute_ph`.
+    and ``n_threads`` and ``critical`` choose the workers and the computation
+    of 3D/4D input, as in :func:`cripser.compute_ph`.
 
     Notes
     - Forward uses the CPU NumPy backend internally.

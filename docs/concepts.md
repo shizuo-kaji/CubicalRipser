@@ -109,7 +109,8 @@ constructions and with or without `embedded`; `maxdim` is ignored.
 By Alexander duality, the top-dimensional classes of one construction
 correspond to the H₀ classes of the other construction with the embedding
 flipped, with `(birth, death)` mapped to `(-death, -birth)`. These are computed
-by union-find, which takes less time and memory than the ordinary computation.
+by union-find, which takes less time and memory than reducing every cell; the
+default computation of 3D/4D input from its critical cells can take less.
 An input with an axis of length 1 is computed in full and the top dimension
 kept. With [periodic boundaries](#periodic-boundaries), the same union-find
 computes the top dimension by the duality of the torus.
@@ -169,9 +170,12 @@ periodic axes. 1D input with a periodic axis is computed by the general
 algorithm used for 3D and 4D input, which limits each axis to 32760. In 3D and
 4D, essential classes in dimension 1 and above lengthen the cohomology
 reduction: for a 100³ random volume with every axis periodic, the computation
-takes about 1.7 times as long as without periodic axes, and for a 28⁴ random
-array about 6.5 times as long, with 4.4 times the memory. `top_dim=True` is
-not affected by this.
+takes about 1.7 times as long as reducing every cell without periodic axes, and
+for a 28⁴ random array about 6.5 times as long, with 4.4 times the memory.
+Periodic axes also leave out the faster
+[computation from critical cells](cli.md#computation-from-critical-cells),
+which input without them takes by default. `top_dim=True` is not affected by
+this.
 
 ## Creator and destroyer cells
 

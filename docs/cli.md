@@ -40,11 +40,12 @@ C++ CLI. Input file extensions select the loader; see [formats](io.md#cli-input-
 | `--embedded`, `-e` | Use the [Alexander-dual embedded convention](concepts.md#alexander-duality-and-embedding). |
 | `--top_dim` | Use the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
 | `--periodic` | Identify the two ends of every axis: compute on a torus; see [periodic boundaries](concepts.md#periodic-boundaries). Selected axes only are available in Python. |
-| `--threads n` | Worker count for scans and sorting on the dedicated 1D/2D path, and for `--critical`. The default is 1, and 0 selects the count automatically. |
-| `--critical` | Experimental: compute 3D/4D input [from its critical cells](#computation-from-critical-cells), on `--threads` workers. The output does not change. |
+| `--threads n` | Worker count for scans and sorting on the dedicated 1D/2D path, and for 3D/4D input without periodic axes. The default, 0, selects the count automatically; 1 runs on one thread. |
+| `--no-critical` | Compute 3D/4D input by reducing every cell, on one thread, instead of [from its critical cells](#computation-from-critical-cells) (the default, `--critical`). The output does not change. |
 | `--verbose`, `-v` | Additional computation details. |
 
-Advanced reduction settings:
+Advanced reduction settings (the cache settings apply only where every cell is
+reduced: with `--no-critical` or `--periodic`):
 
 | Option | Meaning / default |
 | --- | --- |
@@ -66,9 +67,10 @@ See the [Python API](python-api.md#parallelism).
 
 ## Computation from critical cells
 
-`--critical` selects an experimental computation for 3D and 4D input. It
-writes the same pairs as the default computation, with the same values and
-locations and in the same order, for both constructions and any thread count.
+3D and 4D input is computed from its critical cells by default (`--critical`).
+`--no-critical` selects the reduction of every cell that earlier versions
+used. Both write the same pairs, with the same values and locations and in
+the same order, for both constructions and any thread count.
 
 Most cells of an image are paired with a neighbor of equal birth that the
 values around them decide alone. One scan on `--threads` workers finds these
@@ -77,13 +79,16 @@ remaining critical cells are listed and sorted. H₀ and the top dimension then
 come from union-find, and the dimensions in between from a matrix reduction
 that all workers share.
 
-`--threads 1` runs it on one thread. `--cache_size` and
-`--min_recursion_to_cache` have no effect on it. The default computation is
-used instead with `--periodic`, for 1D and 2D input, and when the padded grid
-has 2³² or more points. In Python, `critical=True` selects it, and
-`n_threads` gives the worker count. Setting the environment variable
-`CRIPSER_CRITICAL` to `1` selects it for both programs and the Python
-functions alike; `0` forces the default computation.
+`--threads` gives the worker count: every core by default (`--threads 0`), and
+one with `--threads 1`. Every cell is reduced, on one thread, with `--no-critical`, and in any
+case with `--periodic`, when the padded grid has 2³² or more points, and when
+one dimension has 2³¹ or more critical cells; `--cache_size` and
+`--min_recursion_to_cache` apply only there. 1D and 2D input take their own
+path, and so does `--top_dim` when every axis has length more than 1. In
+Python, `critical=False` selects the reduction of every cell, and `n_threads`
+gives the worker count. The environment variable `CRIPSER_CRITICAL` overrides
+both, for both programs and the Python functions: `1` selects the computation
+from critical cells, and `0` the reduction of every cell.
 
 ## Output files
 

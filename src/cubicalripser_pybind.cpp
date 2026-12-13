@@ -287,9 +287,9 @@ NB_MODULE(_cripser, m) {
         m.def(name, function, doc,
               nb::arg("arr"), nb::arg("maxdim") = 3, nb::arg("top_dim") = false,
               nb::arg("embedded") = false, nb::arg("location") = "yes",
-              nb::arg("representatives") = false, nb::arg("n_threads") = 1,
+              nb::arg("representatives") = false, nb::arg("n_threads") = 0,
               nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false,
-              nb::arg("critical") = false);
+              nb::arg("critical") = true);
     };
     def_computePH("computePH", &computePH_construction<false>,
                   "Compute Persistent Homology (V-construction)");

@@ -62,11 +62,13 @@ void print_usage(const char* program) {
               << "  --threshold <t>, -t include cells with birth below <t>\n"
               << "  --maxdim <t>, -m    compute persistent homology up to dimension <t>\n"
               << "  --threads <n>       workers for scans and sorts on the 1D/2D fast path and\n"
-              << "                      for --critical (default 1; 0 = auto). 2D H0 and H1\n"
+              << "                      for 3D/4D input (default 0 = auto). 2D H0 and H1\n"
               << "                      run concurrently.\n"
-              << "  --critical          experimental: compute 3D/4D input from the cells in no\n"
-              << "                      apparent pair, on --threads workers; the cache\n"
-              << "                      settings are not used\n"
+              << "  --no-critical       compute 3D/4D input by the reduction of every cell, on\n"
+              << "                      one thread, instead of from the cells in no apparent\n"
+              << "                      pair (the default, --critical); the output is the same,\n"
+              << "                      and only this one (also used with --periodic) uses\n"
+              << "                      the cache settings\n"
               << "  --algorithm, -a     algorithm for the 0-dim persistent homology; only\n"
               << "                    link_find (union-find) is available\n"
               << "  --min_recursion_to_cache, -mc  minimum number of recursion for a reduced column to be cached\n"
@@ -167,6 +169,9 @@ struct CliOptions {
             }
             else if (arg == "--critical") {
                 config.critical_cells = true;
+            }
+            else if (arg == "--no-critical") {
+                config.critical_cells = false;
             }
             else if (arg == "--threads") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing threads value");

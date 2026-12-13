@@ -1,7 +1,7 @@
 /* critical_pairs.h
 
 Persistence of a 3D or 4D grid from the cells that apparent pairs leave
-unpaired (experimental; see critical_pairs.cpp).
+unpaired (see critical_pairs.cpp).
 
 This file is part of CubicalRipser
 Modified by Shizuo Kaji
@@ -35,8 +35,8 @@ public:
   ~CriticalPairs();
 
   // H_0.  Scans the grid for the dimensions up to config.maxdim.  False,
-  // with nothing appended, when the input is left to the default computation
-  // because one dimension has 2^31 or more critical cells.
+  // with nothing appended, when the input is left to the reduction of every
+  // cell because one dimension has 2^31 or more critical cells.
   bool dimension0();
   // H_dim, for dim = 1, 2, ... in turn up to config.maxdim.  The pairs are
   // appended in the order of joint_pairs.cpp and compute_pairs.cpp, whatever

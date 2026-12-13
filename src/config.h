@@ -21,16 +21,18 @@ struct Config {
 	bool representatives = false; // direct homology reduction is requested by the Python API
 	// Workers for the grid scans and the edge sort of the 1D/2D path
 	// (ph_2d.cpp) and for the computation from critical cells
-	// (critical_pairs.cpp); the other paths do not read it.  1 = none
-	// (default; for maxdim >= 1, 2D input still has H_0 and H_1 computed on
-	// two threads).  0 = auto (hardware concurrency, or CRIPSER_NUM_THREADS).
-	int num_threads = 1;
-	// Experimental: compute 3D/4D input without periodic axes from the cells
-	// that apparent pairs leave unpaired (critical_pairs.cpp), on num_threads
-	// workers; min_recursion_to_cache and cache_size are not read there.  The
+	// (critical_pairs.cpp); the other paths do not read it.  0 = auto
+	// (default: hardware concurrency, or CRIPSER_NUM_THREADS; small inputs
+	// use fewer).  1 = none (for maxdim >= 1, 2D input still has H_0 and H_1
+	// computed on two threads).
+	int num_threads = 0;
+	// Compute 3D/4D input without periodic axes from the cells that apparent
+	// pairs leave unpaired (critical_pairs.cpp), on num_threads workers, with
+	// the output of the reduction in compute_pairs.cpp, which false selects;
+	// min_recursion_to_cache and cache_size are read only by that one.  The
 	// CRIPSER_CRITICAL environment variable (1, true, yes or on; 0, false, no
 	// or off) overrides it.
-	bool critical_cells = false;
+	bool critical_cells = true;
 };
 
 #endif

@@ -1,7 +1,7 @@
 /* critical_pairs.cpp
 
 Persistence of a 3D or 4D grid from the cells that apparent pairs leave
-unpaired (experimental).
+unpaired.
 
 The cells of one dimension are ordered by birth and, at equal births, by
 decreasing packed index: this is the order of the cohomology reduction in
@@ -906,7 +906,7 @@ struct CriticalPairs::Impl {
 };
 
 // Marks the apparent pairs, sets the starting parents and lists the critical
-// cells.  False when the input is left to the default computation.
+// cells.  False when the input is left to the reduction of every cell.
 template <bool T> bool CriticalPairs::Impl::scan() {
   const Cells<T> cells(g, tb);
   Lap lap(config.verbose);
