@@ -54,6 +54,8 @@ Advanced reduction settings:
 The dimension, cache settings and thread count take whole numbers.
 For example, `--maxdim 0.9` and `--maxdim 1oops` both produce an error.
 The threshold also accepts floating-point values such as `1.5e2` and `inf`.
+Neither the threshold nor any input value may be NaN: the programs exit with
+an error instead.
 
 Measure workload-specific time and memory before changing advanced settings.
 `--threads 0` respects `CRIPSER_NUM_THREADS`. When the dedicated 2D path

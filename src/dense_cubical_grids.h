@@ -314,6 +314,14 @@ public:
 	}
 
 private:
+	// A NaN value is neither below nor above any other, so it has no place
+	// in the filtration: the copies below reject input with one, as a NaN
+	// threshold is rejected.  They test every value and throw after the
+	// loop, which keeps the loop free of branches.
+	[[noreturn]] static void reject_nan() {
+		throw std::invalid_argument("input values must not be NaN");
+	}
+
 	void fillValues(const double *arr, bool fortran_order) {
 		const bool embedded = config->embedded;
 		const double sgn = embedded ? -1 : 1;
@@ -332,16 +340,20 @@ private:
                        static_cast<size_t>(ay) * static_cast<size_t>(ox);
             };
 
+            bool nan = false;
             for (uint32_t y = 0; y < ay; ++y) {
                 for (uint32_t x = 0; x < ax; ++x) {
                     const size_t src_idx = fortran_order
                         ? arrIndexFortran2D(x, y)
                         : arrIndexC2D(x, y);
+                    const double v = arr[src_idx];
+                    nan |= v != v;
                     planar_fastpath_dense[
                         static_cast<size_t>(x) + static_cast<size_t>(ax) * y
-                    ] = std::min(sgn * arr[src_idx], threshold);
+                    ] = std::min(sgn * v, threshold);
                 }
             }
+            if (nan) reject_nan();
             return;
         }
 		// Padded copy: an outer layer at the threshold on every axis and, when
@@ -375,6 +387,7 @@ private:
 		};
 		// The loops visit `dense` in storage order (w fastest).
 		double *out = dense->data();
+		bool nan = false;
 		for (uint32_t x = 0; x < size[0]; ++x) {
 			const bool in_x = inside(0, x), out_x = on_outer(0, x);
 			for (uint32_t y = 0; y < size[1]; ++y) {
@@ -383,7 +396,9 @@ private:
 					const bool in_z = in_y && inside(2, z), out_z = out_y || on_outer(2, z);
 					for (uint32_t w = 0; w < size[3]; ++w) {
 						if (in_z && inside(3, w)) {
-							*out++ = std::min(sgn * arr[source_index(x - lo[0], y - lo[1], z - lo[2], w - lo[3])], threshold);
+							const double v = arr[source_index(x - lo[0], y - lo[1], z - lo[2], w - lo[3])];
+							nan |= v != v;
+							*out++ = std::min(sgn * v, threshold);
 						} else if (out_z || on_outer(3, w)) {
 							*out++ = threshold;
 						} else {
@@ -393,6 +408,7 @@ private:
 				}
 			}
 		}
+		if (nan) reject_nan();
 		// A periodic axis has no boundary: its two padding layers repeat the
 		// input's opposite ends, so a cell crossing an end takes its values
 		// from the other side.  Each axis is wrapped over the whole padded

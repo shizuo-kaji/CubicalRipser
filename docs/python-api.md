@@ -53,6 +53,10 @@ cripser.compute_ph(
 ### Input shape and memory layout
 
 - Each axis must be nonempty, and arrays must have 1–4 axes.
+- Values must not be NaN; input with a NaN raises `ValueError`. To keep
+  cells out of the filtration, give them `np.inf` instead, or a value at or
+  above `threshold`. With `embedded=True` the values are negated, so `np.inf`
+  enters first.
 - Both C- and Fortran-contiguous arrays are supported. Conversion of dtype or
   noncontiguous views may allocate a copy; account for this with large volumes.
 - For 3D/4D input, 2D input with `top_dim=True` or `representatives=True`, and

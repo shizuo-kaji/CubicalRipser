@@ -96,3 +96,47 @@ def test_maxdim_beyond_the_dimensions(compute_ph_raw, shape):
         np.testing.assert_array_equal(compute_ph_raw(arr, maxdim=maxdim), full)
     with pytest.raises(ValueError, match="maxdim must not be negative"):
         compute_ph_raw(arr, maxdim=-1)
+
+
+# A NaN value has no place in the filtration.  It used to give wrong pairs on
+# every path (intervals ending before they begin, classes missing), and the
+# 3D/4D reduction could run without end while its memory grew.  H_0 alone is
+# computed by union-find, which ends even with NaN, so these tests cannot run
+# away if the check is lost.
+NAN_SHAPES = [(7,), (5, 6), (4, 5, 3), (3, 4, 2, 3)]
+NAN_OPTIONS = [{}, {"embedded": True}, {"top_dim": True}, {"periodic": True},
+               {"representatives": True}, {"threshold": 0.5}]
+
+
+@pytest.mark.parametrize("shape", NAN_SHAPES)
+@pytest.mark.parametrize("options", NAN_OPTIONS)
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+@pytest.mark.parametrize("where", [0, -1])
+def test_nan_is_rejected(compute_ph_raw, shape, options, order, sign, where):
+    arr = np.asarray(np.random.default_rng(3).random(shape), order=order)
+    arr.flat[where] = np.copysign(np.nan, sign)  # NaN from 0/0 has its sign bit set
+    with pytest.raises(ValueError, match="input values must not be NaN"):
+        compute_ph_raw(arr, maxdim=0, **options)
+
+
+def test_nan_is_rejected_by_the_python_functions():
+    arr = np.zeros((3, 4, 5))
+    arr[1, 2, 3] = np.nan
+    for filtration in ("V", "T"):
+        with pytest.raises(ValueError, match="input values must not be NaN"):
+            cripser.compute_ph(arr, filtration=filtration, maxdim=0)
+    torch = pytest.importorskip("torch")
+    with pytest.raises(ValueError, match="input values must not be NaN"):
+        cripser.compute_ph_torch(torch.tensor(arr), maxdim=0)
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"], ["--periodic"]])
+@pytest.mark.parametrize("shape", [(5, 6), (4, 5, 3), (3, 4, 2, 3)])
+def test_nan_is_rejected_by_the_cli(run_cli_process, filtration, options, shape):
+    arr = np.random.default_rng(4).random(shape)
+    arr.flat[arr.size // 2] = np.nan
+    result = run_cli_process(arr, filtration, "--maxdim", "0", *options)
+    assert result.returncode == 1
+    assert "input values must not be NaN" in result.stderr
