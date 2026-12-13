@@ -2,6 +2,8 @@
 
 [Manual](README.md) · [Installation](installation.md)
 
+- **Unreleased**
+  - Faster 1D and 2D computations with less memory: one scan of the image pairs most cells before anything is sorted, and only the remaining edges are sorted and swept. On one thread, a 4096 × 4096 Gaussian random field takes 0.6 s instead of 3.6 s, with a peak of 302 MiB instead of 3,071 MiB. A 4096 × 4096 image of uniform noise takes 1.9 s instead of 4.4 s, with a peak of 765 MiB instead of 3,071 MiB; most of that memory now holds its 5.2 million pairs. Pairs, values, locations and their order are unchanged.
 - **v0.0.39**
   - Both CLI programs build on 64-bit Windows with native-size NPY dimensions. They read padded NumPy v1 and v2 headers correctly and report truncated NPY data before computing a diagram.
   - DICOM export rounds calibrated values to the nearest stored pixel and checks the reference image’s signed or unsigned range before writing a series. Each exported slice receives its own SOP Instance UID. [DICOM output](io.md#images-and-slice-stacks)
