@@ -345,10 +345,11 @@ private:
             return;
         }
 		// Padded copy: an outer layer at the threshold on every axis and, when
-		// embedded, an inner layer at -DBL_MAX on x, y and the other axes of
-		// length > 1, except periodic axes.  Inputs with fewer than 4 axes have
-		// no w padding.  Values at or above the threshold become the threshold:
-		// cells never entering.
+		// embedded, an inner layer at -DBL_MAX on the input's axes among x and
+		// y (x alone for 1D input, embedded in the line) and on the other axes
+		// of length > 1, except periodic axes.  Inputs with fewer than 4 axes
+		// have no w padding.  Values at or above the threshold become the
+		// threshold: cells never entering.
 		const bool four_d = dim == 4;
 		const uint32_t n[4] = {ax, ay, az, aw};
 		uint32_t lo[4];   // index of the first input value on each axis
@@ -358,7 +359,8 @@ private:
 				lo[a] = 0;
 				size[a] = 1;
 			} else {
-				lo[a] = (embedded && !periodic(a) && (a < 2 || n[a] > 1)) ? 2 : 1;
+				const bool inner = (a < 2 && a < dim) || n[a] > 1;
+				lo[a] = (embedded && !periodic(a) && inner) ? 2 : 1;
 				size[a] = n[a] + 2 * lo[a];
 			}
 		}

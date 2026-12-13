@@ -115,3 +115,21 @@ def test_print_shows_the_output_table(tmp_path, run_cli_process, filtration, sha
         np.testing.assert_allclose([float(v) for v in values.split(",")], row[1:3], rtol=1e-5)
         assert [int(c) for c in birth_loc.split(",")] == list(row[3 : 3 + k])
         assert [int(c) for c in death_loc.split(",")] == list(row[3 + k : 3 + 2 * k])
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("periodic", [False, True])
+def test_embedded_1d_input(run_cli_process, tmp_path, filtration, periodic):
+    # The CLI embeds a 1D input in the line (or the circle), as Python does.
+    import cripser
+
+    arr = datasets.uniform_noise((20,), seed=6)
+    options = ["--embedded", "--maxdim", "1"] + (["--periodic"] if periodic else [])
+    run_cli_process(arr, filtration, *options, output_name="output.npy").check_returncode()
+    pairs = np.load(tmp_path / "output.npy", allow_pickle=False)
+    compute = cripser.computePH if filtration == "V" else cripser.computePH_T
+    expected = compute(arr, maxdim=1, embedded=True, periodic=periodic)
+    np.testing.assert_array_equal(pairs, expected)
+    # The two ends of the line are born at -DBL_MAX; the circle has none.
+    born_outside = np.sum(pairs[:, 1] == -np.finfo(np.float64).max)
+    assert born_outside == (0 if periodic else 2)

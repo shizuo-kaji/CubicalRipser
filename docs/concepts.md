@@ -58,6 +58,17 @@ dimension `d`, the duality reverses dimensions `k ↔ d - 1 - k` and endpoints
 The reverse V/T correspondence is tested in
 [`test_alexander.py`](../tests/test_alexander.py).
 
+The ambient dimension `d` is the number of input axes. A 1D input is embedded
+in the line, with `-DBL_MAX` at both ends, so H₀ corresponds to H₀. The two
+ends are components born at `-DBL_MAX`: one never dies, and the other dies at
+`-min(I)`, when the last value enters. This class is the counterpart of the
+input's class that never dies, so every H₀ interval of one construction,
+`(min(I), inf)` included, is an interval `(-death, -birth)` of the other
+construction embedded. For 1D input, the two constructions give the same
+pairs. A periodic 1D input has no ends: embedded, it is the negated input on
+the circle. To embed a 1D signal as a strip in the plane instead, pass it as a
+2D array of shape `(n, 1)`; H₀ then corresponds to H₁.
+
 For the mathematical construction, see
 [Duality in Persistent Homology of Images](https://arxiv.org/abs/2005.04597)
 by Adelie Garin et al.

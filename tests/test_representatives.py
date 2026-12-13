@@ -191,20 +191,14 @@ def test_representatives_reject_nan(compute_ph_raw, shape, order):
 
 
 # A 1D input has cells on y as well: a second row of vertices under the
-# T-construction, and the embedding's layers.  The reduction took faces along
-# x only, so the rows stayed apart and, embedded, it found more components
-# than the persistence computation.
+# T-construction.  The reduction took faces along x only, so the rows stayed
+# apart and it found more components than the persistence computation.
+# Embedded, the input is padded on x only, at both ends (or not at all on the
+# circle).
 @pytest.mark.parametrize("periodic", [False, True])
 @pytest.mark.parametrize("embedded", [False, True])
 @pytest.mark.parametrize("threshold", [None, -0.5, 0.5])
-def test_representatives_of_a_1d_input(request, compute_ph_raw, periodic, embedded, threshold):
-    if compute_ph_raw is cripser.computePH and embedded and periodic:
-        # The persistence computation keeps the embedding's two layers apart
-        # here, though the data joins them (the T-construction joins them).
-        request.applymarker(pytest.mark.xfail(
-            raises=RuntimeError, strict=True,
-            reason="H_0 of a periodic 1D input embedded under V ignores the y-edges",
-        ))
+def test_representatives_of_a_1d_input(compute_ph_raw, periodic, embedded, threshold):
     arr = np.random.default_rng(8).random(17)
     kwargs = {"maxdim": 1, "embedded": embedded, "periodic": periodic}
     if threshold is not None:

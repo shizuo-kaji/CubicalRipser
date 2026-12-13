@@ -64,7 +64,7 @@ compute_homology_representatives(DenseCubicalGrids *dcg,
   const double threshold = dcg->threshold;
   const bool four_d = dcg->dim == 4;
   // Cells can span more axes than the input has: a 1D input has a second row
-  // of vertices under the T-construction and layers on y when embedded.
+  // of vertices under the T-construction.
   const uint8_t grid_axes = four_d ? 4 : 3;
   const uint32_t axis_length[4] = {dcg->ax, dcg->ay, dcg->az, dcg->aw};
 

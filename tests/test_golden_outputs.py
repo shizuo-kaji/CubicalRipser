@@ -52,9 +52,9 @@ def _run(name, filtration, option):
 
 
 GOLDEN = {
-    "1d-T-embedded": "8f7858db3590804a",
+    "1d-T-embedded": "c2bd935aabd42b67",
     "1d-T-plain": "8bb2a7f5cb5d34b0",
-    "1d-V-embedded": "8f7858db3590804a",
+    "1d-V-embedded": "c2bd935aabd42b67",
     "1d-V-plain": "8bb2a7f5cb5d34b0",
     "2d-T-embedded": "011d0c04835f3e06",
     "2d-T-plain": "19bc567cb1cb06d7",
