@@ -4,6 +4,7 @@
 
 - **Unreleased**
   - Input with a NaN value raises `ValueError`, and both CLI programs exit with an error. Previously NaN gave wrong pairs on every path, such as intervals that end before they begin, and 3D/4D input could keep computing while its memory grew without limit. To keep cells out of the filtration, give them `np.inf` or a value at or above the threshold. [Input](python-api.md#input-shape-and-memory-layout)
+  - Fix: 1D input with `embedded=True` (CLI `--embedded`) gave only `[0, -DBL_MAX, inf]`, whatever its values: the cells at `-DBL_MAX` were also added along a second axis, which 1D input does not have. It now gives the pairs of the negated values between two ends at `-DBL_MAX`, dual to those without `embedded` as for 2D–4D input. [Alexander duality](concepts.md#alexander-duality-and-embedding)
 - **v0.0.39**
   - Both CLI programs build on 64-bit Windows with native-size NPY dimensions. They read padded NumPy v1 and v2 headers correctly and report truncated NPY data before computing a diagram.
   - DICOM export rounds calibrated values to the nearest stored pixel and checks the reference image’s signed or unsigned range before writing a series. Each exported slice receives its own SOP Instance UID. [DICOM output](io.md#images-and-slice-stacks)

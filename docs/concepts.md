@@ -55,6 +55,10 @@ They are not identical tables. `--embedded` converts the input `I` to
 of permanent cycles. For corresponding **finite** intervals in an ambient
 dimension `d`, the duality reverses dimensions `k ↔ d - 1 - k` and endpoints
 `(birth, death) ↔ (-death, -birth)`. Essential classes need separate treatment.
+In the computation, the negated values are surrounded by cells at `-DBL_MAX`,
+which enter first: at both ends of 1D input, and around 2D–4D input along x,
+y and every other axis of length more than 1, except
+[periodic](#periodic-boundaries) axes.
 The reverse V/T correspondence is tested in
 [`test_alexander.py`](../tests/test_alexander.py).
 

@@ -59,9 +59,10 @@ def test_locations_outside_the_input_are_minus_one(filtration, embedded, shape):
     assert np.all(info[essential, 3 + k : 3 + 2 * k] == -1)
     if embedded:
         # The essential class and the top-dimensional class created by the
-        # boundary padding (one class for 1D input) are born outside the input.
+        # boundary padding (for 1D input, the H0 class of the second end) are
+        # born outside the input.
         born_outside = np.all(info[:, 3 : 3 + k] == -1, axis=1)
-        assert born_outside.sum() == (1 if arr.ndim == 1 else 2)
+        assert born_outside.sum() == 2
         assert np.all(info[born_outside, 1] == -np.finfo(np.float64).max)
     else:
         assert np.all(info[:, 3 : 3 + k] >= 0)
