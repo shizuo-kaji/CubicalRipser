@@ -114,7 +114,8 @@ def compute_ph(
       input takes its own path, and so does ``top_dim=True`` when every axis
       has length more than 1. The environment variable
       ``CRIPSER_CRITICAL``, when set to ``1`` or ``0``, overrides this
-      argument.
+      argument; it is read once per process, so set it before the first
+      computation.
 
     Returns
     - Normally, an np.ndarray of shape (n, 9) (or (n,11) in 4D case):

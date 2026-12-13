@@ -2,6 +2,8 @@
 must give what the reduction of every cell (--no-critical, critical=False)
 gives, on any thread count."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -20,7 +22,16 @@ REFERENCE = "--no-critical"
 @pytest.fixture(autouse=True)
 def flag_selects_the_computation(monkeypatch):
     # The variable would override the flags in both runs of a comparison.
+    # Each CLI run is a new process, which reads it anew.
     monkeypatch.delenv("CRIPSER_CRITICAL", raising=False)
+
+
+# The extension reads the variable once per process, the first time it is
+# needed, so deleting it cannot undo it for the Python functions: with it set
+# at the start, both runs of a comparison would take the same computation.
+in_process = pytest.mark.skipif(
+    "CRIPSER_CRITICAL" in os.environ,
+    reason="CRIPSER_CRITICAL is set: the Python functions take one computation for both runs")
 
 
 def checkerboard4d():
@@ -153,6 +164,7 @@ def test_critical_leaves_input_to_default(run_cli, run_cli_process, filtration):
 
 # critical=True (the default) selects the same computation from Python, on
 # n_threads workers.
+@in_process
 @pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("name", ["levels", "smooth", "fortran", "levels4d"])
 def test_critical_keyword_matches_default(filtration, name):
@@ -169,6 +181,7 @@ def test_critical_keyword_matches_default(filtration, name):
 
 # With the options the computation handles, and with those that take other
 # paths (top_dim, periodic, representatives).
+@in_process
 @pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("options", [
     {"maxdim": 0}, {"maxdim": 1}, {"embedded": True}, {"threshold": 1.0},
@@ -186,6 +199,7 @@ def test_critical_keyword_with_options(filtration, options):
         np.testing.assert_array_equal(got, expected)
 
 
+@in_process
 @pytest.mark.parametrize("filtration", ["V", "T"])
 def test_critical_keyword_in_torch(filtration):
     torch = pytest.importorskip("torch")

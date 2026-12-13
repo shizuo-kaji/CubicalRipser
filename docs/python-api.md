@@ -137,7 +137,8 @@ with ThreadPoolExecutor(max_workers=4) as pool:
 ```
 
 `n_threads=0`, the default, uses the hardware thread count or the value of
-`CRIPSER_NUM_THREADS`; small inputs use fewer workers. A positive count sets
+`CRIPSER_NUM_THREADS`, which is read once per process, the first time it is
+needed; small inputs use fewer workers. A positive count sets
 an upper bound, and `n_threads=1` runs on one thread, as earlier versions did
 by default.
 

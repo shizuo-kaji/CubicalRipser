@@ -12,7 +12,9 @@
 | `.complex` | DIPHA image/cubical-complex binary. |
 
 An input with a NaN value is an error: the program reports the value's index
-and exits with status 1. See [missing values](concepts.md#missing-values).
+and exits with status 1. A Perseus `.txt` file cannot hold NaN: the reader
+stops at a `nan` value and reports fewer values than the header states. See
+[missing values](concepts.md#missing-values).
 
 For consistent axis interpretation between Python and the CLI, prefer `.npy`.
 Python `np.loadtxt(..., delimiter=",")` puts CSV rows on axis 0; the CLI CSV

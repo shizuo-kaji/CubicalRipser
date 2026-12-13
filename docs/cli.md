@@ -87,8 +87,11 @@ one dimension has 2³¹ or more critical cells; `--cache_size` and
 path, and so does `--top_dim` when every axis has length more than 1. In
 Python, `critical=False` selects the reduction of every cell, and `n_threads`
 gives the worker count. The environment variable `CRIPSER_CRITICAL` overrides
-both, for both programs and the Python functions: `1` selects the computation
-from critical cells, and `0` the reduction of every cell.
+`--critical`, `--no-critical` and `critical`, for both programs and the Python
+functions: `1` selects the computation from critical cells, and `0` the
+reduction of every cell. It is read once per process, the first time it is
+needed, as is `CRIPSER_NUM_THREADS`; in Python, set them before the first
+computation.
 
 ## Output files
 
