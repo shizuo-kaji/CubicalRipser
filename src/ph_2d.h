@@ -19,7 +19,8 @@
 // DenseCubicalGrids.
 //
 // Preconditions: dcg->takes2dPath(); every value is at most the threshold,
-// and cells at the threshold never enter (gridFromArray clamps the input).
+// and cells at the threshold never enter (gridFromArray clamps the input and
+// the embedded frame).
 void compute_PH_2d(DenseCubicalGrids* dcg,
                    std::vector<WritePairs>& writepairs,
                    const Config& config);

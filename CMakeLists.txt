@@ -39,6 +39,7 @@ add_library(mylib STATIC
     src/compute_pairs.cpp
     src/coboundary_enumerator.cpp
     src/coboundary_enumerator_periodic.cpp
+    src/critical_pairs.cpp
     src/dense_cubical_grids.cpp
     src/joint_pairs.cpp
     src/persistence.cpp

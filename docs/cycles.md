@@ -15,6 +15,8 @@ two disjoint rings can both have the H₁ interval `[0, 1)`. Either ring's cycle
 can then accompany either row's creator and destroyer coordinates. To locate
 a particular ring among such ties, inspect the cells in the returned cycles.
 
+Endpoints match by value, so `-0.0` and `0.0` are the same endpoint.
+
 ```python
 import numpy as np
 import cripser

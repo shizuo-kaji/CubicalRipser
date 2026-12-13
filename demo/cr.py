@@ -29,7 +29,7 @@ except ImportError:
 num = lambda val: int(re.sub("\\D", "", val + "0"))
 
 def compute_diagram(image, *, filtration="V", maxdim=3, top_dim=False, embedded=False,
-                    software="cubicalripser"):
+                    software="cubicalripser", n_threads=0):
     if software == "gudhi":
         import gudhi
 
@@ -42,7 +42,7 @@ def compute_diagram(image, *, filtration="V", maxdim=3, top_dim=False, embedded=
                           dtype=float).reshape(-1, 3)
 
     compute = cripser.computePH if filtration == "V" else tcripser.computePH
-    return compute(image, maxdim=maxdim, top_dim=top_dim, embedded=embedded)
+    return compute(image, maxdim=maxdim, top_dim=top_dim, embedded=embedded, n_threads=n_threads)
 
 
 def comp_PH(fn, *, load_options=None, compute_options=None, show=False):
@@ -240,6 +240,8 @@ Examples:
     compute_options = dict(
         filtration=args.filtration, maxdim=args.maxdim, top_dim=args.top_dim,
         embedded=args.embedded, software=args.software,
+        # Worker processes in batch mode take one core each.
+        n_threads=1 if args.batch > 1 else 0,
     )
 
     # ====================

@@ -63,6 +63,9 @@ compute_homology_representatives(DenseCubicalGrids *dcg,
   const uint8_t max_cell_dim = static_cast<uint8_t>(max_homology_dim + 1U);
   const double threshold = dcg->threshold;
   const bool four_d = dcg->dim == 4;
+  // Cells can span more axes than the input has: a 1D input has a second row
+  // of vertices under the T-construction.
+  const uint8_t grid_axes = four_d ? 4 : 3;
   const uint32_t axis_length[4] = {dcg->ax, dcg->ay, dcg->az, dcg->aw};
 
   std::vector<Cell> cells;
@@ -112,7 +115,7 @@ compute_homology_representatives(DenseCubicalGrids *dcg,
     if (cell.dim > 0) {
       const uint8_t axes =
           cubical_cells::axes_of(four_d, cell.dim, cell.cube.m());
-      for (uint8_t axis = 0; axis < dcg->dim; ++axis) {
+      for (uint8_t axis = 0; axis < grid_axes; ++axis) {
         if ((axes & (1U << axis)) == 0U)
           continue;
 

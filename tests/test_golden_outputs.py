@@ -52,9 +52,9 @@ def _run(name, filtration, option):
 
 
 GOLDEN = {
-    "1d-T-embedded": "8f7858db3590804a",
+    "1d-T-embedded": "c2bd935aabd42b67",
     "1d-T-plain": "8bb2a7f5cb5d34b0",
-    "1d-V-embedded": "8f7858db3590804a",
+    "1d-V-embedded": "c2bd935aabd42b67",
     "1d-V-plain": "8bb2a7f5cb5d34b0",
     "2d-T-embedded": "011d0c04835f3e06",
     "2d-T-plain": "19bc567cb1cb06d7",
@@ -131,3 +131,25 @@ def test_signed_zero_radix_ties_preserve_pairs_and_coordinates(filtration):
     np.testing.assert_array_equal(pairs, expected)
     endpoints = pairs[:, 1:3]
     assert np.signbit(endpoints[endpoints == 0]).any()
+
+
+
+@pytest.mark.parametrize(
+    "image, destroyer",
+    [
+        # Without a threshold, the 2D path sorts the edges at DBL_MAX with the
+        # others, so this integer image sorts by radix and -0.0 comes before
+        # +0.0: the finite class dies at the -0.0 pixel (1, 1).
+        (np.array([[0.0, -1.0, np.inf], [-1.0, -0.0, -0.0]]), [1, 1]),
+        # 1D input leaves those edges out and sorts by counting, the two
+        # zeros tied: the class dies at the later zero, the -0.0 at 3.
+        (np.array([0.0, -1.0, 0.0, -0.0, -1.0, np.inf]), [3, 0]),
+    ],
+)
+def test_signed_zero_death_beside_an_infinite_pixel(image, destroyer):
+    for order in ("C", "F"):
+        pairs = cripser.computePH(np.asarray(image, order=order))
+        finite = pairs[pairs[:, 2] < 1e300]
+        assert finite.shape[0] == 1
+        assert finite[0, 2] == 0.0 and np.signbit(finite[0, 2])
+        np.testing.assert_array_equal(finite[0, 6:8], destroyer)

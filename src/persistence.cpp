@@ -3,18 +3,22 @@
 #include "persistence.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "compute_pairs.h"
+#include "critical_pairs.h"
 #include "cube.h"
 #include "dense_cubical_grids.h"
 #include "joint_pairs.h"
@@ -40,6 +44,49 @@ private:
   bool verbose_;
   std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
 };
+
+// Whether the computation from critical cells is requested.  The
+// CRIPSER_CRITICAL environment variable requests it when it is 1, true, yes
+// or on, and refuses it when it is 0, false, no or off; otherwise the config
+// decides.
+bool wants_critical_cells(const Config &config) {
+  static const int env = [] {
+    const char *raw = std::getenv("CRIPSER_CRITICAL");
+    if (raw == nullptr)
+      return -1;
+    std::string value;
+    for (const char *c = raw; *c != '\0'; ++c) {
+      if (!std::isspace(static_cast<unsigned char>(*c)))
+        value += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+    }
+    if (value == "1" || value == "true" || value == "yes" || value == "on")
+      return 1;
+    if (value == "0" || value == "false" || value == "no" || value == "off")
+      return 0;
+    return -1;
+  }();
+  return env < 0 ? config.critical_cells : env != 0;
+}
+
+// The computation that lists only the cells in no apparent pair (the
+// default).  False, with nothing appended to `pairs`, when it is not
+// requested or leaves the input to the reduction of every cell.
+bool critical_cells(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
+                    const Config &config, StageTimer &timer) {
+  if (!wants_critical_cells(config) || !CriticalPairs::supports(dcg))
+    return false;
+  static const char *const stage[] = {"", "Dimension 1", "Dimension 2",
+                                      "Dimension 3", "Dimension 4"};
+  CriticalPairs cp(dcg, pairs);
+  if (!cp.dimension0())
+    return false;
+  timer.report("Dimension 0");
+  for (uint8_t d = 1; d <= config.maxdim; ++d) {
+    cp.dimension(d);
+    timer.report(stage[d]);
+  }
+  return true;
+}
 
 // H_0 by union-find over the axis-aligned edges of a built grid.
 void union_find_h0(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
@@ -170,7 +217,7 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
     pairs.emplace_back(top, birth, config.threshold, b[0], b[1], b[2], b[3],
                        NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
   }
-  if (config.embedded && open_axes == 1) {
+  if (config.embedded && open_axes == 1 && -DBL_MAX < config.threshold) {
     pairs.emplace_back(top, -DBL_MAX, config.threshold, NO_VOXEL, NO_VOXEL,
                        NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL,
                        NO_VOXEL);
@@ -212,6 +259,8 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
     // 2-torus); 1D input with a periodic axis takes the general path.
     compute_PH_2d(&dcg, pairs, config);
     timer.report("Computation");
+  } else if (critical_cells(dcg, pairs, config, timer)) {
+    // Done: 3D/4D input, from the cells in no apparent pair.
   } else {
     // H_0 by union-find over the axis-aligned edges, then one cohomology
     // reduction per dimension.

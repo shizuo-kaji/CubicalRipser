@@ -61,11 +61,14 @@ void print_usage(const char* program) {
               << "  --verbose, -v       enable verbose output\n"
               << "  --threshold <t>, -t include cells with birth below <t>\n"
               << "  --maxdim <t>, -m    compute persistent homology up to dimension <t>\n"
-              << "  --threads <n>       workers for scans and sorts on the 1D/2D fast path\n"
-              << "                      (default 1; 0 = auto). 2D H0 and H1 run concurrently.\n"
+              << "  --threads <n>       worker count (default 0: every core; 1: one thread)\n"
+              << "  --no-critical       reduce every cell of 3D/4D input on one thread instead\n"
+              << "                      of computing from its critical cells (default\n"
+              << "                      --critical); same output\n"
               << "  --algorithm, -a     algorithm for the 0-dim persistent homology; only\n"
               << "                    link_find (union-find) is available\n"
               << "  --min_recursion_to_cache, -mc  minimum number of recursion for a reduced column to be cached\n"
+              << "                      (this and --cache_size: with --no-critical or --periodic only)\n"
               << "  --cache_size, -c    maximum number of reduced columns to be cached\n"
               << "  --output, -o        name of the output file\n"
               << "  --print, -p         print persistence pairs on console\n"
@@ -160,6 +163,12 @@ struct CliOptions {
             }
             else if (arg == "--top_dim") {
                 config.method = ALEXANDER;
+            }
+            else if (arg == "--critical") {
+                config.critical_cells = true;
+            }
+            else if (arg == "--no-critical") {
+                config.critical_cells = false;
             }
             else if (arg == "--threads") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing threads value");

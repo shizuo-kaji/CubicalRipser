@@ -11,6 +11,11 @@
 | `.txt` | Perseus-style dimension and shape header followed by scalar values. |
 | `.complex` | DIPHA image/cubical-complex binary. |
 
+An input with a NaN value is an error that reports the value's index (exit
+status 1). A Perseus `.txt` file cannot hold NaN: reading stops at it with
+"fewer values than the header states". See
+[missing values](concepts.md#missing-values).
+
 For consistent axis interpretation between Python and the CLI, prefer `.npy`.
 Python `np.loadtxt(..., delimiter=",")` puts CSV rows on axis 0; the CLI CSV
 loader uses the opposite axis naming. A persistence CSV is an **output table**,

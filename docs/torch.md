@@ -45,7 +45,7 @@ the ordinary sublevel-set interpretation.
 
 Every tensor axis is treated as a spatial direction. Process batch or channel
 axes separately when they represent independent samples. For `threshold`,
-`representatives`, `n_threads`, or `inf_cutoff`, use the NumPy entry point.
+`representatives`, or `inf_cutoff`, use the NumPy entry point.
 See the [API comparison](python-api.md#low-level-bindings).
 
 ## Differentiable persistence images

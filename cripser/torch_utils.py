@@ -36,6 +36,8 @@ class _ComputePHTorch(torch.autograd.Function):
         embedded: bool,
         location: str,
         periodic: bool | Sequence[bool],
+        n_threads: int,
+        critical: bool,
     ) -> torch.Tensor:
         if arr.ndim < 1 or arr.ndim > 4:
             raise ValueError(f"Expected 1D-4D tensor, got shape {tuple(arr.shape)}")
@@ -51,6 +53,8 @@ class _ComputePHTorch(torch.autograd.Function):
             embedded=embedded,
             location=location,
             periodic=periodic,
+            n_threads=n_threads,
+            critical=critical,
         )
         if ctx.needs_input_grad[0]:
             # Low-dimensional tables reserve three columns for each endpoint.
@@ -74,9 +78,9 @@ class _ComputePHTorch(torch.autograd.Function):
     @staticmethod
     def backward(  # type: ignore[override]
         ctx: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
-    ) -> Tuple[torch.Tensor | None, None, None, None, None, None, None]:
+    ) -> Tuple[torch.Tensor | None, None, None, None, None, None, None, None, None]:
         if not ctx.needs_input_grad[0]:
-            return None, None, None, None, None, None, None
+            return None, None, None, None, None, None, None, None, None
 
         birth_lin, death_lin, birth_mask, death_mask = ctx.saved_tensors
         total_size = int(np.prod(ctx.input_shape))
@@ -95,7 +99,7 @@ class _ComputePHTorch(torch.autograd.Function):
                 grad_input_flat.index_add_(0, death_lin[death_mask], grad_death[death_mask])
 
         grad_input = grad_input_flat.reshape(ctx.input_shape)
-        return grad_input, None, None, None, None, None, None
+        return grad_input, None, None, None, None, None, None, None, None
 
 
 def compute_ph_torch(
@@ -107,11 +111,14 @@ def compute_ph_torch(
     embedded: bool = False,
     location: str = "yes",
     periodic: bool | Sequence[bool] = False,
+    n_threads: int = 0,
+    critical: bool = True,
 ) -> torch.Tensor:
     """Compute PH using CubicalRipser and expose a differentiable torch output.
 
     ``periodic`` computes on a torus along all (``True``) or the selected axes,
-    as in :func:`cripser.compute_ph`.
+    and ``n_threads`` and ``critical`` choose the workers and the computation
+    of 3D/4D input, as in :func:`cripser.compute_ph`.
 
     Notes
     - Forward uses the CPU NumPy backend internally.
@@ -122,7 +129,8 @@ def compute_ph_torch(
     if filt not in {"V", "T"}:
         raise ValueError(f"filtration must be 'V' or 'T', got {filtration!r}")
     return _ComputePHTorch.apply(
-        arr, filt, int(maxdim), bool(top_dim), bool(embedded), location, periodic
+        arr, filt, int(maxdim), bool(top_dim), bool(embedded), location, periodic,
+        int(n_threads), bool(critical),
     )
 
 

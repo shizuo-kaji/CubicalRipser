@@ -314,6 +314,31 @@ public:
 	}
 
 private:
+	// A NaN value is neither below nor above any other, so it has no place
+	// in the filtration: the copies below reject input with one, as a NaN
+	// threshold is rejected.  They test every value and throw after the
+	// loop, which keeps the loop free of branches; only then is the input
+	// searched again, for the index of its first NaN in memory order.
+	[[noreturn]] void reject_nan(const double *arr, bool fortran_order) const {
+		const uint32_t n[4] = {img_x, img_y, img_z, img_w};
+		const size_t count = static_cast<size_t>(n[0]) * n[1] * n[2] * n[3];
+		size_t i = 0;
+		while (i < count && arr[i] == arr[i]) ++i;
+		size_t c[4];
+		size_t rest = i;
+		if (fortran_order) {
+			for (int a = 0; a < 4; ++a) { c[a] = rest % n[a]; rest /= n[a]; }
+		} else {
+			for (int a = 3; a >= 0; --a) { c[a] = rest % n[a]; rest /= n[a]; }
+		}
+		std::string index;
+		for (int a = 0; a < dim; ++a) index += (a > 0 ? ", " : "") + std::to_string(c[a]);
+		if (dim == 1) index += ",";
+		throw std::invalid_argument(
+			"input value at index (" + index + ") is NaN, which has no place in a "
+			"filtration; replace NaN values before computing");
+	}
+
 	void fillValues(const double *arr, bool fortran_order) {
 		const bool embedded = config->embedded;
 		const double sgn = embedded ? -1 : 1;
@@ -332,23 +357,42 @@ private:
                        static_cast<size_t>(ay) * static_cast<size_t>(ox);
             };
 
-            for (uint32_t y = 0; y < ay; ++y) {
-                for (uint32_t x = 0; x < ax; ++x) {
-                    const size_t src_idx = fortran_order
-                        ? arrIndexFortran2D(x, y)
-                        : arrIndexC2D(x, y);
-                    planar_fastpath_dense[
-                        static_cast<size_t>(x) + static_cast<size_t>(ax) * y
-                    ] = std::min(sgn * arr[src_idx], threshold);
+            bool nan = false;
+            // The storage has x fastest, as a Fortran-ordered input has.  A
+            // 2D C-ordered input is read across its rows, in square tiles
+            // whose rows stay in cache.
+            constexpr uint32_t tile = 64;
+            const uint32_t tile_x = (fortran_order || ay == 1) ? ax : tile;
+            // Each tile starts where the last ended: y0 + tile could wrap.
+            for (uint32_t y0 = 0, y1; y0 < ay; y0 = y1) {
+                y1 = ay - y0 > tile ? y0 + tile : ay;
+                for (uint32_t x0 = 0, x1; x0 < ax; x0 = x1) {
+                    x1 = ax - x0 > tile_x ? x0 + tile_x : ax;
+                    for (uint32_t y = y0; y < y1; ++y) {
+                        for (uint32_t x = x0; x < x1; ++x) {
+                            const size_t src_idx = fortran_order
+                                ? arrIndexFortran2D(x, y)
+                                : arrIndexC2D(x, y);
+                            const double v = arr[src_idx];
+                            nan |= v != v;
+                            planar_fastpath_dense[
+                                static_cast<size_t>(x) + static_cast<size_t>(ax) * y
+                            ] = std::min(sgn * v, threshold);
+                        }
+                    }
                 }
             }
+            if (nan) reject_nan(arr, fortran_order);
             return;
         }
 		// Padded copy: an outer layer at the threshold on every axis and, when
-		// embedded, an inner layer at -DBL_MAX on x, y and the other axes of
-		// length > 1, except periodic axes.  Inputs with fewer than 4 axes have
-		// no w padding.  Values at or above the threshold become the threshold:
-		// cells never entering.
+		// embedded, an inner layer at -DBL_MAX on x, on y unless the input is
+		// 1D, and on the other axes of length > 1, except periodic axes.
+		// Inputs with fewer than 4 axes have no w padding.  Values at or above
+		// the threshold become the threshold: cells never entering.  This
+		// includes the inner layer under a threshold of -inf, where nothing
+		// enters.
+		const double frame = std::min(-DBL_MAX, threshold);
 		const bool four_d = dim == 4;
 		const uint32_t n[4] = {ax, ay, az, aw};
 		uint32_t lo[4];   // index of the first input value on each axis
@@ -358,7 +402,7 @@ private:
 				lo[a] = 0;
 				size[a] = 1;
 			} else {
-				lo[a] = (embedded && !periodic(a) && (a < 2 || n[a] > 1)) ? 2 : 1;
+				lo[a] = (embedded && !periodic(a) && (a < 2 ? a < dim : n[a] > 1)) ? 2 : 1;
 				size[a] = n[a] + 2 * lo[a];
 			}
 		}
@@ -375,6 +419,7 @@ private:
 		};
 		// The loops visit `dense` in storage order (w fastest).
 		double *out = dense->data();
+		bool nan = false;
 		for (uint32_t x = 0; x < size[0]; ++x) {
 			const bool in_x = inside(0, x), out_x = on_outer(0, x);
 			for (uint32_t y = 0; y < size[1]; ++y) {
@@ -383,16 +428,19 @@ private:
 					const bool in_z = in_y && inside(2, z), out_z = out_y || on_outer(2, z);
 					for (uint32_t w = 0; w < size[3]; ++w) {
 						if (in_z && inside(3, w)) {
-							*out++ = std::min(sgn * arr[source_index(x - lo[0], y - lo[1], z - lo[2], w - lo[3])], threshold);
+							const double v = arr[source_index(x - lo[0], y - lo[1], z - lo[2], w - lo[3])];
+							nan |= v != v;
+							*out++ = std::min(sgn * v, threshold);
 						} else if (out_z || on_outer(3, w)) {
 							*out++ = threshold;
 						} else {
-							*out++ = -DBL_MAX; // inner boundary (only when embedded)
+							*out++ = frame; // inner boundary (only when embedded)
 						}
 					}
 				}
 			}
 		}
+		if (nan) reject_nan(arr, fortran_order);
 		// A periodic axis has no boundary: its two padding layers repeat the
 		// input's opposite ends, so a cell crossing an end takes its values
 		// from the other side.  Each axis is wrapped over the whole padded

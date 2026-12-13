@@ -30,6 +30,18 @@ def test_compute_ph_torch_backward_matches_locations_1d():
     assert torch.allclose(arr.grad, expected)
 
 
+def test_compute_ph_torch_backward_returns_one_gradient_per_input():
+    # Also when the image needs no gradient, but another argument does.
+    import inspect
+    from types import SimpleNamespace
+
+    from cripser.torch_utils import _ComputePHTorch
+
+    n_inputs = len(inspect.signature(_ComputePHTorch.forward).parameters) - 1
+    ctx = SimpleNamespace(needs_input_grad=(False,) * n_inputs)
+    assert len(_ComputePHTorch.backward(ctx, torch.zeros((0, 9)))) == n_inputs
+
+
 def test_compute_ph_torch_preserves_input_grad_dtype():
     arr = torch.tensor([[0.0, 1.0], [3.0, 2.0]], dtype=torch.float32, requires_grad=True)
     ph = compute_ph_torch(arr, maxdim=0, filtration="V")

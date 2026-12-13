@@ -77,7 +77,7 @@ uint8_t periodic_axes(nb::handle periodic, size_t ndim) {
 nb::object computePH(
     bool tconstruction, nb::ndarray<const double, nb::any_contig> img,
     int maxdim, bool top_dim, bool embedded, bool representatives,
-    int n_threads, double threshold, nb::handle periodic)
+    int n_threads, double threshold, nb::handle periodic, bool critical)
 {
     if (representatives && top_dim) {
         throw std::invalid_argument(
@@ -88,6 +88,7 @@ nb::object computePH(
     config.tconstruction = tconstruction;
     config.representatives = representatives;
     config.num_threads = n_threads;
+    config.critical_cells = critical;
     config.threshold = checked_threshold(threshold);
 
     const size_t nd = img.ndim();
@@ -95,12 +96,21 @@ nb::object computePH(
         throw std::invalid_argument("computePH: input array must have 1 to 4 dimensions");
     }
 
-    // any_contig accepts either C- or F-contiguous arrays. Determine which.
+    // any_contig accepts either C- or F-contiguous arrays. Determine which,
+    // by nanobind's rule: the stride of an axis of length 1 can be anything
+    // (0 in np.asfortranarray(a)[None], 1 in np.moveaxis(a[..., None], -1, 0)),
+    // so it cannot tell them apart.  Strides are in elements.  An array that
+    // is both is the same in either order.
     bool fortran_order = false;
     if (nd > 1) {
-        // strides are reported in element units; trailing stride 1 ⇒ C-contig,
-        // leading stride 1 ⇒ F-contig.
-        fortran_order = (img.stride(0) == 1);
+        int64_t c_stride = 1;
+        for (size_t i = nd; i-- > 0;) {
+            if (img.shape(i) != 1 && img.stride(i) != c_stride) {
+                fortran_order = true;
+                break;
+            }
+            c_stride *= static_cast<int64_t>(img.shape(i));
+        }
     }
 
     const uint8_t ndim = static_cast<uint8_t>(nd);
@@ -186,32 +196,64 @@ nb::object computePH(
         std::memcpy(&bits, &value, sizeof(bits));
         return bits;
     };
+    // The two reductions may give a value of zero different signs: they take
+    // a cell's birth from its vertices (V) or top cells (T) in different
+    // orders, and the PH reports a class whose dual root is a cell at the
+    // threshold with that cell's value (-0.0 when the threshold is 0.0, as for
+    // a zero pixel embedded).
+    const auto value_bits = [&double_bits](double value) {
+        return double_bits(value == 0.0 ? 0.0 : value);
+    };
 
     // Multiple intervals can have equal endpoints.  Keep each group in its
     // reduction order and consume one cycle per ordinary output row, thereby
     // preserving the established persistence-table order for the public API.
-    std::unordered_map<RepresentativeKey, std::vector<size_t>, RepresentativeKeyHash>
-        cycles_by_interval;
-    cycles_by_interval.reserve(representative_cycles.size());
+    // A row takes the next cycle with the same endpoints bit for bit, and
+    // only when none is left the next one equal in value.
+    struct CycleGroup {
+        std::vector<size_t> cycles;
+        size_t next = 0;
+    };
+    using CycleGroups =
+        std::unordered_map<RepresentativeKey, CycleGroup, RepresentativeKeyHash>;
+    CycleGroups exact_groups;
+    CycleGroups value_groups;
+    exact_groups.reserve(representative_cycles.size());
     for (size_t i = 0; i < representative_cycles.size(); ++i) {
         const auto &cycle = representative_cycles[i];
-        cycles_by_interval[{cycle.dim, double_bits(cycle.birth), double_bits(cycle.death)}]
-            .push_back(i);
+        exact_groups[{cycle.dim, double_bits(cycle.birth), double_bits(cycle.death)}]
+            .cycles.push_back(i);
+        value_groups[{cycle.dim, value_bits(cycle.birth), value_bits(cycle.death)}]
+            .cycles.push_back(i);
     }
-    std::unordered_map<RepresentativeKey, size_t, RepresentativeKeyHash> next_cycle;
+    std::vector<bool> taken(representative_cycles.size(), false);
+    static constexpr size_t kNone = static_cast<size_t>(-1);
+    const auto take = [&taken](CycleGroups &groups, const RepresentativeKey &key) -> size_t {
+        const auto found = groups.find(key);
+        if (found == groups.end()) return kNone;
+        CycleGroup &group = found->second;
+        while (group.next < group.cycles.size() && taken[group.cycles[group.next]])
+            ++group.next;
+        if (group.next == group.cycles.size()) return kNone;
+        const size_t i = group.cycles[group.next++];
+        taken[i] = true;
+        return i;
+    };
 
     nb::list python_cycles;
     for (const auto &pair : writepairs) {
-        const RepresentativeKey key = {
-            pair.dim, double_bits(pair.birth), double_bits(pair.death)};
-        const auto found = cycles_by_interval.find(key);
-        const size_t used = next_cycle[key]++;
-        if (found == cycles_by_interval.end() || used >= found->second.size()) {
+        size_t i = take(exact_groups,
+                        {pair.dim, double_bits(pair.birth), double_bits(pair.death)});
+        if (i == kNone) {
+            i = take(value_groups,
+                     {pair.dim, value_bits(pair.birth), value_bits(pair.death)});
+        }
+        if (i == kNone) {
             throw std::runtime_error(
                 "representatives: direct homology reduction did not reproduce a persistence interval");
         }
 
-        const auto &cycle = representative_cycles[found->second[used]];
+        const auto &cycle = representative_cycles[i];
         nb::list python_chain;
         for (const Cube &cell : cycle.cells) {
             // Lists keep the variable ambient dimension simple while remaining
@@ -239,10 +281,10 @@ template <bool TConstruction>
 nb::object computePH_construction(
     nb::ndarray<const double, nb::any_contig> img, int maxdim, bool top_dim,
     bool embedded, const std::string & /*location*/, bool representatives,
-    int n_threads, double threshold, nb::handle periodic)
+    int n_threads, double threshold, nb::handle periodic, bool critical)
 {
     return computePH(TConstruction, std::move(img), maxdim, top_dim, embedded,
-                     representatives, n_threads, threshold, periodic);
+                     representatives, n_threads, threshold, periodic, critical);
 }
 
 } // namespace
@@ -254,8 +296,9 @@ NB_MODULE(_cripser, m) {
         m.def(name, function, doc,
               nb::arg("arr"), nb::arg("maxdim") = 3, nb::arg("top_dim") = false,
               nb::arg("embedded") = false, nb::arg("location") = "yes",
-              nb::arg("representatives") = false, nb::arg("n_threads") = 1,
-              nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false);
+              nb::arg("representatives") = false, nb::arg("n_threads") = 0,
+              nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false,
+              nb::arg("critical") = true);
     };
     def_computePH("computePH", &computePH_construction<false>,
                   "Compute Persistent Homology (V-construction)");

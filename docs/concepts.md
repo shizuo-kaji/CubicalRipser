@@ -27,6 +27,23 @@ The reported birth/death values are then in the negated filtration.
 Negating the input and enabling `embedded` are different operations: embedding
 also changes boundary treatment for Alexander duality.
 
+### Missing values
+
+NaN has no place in the order of a filtration, so an input with a NaN value
+is an error (`ValueError` in Python, exit status 1 for the CLI) whose message
+gives its index. To leave values out, such as missing ones, set them to
+`np.inf`, which never enters; with `embedded=True`, which negates the values,
+use `-np.inf`.
+
+```python
+missing = np.isnan(image)
+ph = cripser.compute_ph(np.where(missing, np.inf, image), maxdim=1)
+```
+
+Under the V-construction, no cell containing such a vertex enters. Under the
+T-construction, the top-dimensional cell is left out, but its faces can still
+enter with neighboring top-dimensional cells.
+
 ## V and T constructions
 
 | | V-construction | T-construction |
@@ -55,8 +72,20 @@ They are not identical tables. `--embedded` converts the input `I` to
 of permanent cycles. For corresponding **finite** intervals in an ambient
 dimension `d`, the duality reverses dimensions `k ↔ d - 1 - k` and endpoints
 `(birth, death) ↔ (-death, -birth)`. Essential classes need separate treatment.
+The embedding surrounds the negated values with cells at `-DBL_MAX`, which
+enter first: at both ends of 1D input, and along x, y and every other axis of
+length more than 1 of 2D–4D input, except [periodic](#periodic-boundaries)
+axes.
 The reverse V/T correspondence is tested in
 [`test_alexander.py`](../tests/test_alexander.py).
+
+For 1D input, `d` is 1, so H₀ corresponds to H₀. The two added ends are
+components born at `-DBL_MAX`: one never dies, and the other dies at
+`-min(I)`, as the counterpart of the input's class that never dies. So every
+H₀ interval, `(min(I), inf)` included, has its `(-death, -birth)` in the
+embedded computation, and the two constructions give the same pairs. A
+periodic 1D input has no ends. To embed a 1D signal as a strip in the plane,
+pass shape `(n, 1)`; H₀ then corresponds to H₁.
 
 For the mathematical construction, see
 [Duality in Persistent Homology of Images](https://arxiv.org/abs/2005.04597)
@@ -76,7 +105,8 @@ constructions and with or without `embedded`; `maxdim` is ignored.
 By Alexander duality, the top-dimensional classes of one construction
 correspond to the H₀ classes of the other construction with the embedding
 flipped, with `(birth, death)` mapped to `(-death, -birth)`. These are computed
-by union-find, which takes less time and memory than the ordinary computation.
+by union-find, which takes less time and memory than reducing every cell; the
+default computation of 3D/4D input from its critical cells can take less.
 An input with an axis of length 1 is computed in full and the top dimension
 kept. With [periodic boundaries](#periodic-boundaries), the same union-find
 computes the top dimension by the duality of the torus.
@@ -135,10 +165,16 @@ computes H₁ by the same duality; it takes about 10% longer than without
 periodic axes. 1D input with a periodic axis is computed by the general
 algorithm used for 3D and 4D input, which limits each axis to 32760. In 3D and
 4D, essential classes in dimension 1 and above lengthen the cohomology
-reduction: for a 100³ random volume with every axis periodic, the computation
-takes about 1.7 times as long as without periodic axes, and for a 28⁴ random
-array about 6.5 times as long, with 4.4 times the memory. `top_dim=True` is
-not affected by this.
+reduction, and periodic axes rule out the faster
+[computation from critical cells](cli.md#computation-from-critical-cells).
+Compared with reducing every cell without periodic axes:
+
+| Random input, every axis periodic | Time | Memory |
+| --- | --- | --- |
+| 100³ | 1.7× | — |
+| 28⁴ | 6.5× | 4.4× |
+
+`top_dim=True` is not affected by this.
 
 ## Creator and destroyer cells
 
