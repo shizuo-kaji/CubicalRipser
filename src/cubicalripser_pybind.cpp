@@ -96,12 +96,21 @@ nb::object computePH(
         throw std::invalid_argument("computePH: input array must have 1 to 4 dimensions");
     }
 
-    // any_contig accepts either C- or F-contiguous arrays. Determine which.
+    // any_contig accepts either C- or F-contiguous arrays. Determine which,
+    // by nanobind's rule: the stride of an axis of length 1 can be anything
+    // (0 in np.asfortranarray(a)[None], 1 in np.moveaxis(a[..., None], -1, 0)),
+    // so it cannot tell them apart.  Strides are in elements.  An array that
+    // is both is the same in either order.
     bool fortran_order = false;
     if (nd > 1) {
-        // strides are reported in element units; trailing stride 1 ⇒ C-contig,
-        // leading stride 1 ⇒ F-contig.
-        fortran_order = (img.stride(0) == 1);
+        int64_t c_stride = 1;
+        for (size_t i = nd; i-- > 0;) {
+            if (img.shape(i) != 1 && img.stride(i) != c_stride) {
+                fortran_order = true;
+                break;
+            }
+            c_stride *= static_cast<int64_t>(img.shape(i));
+        }
     }
 
     const uint8_t ndim = static_cast<uint8_t>(nd);

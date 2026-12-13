@@ -101,6 +101,49 @@ def test_maxdim_beyond_the_dimensions(compute_ph_raw, shape):
         compute_ph_raw(arr, maxdim=-1)
 
 
+# nanobind takes an array as C- or Fortran-contiguous whatever the stride of
+# an axis of length 1, so the order must not be read from such an axis: a
+# one-channel image moved to the front (stride 1 there, C order) was read as
+# Fortran order, and a Fortran array with a new first axis (stride 0 there) as
+# C order, with permuted or wrong pairs and no error.
+def _moved_channel(a):
+    # An image with a channel axis of its own (stride 1 element), moved to
+    # the front as torch's permute(2, 0, 1) does.
+    image = np.empty(a.shape + (1,))
+    image[..., 0] = a
+    return np.moveaxis(image, -1, 0)
+
+
+LAYOUT_VIEWS = {
+    "moved_channel": _moved_channel,
+    "fortran_new_axis": lambda a: np.asfortranarray(a)[None],
+    "fortran_expand_dims": lambda a: np.expand_dims(np.asfortranarray(a), 0),
+    "fortran_inner_axis": lambda a: np.asfortranarray(a)[:, None],
+    "c_last_axis": lambda a: a[..., None],
+}
+
+
+@pytest.mark.parametrize("view", sorted(LAYOUT_VIEWS))
+@pytest.mark.parametrize("shape", [(5, 6), (6, 6), (4, 3, 5)])
+def test_views_with_an_axis_of_length_one(compute_ph_raw, view, shape):
+    arr = LAYOUT_VIEWS[view](datasets.uniform_noise(shape, seed=8))
+    assert arr.flags.c_contiguous or arr.flags.f_contiguous
+    copy = np.array(arr, order="C", copy=True)
+    np.testing.assert_array_equal(compute_ph_raw(arr), compute_ph_raw(copy))
+    filtration = "V" if compute_ph_raw is cripser.computePH else "T"
+    np.testing.assert_array_equal(cripser.compute_ph(arr, filtration=filtration),
+                                  cripser.compute_ph(copy, filtration=filtration))
+
+
+@pytest.mark.parametrize("view", sorted(LAYOUT_VIEWS))
+def test_nan_index_in_a_view_with_an_axis_of_length_one(compute_ph_raw, view):
+    arr = LAYOUT_VIEWS[view](np.zeros((4, 3, 5)))
+    index = tuple(min(i, n - 1) for i, n in zip((0, 2, 1, 3), arr.shape))
+    arr[index] = np.nan
+    with pytest.raises(ValueError, match=re.escape(f"input value at index {index} is NaN")):
+        compute_ph_raw(arr, maxdim=0)
+
+
 # A NaN value has no place in the filtration.  It used to give wrong pairs on
 # every path (intervals ending before they begin, classes missing), and the
 # 3D/4D reduction could run without end while its memory grew.  H_0 alone is
