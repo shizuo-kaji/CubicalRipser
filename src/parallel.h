@@ -74,6 +74,9 @@ void parallel_blocks(size_t n, unsigned workers, Fn &&fn) {
   std::vector<std::exception_ptr> errors(workers);
   std::vector<std::thread> pool;
   pool.reserve(workers - 1);
+  // The first block without a thread, when the system refuses one: it and
+  // the blocks after it run here.  No block waits for another.
+  unsigned spawned = workers;
 
   for (unsigned t = 1; t < workers; ++t) {
     const size_t begin = std::min(n, chunk * t);
@@ -83,18 +86,37 @@ void parallel_blocks(size_t n, unsigned workers, Fn &&fn) {
     }
     // An exception escaping a std::thread calls std::terminate, which would
     // take the host Python process down; capture and rethrow after joining.
-    pool.emplace_back([&fn, &errors, t, begin, end] {
-      try {
-        fn(t, begin, end);
-      } catch (...) {
-        errors[t] = std::current_exception();
-      }
-    });
+    // So would unwinding past the threads already started, were the
+    // std::system_error of a refused thread let through.
+    try {
+      pool.emplace_back([&fn, &errors, t, begin, end] {
+        try {
+          fn(t, begin, end);
+        } catch (...) {
+          errors[t] = std::current_exception();
+        }
+      });
+    } catch (...) {
+      spawned = t;
+      break;
+    }
   }
   try {
     fn(0u, size_t{0}, std::min(n, chunk));
   } catch (...) {
     errors[0] = std::current_exception();
+  }
+  for (unsigned t = spawned; t < workers; ++t) {
+    const size_t begin = std::min(n, chunk * t);
+    const size_t end = std::min(n, begin + chunk);
+    if (begin >= end) {
+      break;
+    }
+    try {
+      fn(t, begin, end);
+    } catch (...) {
+      errors[t] = std::current_exception();
+    }
   }
   for (auto &thread : pool) {
     thread.join();
