@@ -40,7 +40,8 @@ C++ CLI. Input file extensions select the loader; see [formats](io.md#cli-input-
 | `--embedded`, `-e` | Use the [Alexander-dual embedded convention](concepts.md#alexander-duality-and-embedding). |
 | `--top_dim` | Use the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
 | `--periodic` | Identify the two ends of every axis: compute on a torus; see [periodic boundaries](concepts.md#periodic-boundaries). Selected axes only are available in Python. |
-| `--threads n` | Worker count for scans and sorting on the dedicated 1D/2D path. The default is 1, and 0 selects the count automatically. |
+| `--threads n` | Worker count for scans and sorting on the dedicated 1D/2D path, and for `--critical`. The default is 1, and 0 selects the count automatically. |
+| `--critical` | Experimental: compute 3D/4D input [from its critical cells](#computation-from-critical-cells), on `--threads` workers. The output does not change. |
 | `--verbose`, `-v` | Additional computation details. |
 
 Advanced reduction settings:
@@ -61,6 +62,27 @@ Measure workload-specific time and memory before changing advanced settings.
 `--threads 0` respects `CRIPSER_NUM_THREADS`. When the dedicated 2D path
 computes both H₀ and H₁, it runs them concurrently even with `--threads 1`.
 See the [Python API](python-api.md#parallelism).
+
+## Computation from critical cells
+
+`--critical` selects an experimental computation for 3D and 4D input. It
+writes the same pairs as the default computation, with the same values and
+locations and in the same order, for both constructions and any thread count.
+
+Most cells of an image are paired with a neighbor of equal birth that the
+values around them decide alone. One scan on `--threads` workers finds these
+pairs, which have zero persistence and never reach the output. Only the
+remaining critical cells are listed and sorted. H₀ and the top dimension then
+come from union-find, and the dimensions in between from a matrix reduction
+that all workers share.
+
+`--threads 1` runs it on one thread. `--cache_size` and
+`--min_recursion_to_cache` have no effect on it. The default computation is
+used instead with `--periodic`, for 1D and 2D input, and when the padded grid
+has 2³² or more points. In Python, `critical=True` selects it, and
+`n_threads` gives the worker count. Setting the environment variable
+`CRIPSER_CRITICAL` to `1` selects it for both programs and the Python
+functions alike; `0` forces the default computation.
 
 ## Output files
 

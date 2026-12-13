@@ -132,7 +132,8 @@ def test_nan_is_rejected_by_the_python_functions():
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"], ["--periodic"]])
+@pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"], ["--periodic"],
+                                     ["--critical", "--threads", "0"]])
 @pytest.mark.parametrize("shape", [(5, 6), (4, 5, 3), (3, 4, 2, 3)])
 def test_nan_is_rejected_by_the_cli(run_cli_process, filtration, options, shape):
     arr = np.random.default_rng(4).random(shape)
