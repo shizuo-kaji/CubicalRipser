@@ -107,9 +107,11 @@ correspond to the H₀ classes of the other construction with the embedding
 flipped, with `(birth, death)` mapped to `(-death, -birth)`. These are computed
 by union-find, which takes less time and memory than reducing every cell; the
 default computation of 3D/4D input from its critical cells can take less.
-An input with an axis of length 1 is computed in full and the top dimension
-kept. With [periodic boundaries](#periodic-boundaries), the same union-find
-computes the top dimension by the duality of the torus.
+An input with an axis of length 1, or with a value of `-inf` or `-DBL_MAX`
+(`+inf` or `DBL_MAX` with `embedded`), is computed in full and the top
+dimension kept: the dual cannot represent such values. With
+[periodic boundaries](#periodic-boundaries), the same union-find computes the
+top dimension by the duality of the torus.
 
 Creator and destroyer locations follow the conventions below, but with tied
 values they can differ from those of the ordinary computation. `top_dim`

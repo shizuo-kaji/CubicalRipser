@@ -225,6 +225,29 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
   return result;
 }
 
+// True when a value of the input, with the sign of the embedding, is -DBL_MAX
+// or -inf.  Such a cell enters, but its counterpart in the dual of
+// top_dimension, at DBL_MAX or +inf, never does: the dual is computed without
+// a threshold, so its cells at DBL_MAX and above never enter.  The scan runs
+// in blocks without an early exit inside them, so that it vectorizes.
+bool enters_at_or_below_minus_dbl_max(const DenseCubicalGrids &dcg,
+                                      const double *values, bool embedded) {
+  const size_t n =
+      static_cast<size_t>(dcg.img_x) * dcg.img_y * dcg.img_z * dcg.img_w;
+  constexpr size_t block = 4096;
+  for (size_t begin = 0; begin < n; begin += block) {
+    const size_t end = std::min(n, begin + block);
+    bool found = false;
+    if (embedded) {
+      for (size_t i = begin; i < end; ++i) found |= values[i] >= DBL_MAX;
+    } else {
+      for (size_t i = begin; i < end; ++i) found |= values[i] <= -DBL_MAX;
+    }
+    if (found) return true;
+  }
+  return false;
+}
+
 } // namespace
 
 Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
@@ -237,14 +260,16 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
   bool top_only = false;
   if (config.method == ALEXANDER) {
     const uint32_t shape[4] = {dcg.ax, dcg.ay, dcg.az, dcg.aw};
-    if (dcg.dim > 1 && std::all_of(shape, shape + dcg.dim,
-                                   [](uint32_t n) { return n > 1; })) {
+    if (dcg.dim > 1 &&
+        std::all_of(shape, shape + dcg.dim, [](uint32_t n) { return n > 1; }) &&
+        !enters_at_or_below_minus_dbl_max(dcg, values, config.embedded)) {
       Persistence result = top_dimension(dcg, values, fortran_order, config);
       timer.report("Top dimension");
       return result;
     }
-    // The duality needs the input to span all d axes.  For 1D input and with
-    // an axis of length 1, compute every dimension and keep the top one.
+    // The duality needs the input to span all d axes, and values above
+    // -DBL_MAX.  For 1D input, with an axis of length 1, and with a value at
+    // -DBL_MAX or -inf, compute every dimension and keep the top one.
     config.method = LINKFIND;
     config.maxdim = static_cast<uint8_t>(dcg.dim - 1);
     top_only = true;
