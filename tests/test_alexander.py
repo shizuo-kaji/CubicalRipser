@@ -56,22 +56,23 @@ def _rows(pairs):
 # embedded=True computes -arr with a layer at -DBL_MAX around it.  1D input
 # used to get that layer on the y axis too, which it does not have, so its
 # output was [0, -DBL_MAX, inf] whatever the values.
+_SHAPES = [(9,), (2,), (1,), (6, 7), (1, 8), (8, 1), (5, 6, 4), (5, 6, 1), (3, 4, 3, 3)]
+
+
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("shape", [(9,), (2,), (1,), (6, 7), (1, 8), (8, 1), (5, 6, 4),
-                                   (5, 6, 1), (3, 4, 3, 3)])
 @pytest.mark.parametrize("threshold", [None, -0.3])
-@pytest.mark.parametrize("periodic", [False, True])
-@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("shape, periodic",
+                         [(s, p) for s in _SHAPES for p in (False, True) if not (p and min(s) < 2)])
 def test_embedded_is_the_negated_input_in_a_layer_at_minus_infinity(
-        filtration, shape, threshold, periodic, order):
-    if periodic and min(shape) < 2:
-        pytest.skip("a periodic axis needs length at least 2")
-    arr = np.asarray(np.random.default_rng(len(shape) + sum(shape)).random(shape), order=order)
+        filtration, shape, threshold, periodic):
+    # A periodic axis needs length at least 2.
+    arr = np.random.default_rng(len(shape) + sum(shape)).random(shape)
     options = {} if threshold is None else {"threshold": threshold}
-    embedded = cripser.compute_ph(arr, filtration=filtration, embedded=True,
-                                  periodic=periodic, maxdim=3, **options)
-    expected = _explicit_embedding(arr, filtration, periodic, **options)
-    assert _rows(embedded) == _rows(expected)
+    expected = _rows(_explicit_embedding(arr, filtration, periodic, **options))
+    for order in ("C", "F"):
+        embedded = cripser.compute_ph(np.asarray(arr, order=order), filtration=filtration,
+                                      embedded=True, periodic=periodic, maxdim=3, **options)
+        assert _rows(embedded) == expected, order
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])

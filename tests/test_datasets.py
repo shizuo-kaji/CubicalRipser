@@ -78,6 +78,10 @@ def test_sphere(filtration, ndim, n):
     betti = [0] * ndim
     betti[0] = betti[-1] = 1
     assert _betti_of_binary(arr <= 0.85, filtration) == betti
+    # The shell's cavity is born with the shell and filled at 1.
+    shell = cripser.compute_ph(np.where(arr <= 0.85, 0.0, 1.0), filtration=filtration,
+                               maxdim=ndim - 1)
+    np.testing.assert_array_equal(shell[shell[:, 0] == ndim - 1, 1:3], [[0.0, 1.0]])
 
     ph = cripser.compute_ph(arr, filtration=filtration, maxdim=ndim - 1)
     top = ph[ph[:, 0] == ndim - 1]

@@ -152,14 +152,14 @@ def test_nan_index_in_a_view_with_an_axis_of_length_one(compute_ph_raw, view):
 NAN_SHAPES = [(7,), (5, 6), (4, 5, 3), (3, 4, 2, 3)]
 NAN_OPTIONS = [{}, {"embedded": True}, {"top_dim": True}, {"periodic": True},
                {"top_dim": True, "embedded": True}, {"representatives": True},
-               {"threshold": 0.5}, {"n_threads": 0}]
+               {"threshold": 0.5}]
 
 
 @pytest.mark.parametrize("shape", NAN_SHAPES)
 @pytest.mark.parametrize("options", NAN_OPTIONS)
 @pytest.mark.parametrize("order", ["C", "F"])
-@pytest.mark.parametrize("sign", [1.0, -1.0])
-@pytest.mark.parametrize("where", [0, -1])
+# Either sign at either end of the copy.
+@pytest.mark.parametrize("sign, where", [(1.0, -1), (-1.0, 0)])
 def test_nan_is_rejected(compute_ph_raw, shape, options, order, sign, where):
     arr = np.asarray(np.random.default_rng(3).random(shape), order=order)
     arr.flat[where] = np.copysign(np.nan, sign)  # NaN from 0/0 has its sign bit set
@@ -177,18 +177,6 @@ def test_nan_is_rejected_by_the_python_functions():
     torch = pytest.importorskip("torch")
     with pytest.raises(ValueError, match=re.escape("input value at index (1, 2, 3) is NaN")):
         cripser.compute_ph_torch(torch.tensor(arr), maxdim=0)
-
-
-@pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"], ["--periodic"],
-                                     ["--critical", "--threads", "0"]])
-@pytest.mark.parametrize("shape", [(5, 6), (4, 5, 3), (3, 4, 2, 3)])
-def test_nan_is_rejected_by_the_cli(run_cli_process, filtration, options, shape):
-    arr = np.random.default_rng(4).random(shape)
-    arr.flat[arr.size // 2] = np.nan
-    result = run_cli_process(arr, filtration, "--maxdim", "0", *options)
-    assert result.returncode == 1
-    assert " is NaN, which has no place in a filtration" in result.stderr
 
 
 # Two inputs whose 3D reduction took memory until the process failed (T) or

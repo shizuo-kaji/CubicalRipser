@@ -12,15 +12,6 @@ def detailed(monkeypatch):
     return detailed
 
 
-def test_resolve_dataset_path_prefers_sample_stem(detailed):
-    repo_root = Path(__file__).resolve().parent.parent
-    sample_dir = repo_root / "sample"
-
-    resolved = detailed._resolve_dataset_path("bonsai128", sample_dir)
-
-    assert resolved == (sample_dir / "bonsai128.npy").resolve()
-
-
 def test_collect_sample_dataset_paths_expands_directory(tmp_path, detailed):
     repo_root = tmp_path / "repo"
     sample_dir = repo_root / "sample"

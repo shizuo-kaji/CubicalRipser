@@ -105,17 +105,20 @@ def test_matches_gudhi(filtration, levels, shape):
 
 
 @pytest.mark.parametrize("filtration", FILTRATIONS)
-@pytest.mark.parametrize("levels", [None, 3])
 @pytest.mark.parametrize(
-    "shape, periodic",
+    "shape, periodic, levels",
     [
-        ((1, 9), (False, True)),  # a circle (V) or a ring of pixels (T)
-        ((9, 1), (True, False)),
-        ((2, 33000), (True, True)),  # longer than the 15-bit cell encoding
-        ((33000, 2), (True, False)),
+        ((1, 9), (False, True), None),  # a circle (V) or a ring of pixels (T)
+        ((1, 9), (False, True), 3),
+        ((9, 1), (True, False), None),
+        ((9, 1), (True, False), 3),
+        # Longer than the 15-bit cell encoding; ties are covered by the
+        # strips above and test_matches_gudhi.
+        ((2, 33000), (True, True), None),
+        ((33000, 2), (True, False), None),
     ],
 )
-def test_strips_and_long_axes_match_gudhi(filtration, levels, shape, periodic):
+def test_strips_and_long_axes_match_gudhi(filtration, shape, periodic, levels):
     gd = pytest.importorskip("gudhi", reason="GUDHI is required for this comparison")
     arr = datasets.uniform_noise(shape, levels=levels, seed=16)
     maxdim = 2 if all(periodic) else 1
@@ -355,8 +358,13 @@ def test_compute_ph_torch_passes_periodic():
 
 
 @pytest.mark.parametrize("filtration", FILTRATIONS)
-@pytest.mark.parametrize("shape", [(12,), (7, 8), (5, 4, 6), (3, 4, 3, 3)])
-@pytest.mark.parametrize("options", [[], ["--top_dim"], ["--embedded"]])
+# 1D input with --embedded: test_cli_options.py::test_embedded_1d_input.
+@pytest.mark.parametrize("shape, options", [
+    (shape, options)
+    for shape in [(12,), (7, 8), (5, 4, 6), (3, 4, 3, 3)]
+    for options in [[], ["--top_dim"], ["--embedded"]]
+    if not (len(shape) == 1 and options == ["--embedded"])
+])
 def test_cli_periodic_matches_python(run_cli, filtration, shape, options):
     arr = datasets.uniform_noise(shape, levels=5, seed=12)
     table = run_cli(arr, filtration, "--periodic", *options, "--maxdim", "4")

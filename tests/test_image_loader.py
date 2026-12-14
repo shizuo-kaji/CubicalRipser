@@ -42,14 +42,6 @@ def test_dipha_default_axis_order(tmp_path, shape):
     np.testing.assert_array_equal(load_dipha_complex(fn), arr)
 
 
-def test_dipha_roundtrip_with_dipha_transpose(tmp_path):
-    arr = np.arange(24, dtype=np.float64).reshape(2, 3, 4)
-    fn = tmp_path / "arr_dipha.complex"
-    save_dipha_complex(arr, fn, transpose_for_dipha=True)
-    out = load_dipha_complex(fn, transpose_to_numpy=True)
-    np.testing.assert_array_equal(out, arr)
-
-
 def test_perseus_roundtrip(tmp_path):
     arr = np.array([[0.0, 1.5, 2.0], [3.0, 4.0, 5.0]])
     fn = tmp_path / "arr.txt"

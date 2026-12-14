@@ -26,3 +26,11 @@ for function, library in [(compute_ph_torch, "PyTorch"), (finite_lifetimes, "PyT
     else:
         raise AssertionError(function)
 """], check=True)
+
+
+def test_tcripser_shims_use_the_t_construction():
+    import cripser
+    import cripser.tcripser
+    import tcripser
+
+    assert tcripser.computePH is cripser.tcripser.computePH is cripser.computePH_T

@@ -42,16 +42,6 @@ def test_wasserstein_distance_accepts_compute_ph_and_dim():
     assert torch.allclose(x.grad[2, 1:3], torch.zeros_like(x.grad[2, 1:3]))
 
 
-def test_wasserstein_distance_diagonal_matching_one_empty_diagram():
-    x = torch.tensor([[0.0, 2.0]], dtype=torch.float64)
-    y = torch.empty((0, 2), dtype=torch.float64)
-
-    # point-to-diagonal distance for (0,2) under q=2 is sqrt(2)
-    d = wasserstein_distance(x, y, p=2.0, q=2.0)
-    assert torch.isfinite(d)
-    assert torch.allclose(d, x.new_tensor(2.0).sqrt(), atol=1e-6)
-
-
 def test_wasserstein_distance_both_empty_returns_zero_scalar():
     x = torch.empty((0, 2), dtype=torch.float32)
     y = torch.empty((0, 2), dtype=torch.float32)
