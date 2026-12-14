@@ -15,7 +15,9 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cstdint>
 
 // Grid coordinate of the missing destroyer of a class that never dies.
-constexpr uint32_t NO_VOXEL = UINT32_MAX;
+// inline: one object in every translation unit, as the templates that bind
+// it to a reference need (reduce_columns.h).
+inline constexpr uint32_t NO_VOXEL = UINT32_MAX;
 
 // A persistence pair with the grid voxels of its creator and destroyer.
 class WritePairs

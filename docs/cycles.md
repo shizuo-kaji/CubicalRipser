@@ -92,7 +92,8 @@ an example with two figure-eight peaks.
 ## Cost and restrictions
 
 Representative computation uses direct boundary reduction over F₂, adding
-bookkeeping and memory for chains. It is intended for inspection and
+bookkeeping and memory for chains; it is not available with another
+[coefficient field](concepts.md#coefficient-fields) (`coeff`). It is intended for inspection and
 visualization; start with small arrays before using it on a large volume.
 
 The option is disabled by default. With it disabled, the optimized

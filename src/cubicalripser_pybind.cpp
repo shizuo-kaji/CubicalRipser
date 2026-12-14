@@ -77,7 +77,8 @@ uint8_t periodic_axes(nb::handle periodic, size_t ndim) {
 nb::object computePH(
     bool tconstruction, nb::ndarray<const double, nb::any_contig> img,
     int maxdim, bool top_dim, bool embedded, bool representatives,
-    int n_threads, double threshold, nb::handle periodic, bool critical)
+    int n_threads, double threshold, nb::handle periodic, bool critical,
+    int64_t coeff)
 {
     if (representatives && top_dim) {
         throw std::invalid_argument(
@@ -85,6 +86,11 @@ nb::object computePH(
             "top_dim uses an Alexander-duality shortcut rather than direct homology");
     }
     Config config;
+    config.modulus = checked_modulus(coeff);
+    if (representatives && config.modulus != 2) {
+        throw std::invalid_argument(
+            "representatives=True is supported with coeff=2 only");
+    }
     config.tconstruction = tconstruction;
     config.representatives = representatives;
     config.num_threads = n_threads;
@@ -281,10 +287,12 @@ template <bool TConstruction>
 nb::object computePH_construction(
     nb::ndarray<const double, nb::any_contig> img, int maxdim, bool top_dim,
     bool embedded, const std::string & /*location*/, bool representatives,
-    int n_threads, double threshold, nb::handle periodic, bool critical)
+    int n_threads, double threshold, nb::handle periodic, bool critical,
+    int64_t coeff)
 {
     return computePH(TConstruction, std::move(img), maxdim, top_dim, embedded,
-                     representatives, n_threads, threshold, periodic, critical);
+                     representatives, n_threads, threshold, periodic, critical,
+                     coeff);
 }
 
 } // namespace
@@ -298,7 +306,7 @@ NB_MODULE(_cripser, m) {
               nb::arg("embedded") = false, nb::arg("location") = "yes",
               nb::arg("representatives") = false, nb::arg("n_threads") = 0,
               nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false,
-              nb::arg("critical") = true);
+              nb::arg("critical") = true, nb::arg("coeff") = 2);
     };
     def_computePH("computePH", &computePH_construction<false>,
                   "Compute Persistent Homology (V-construction)");

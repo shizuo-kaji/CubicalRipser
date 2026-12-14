@@ -37,6 +37,7 @@ include_directories("src/")
 # Create static libraries
 add_library(mylib STATIC
     src/compute_pairs.cpp
+    src/compute_pairs_modp.cpp
     src/coboundary_enumerator.cpp
     src/coboundary_enumerator_periodic.cpp
     src/critical_pairs.cpp

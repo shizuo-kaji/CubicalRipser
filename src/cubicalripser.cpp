@@ -67,8 +67,11 @@ void print_usage(const char* program) {
               << "                      --critical); same output\n"
               << "  --algorithm, -a     algorithm for the 0-dim persistent homology; only\n"
               << "                    link_find (union-find) is available\n"
+              << "  --coeff <p>         coefficients in F_p for a prime p below 2^31 (default 2);\n"
+              << "                      for p other than 2, 3D/4D input is reduced cell by cell\n"
+              << "                      on one thread, as with --no-critical\n"
               << "  --min_recursion_to_cache, -mc  minimum number of recursion for a reduced column to be cached\n"
-              << "                      (this and --cache_size: with --no-critical or --periodic only)\n"
+              << "                      (this and --cache_size: with --no-critical, --periodic or --coeff only)\n"
               << "  --cache_size, -c    maximum number of reduced columns to be cached\n"
               << "  --output, -o        name of the output file\n"
               << "  --print, -p         print persistence pairs on console\n"
@@ -169,6 +172,10 @@ struct CliOptions {
             }
             else if (arg == "--no-critical") {
                 config.critical_cells = false;
+            }
+            else if (arg == "--coeff") {
+                if (i + 1 >= argc) throw std::runtime_error("Missing coeff value");
+                config.modulus = checked_modulus(parse_number<int>(argv[++i], "coeff"));
             }
             else if (arg == "--threads") {
                 if (i + 1 >= argc) throw std::runtime_error("Missing threads value");

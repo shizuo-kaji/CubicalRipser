@@ -6,7 +6,8 @@
 
 CubicalRipser computes sublevel-set persistent homology: cells enter as the
 filtration value increases. H₀ tracks connected components, H₁ tracks loops,
-and H₂ tracks enclosed voids. Coefficients are in F₂.
+and H₂ tracks enclosed voids. Coefficients are in F₂ unless another
+[coefficient field](#coefficient-fields) is chosen.
 
 For an interval `[birth, death)`, the class exists from `birth` until `death`.
 Its lifetime is `death - birth`. An essential class never dies and has death
@@ -160,7 +161,8 @@ compute dimension `d - 1` by union-find. With every axis periodic, the `d`
 essential classes of that dimension are born, in reverse, where the cycles of
 the other construction first wind around one more independent direction of
 the torus (counted over F₂); the union-find tracks the winding of its cycles
-for this.
+for this. Over another [coefficient field](#coefficient-fields) this count can
+differ on the 3- and 4-torus, which are then computed in full.
 
 2D input with a periodic axis is computed by the dedicated 2D algorithm, which
 computes H₁ by the same duality; it takes about 10% longer than without
@@ -176,7 +178,40 @@ Compared with reducing every cell without periodic axes:
 | 100³ | 1.7× | — |
 | 28⁴ | 6.5× | 4.4× |
 
-`top_dim=True` is not affected by this.
+`top_dim=True` is not affected by this, except on the 3- and 4-torus over
+F_p for p other than 2 (see [coefficient fields](#coefficient-fields)).
+
+## Coefficient fields
+
+`coeff=p` (CLI `--coeff p`) computes with coefficients in F_p for a prime p
+below 2³¹; the default is 2. The intervals can depend on p only through
+p-torsion in the integral homology H_k(X_t, X_s) of a sublevel set X_t
+relative to an earlier one X_s, or to the empty set. For example, a loop born
+at s that is q times a loop born at t puts ℤ/q in H₁(X_t, X_s): over F_p it
+dies at t exactly when p divides q, and lives on otherwise. A curve winding
+twice along a solid torus, or the boundary of a Möbius band, is such a loop
+for q = 2.
+
+| Input | Dimensions that can depend on `coeff` |
+| --- | --- |
+| 1D and 2D, periodic or not | None |
+| 3D | H₁ |
+| 4D | H₁ and H₂ |
+| 3D and 4D with every axis periodic | H₁ to H_(d−1) |
+
+On Gaussian random fields and the bonsai volume, the intervals over F₂, F₃,
+F₅ and F₄₆₃₃₇ were the same. On 64³ uniform noise, up to 12 of about 48,000
+H₁ intervals differed between F₂ and the odd primes, which all agreed: the
+same births were paired with other deaths. A large prime such as 2³¹ − 1
+gives the intervals over the rationals unless some H_k(X_t, X_s) has torsion
+of that order.
+
+For p other than 2, 3D and 4D input is not computed from its critical
+cells: it is reduced cell by cell on one thread, whatever `critical` and
+`n_threads` say, unless `top_dim=True` takes its union-find shortcut, which
+it does except on the 3- and 4-torus. `representatives=True` is not
+available. On bonsai 128³ (24 cores), F₃ took 1.3 s and 0.33 GiB, against
+0.19 s by default and 1.2 s, 0.27 GiB with `critical=False` over F₂.
 
 ## Creator and destroyer cells
 

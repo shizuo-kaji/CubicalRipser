@@ -62,3 +62,7 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
 // DBL_MAX (inf) means no threshold, as DBL_MAX does, since cells at the
 // threshold never enter.
 double checked_threshold(double threshold);
+
+// The coefficient field F_p to compute over for a requested p: a prime below
+// 2^31, otherwise std::invalid_argument.
+uint32_t checked_modulus(int64_t p);

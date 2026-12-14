@@ -32,7 +32,7 @@ ties.
 | --- | --- | --- |
 | 1D and 2D (not periodic 1D) | Local pairing, then union-find sweeps, H₀ and H₁ on two threads; scans and sorts on `n_threads` workers | `ph_2d.cpp` |
 | 3D and 4D, default (`critical=True`) | From critical cells: parallel apparent-pair scan, union-find for H₀ and the top dimension, lock-free reduction of the dimensions between | `critical_pairs.cpp` |
-| `critical=False`, periodic 3D/4D and 1D, `representatives=True` in 3D/4D, past the 32-bit cell limits | Union-find for H₀, then a cohomology reduction of every cell, one thread | `joint_pairs.cpp`, `compute_pairs.cpp`, `coboundary_enumerator*.cpp` |
+| `critical=False`, periodic 3D/4D and 1D, `representatives=True` or `coeff` other than 2 in 3D/4D, past the 32-bit cell limits | Union-find for H₀, then a cohomology reduction of every cell, one thread; the loop is one template over the field (`reduce_columns.h`), compiled for F₂ and for F_p (`coeff`) in separate files | `joint_pairs.cpp`, `compute_pairs.cpp`, `compute_pairs_modp.cpp`, `reduce_columns.h`, `coboundary_enumerator*.cpp` |
 | `top_dim=True` on 2D–4D input, every axis longer than 1, no value at `-inf` or `-DBL_MAX` after the embedding's sign | Union-find on the dual grid (Alexander duality); otherwise the full computation, top dimension kept | `persistence.cpp` (`top_dimension`), `joint_pairs.cpp` |
 | `representatives=True` | Extra reduction for the cycles, after the pairs | `representatives.cpp` |
 
@@ -55,7 +55,7 @@ These apply to any change touching the C++ core (`src/`), the pybind/nanobind gl
    (see [related software](docs/related-software.md)). Before proposing or landing a change to hot code:
    - Understand the current complexity/allocation pattern of the path you touch (see the
      table above: apparent pairs and the lock-free reduction in `critical_pairs.cpp`, local
-     pairing and the radix/counting sorts in `ph_2d.cpp`, caching in `compute_pairs.cpp`,
+     pairing and the radix/counting sorts in `ph_2d.cpp`, caching in `reduce_columns.h`,
      union-find in `union_find.h`, the grid copy in `dense_cubical_grids*`) before changing it.
    - Prefer changes that avoid new heap allocations, extra passes over the grid, or extra
      copies of the (potentially huge) input array in hot loops.

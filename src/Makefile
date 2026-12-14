@@ -36,7 +36,7 @@ TARGET2     = tcubicalripser
 
 SRCS        = image_io.cpp dense_cubical_grids.cpp coboundary_enumerator.cpp \
               coboundary_enumerator_periodic.cpp joint_pairs.cpp compute_pairs.cpp \
-              persistence.cpp ph_2d.cpp critical_pairs.cpp
+              compute_pairs_modp.cpp persistence.cpp ph_2d.cpp critical_pairs.cpp
 
 OBJDIR      = build
 OBJS        = $(SRCS:%=$(OBJDIR)/%.o)

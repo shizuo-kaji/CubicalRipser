@@ -73,7 +73,9 @@ bool wants_critical_cells(const Config &config) {
 // requested or leaves the input to the reduction of every cell.
 bool critical_cells(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
                     const Config &config, StageTimer &timer) {
-  if (!wants_critical_cells(config) || !CriticalPairs::supports(dcg))
+  // Its reduction is over F_2 only; F_p reduces every cell.
+  if (config.modulus != 2 || !wants_critical_cells(config) ||
+      !CriticalPairs::supports(dcg))
     return false;
   static const char *const stage[] = {"", "Dimension 1", "Dimension 2",
                                       "Dimension 3", "Dimension 4"};
@@ -260,16 +262,25 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
   bool top_only = false;
   if (config.method == ALEXANDER) {
     const uint32_t shape[4] = {dcg.ax, dcg.ay, dcg.az, dcg.aw};
+    const uint8_t all_axes = static_cast<uint8_t>((1u << dcg.dim) - 1u);
+    // On the 3- and 4-torus, the classes of the torus come from winding
+    // parities, which are F_2 (winding_rank_jumps).  On the 2-torus their
+    // rank is the same over every field, and with an axis that is not
+    // periodic the outside carries every winding.
+    const bool torus_over_f2 =
+        config.modulus == 2 || dcg.dim < 3 || (config.periodic & all_axes) != all_axes;
     if (dcg.dim > 1 &&
         std::all_of(shape, shape + dcg.dim, [](uint32_t n) { return n > 1; }) &&
+        torus_over_f2 &&
         !enters_at_or_below_minus_dbl_max(dcg, values, config.embedded)) {
       Persistence result = top_dimension(dcg, values, fortran_order, config);
       timer.report("Top dimension");
       return result;
     }
     // The duality needs the input to span all d axes, and values above
-    // -DBL_MAX.  For 1D input, with an axis of length 1, and with a value at
-    // -DBL_MAX or -inf, compute every dimension and keep the top one.
+    // -DBL_MAX.  For 1D input, with an axis of length 1, with a value at
+    // -DBL_MAX or -inf, and for the 3- and 4-torus over F_p, compute every
+    // dimension and keep the top one.
     config.method = LINKFIND;
     config.maxdim = static_cast<uint8_t>(dcg.dim - 1);
     top_only = true;
@@ -320,6 +331,18 @@ double checked_threshold(double threshold) {
     throw std::invalid_argument("threshold must not be NaN");
   }
   return std::min(threshold, DBL_MAX);
+}
+
+uint32_t checked_modulus(int64_t p) {
+  bool prime = p >= 2 && p < (int64_t{1} << 31);
+  for (int64_t d = 2; prime && d * d <= p; ++d) {
+    prime = p % d != 0;
+  }
+  if (!prime) {
+    throw std::invalid_argument("coeff must be a prime below 2^31, got " +
+                                std::to_string(p));
+  }
+  return static_cast<uint32_t>(p);
 }
 
 InputCoordinates::InputCoordinates(const DenseCubicalGrids &dcg)

@@ -33,6 +33,12 @@ struct Config {
 	// CRIPSER_CRITICAL environment variable (1, true, yes or on; 0, false, no
 	// or off) overrides it.
 	bool critical_cells = true;
+	// Coefficients in F_p for this prime p (below 2^31).  Only 3D/4D input
+	// depends on it: 1D and 2D input, H_0 and the top dimension of input that
+	// is not a 3- or 4-torus give the same output for every p.  For p other
+	// than 2, 3D/4D input is reduced cell by cell in compute_pairs_modp.cpp,
+	// whatever critical_cells says.
+	uint32_t modulus = 2;
 };
 
 #endif

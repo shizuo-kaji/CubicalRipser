@@ -76,6 +76,7 @@ def compute_ph(
     threshold: float | None = None,
     inf_cutoff: bool = True,
     critical: bool = True,
+    coeff: int = 2,
 ) -> np.ndarray | tuple[np.ndarray, list[list[list[int]]]]:
     """Compute persistent homology using `cripser` or `tcripser`.
 
@@ -111,6 +112,12 @@ def compute_ph(
       where it applies. The environment variable
       ``CRIPSER_CRITICAL`` (``1`` or ``0``), read once per process, overrides
       this argument.
+    - coeff: compute with coefficients in F_p for this prime p (below 2^31;
+      default 2). Only 3D/4D input depends on it: for 1D and 2D input, H0,
+      and the top dimension of input that is not a 3- or 4-torus, every p
+      gives the same output. For p other than 2, 3D/4D input is reduced cell
+      by cell on one thread, as with ``critical=False``. Not supported with
+      ``representatives=True``.
 
     Returns
     - Normally, an np.ndarray of shape (n, 9) (or (n,11) in 4D case):
@@ -142,6 +149,7 @@ def compute_ph(
         representatives=representatives,
         n_threads=n_threads,
         critical=critical,
+        coeff=coeff,
     )
     if threshold is not None:
         kwargs["threshold"] = float(threshold)

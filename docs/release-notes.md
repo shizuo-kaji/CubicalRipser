@@ -3,6 +3,14 @@
 [Manual](README.md) · [Installation](installation.md)
 
 - **Unreleased**
+  - `coeff=p` (CLI `--coeff p`) computes with coefficients in F_p for a prime p below 2³¹; the default stays 2, and nothing changes over F₂. Only 3D and 4D input can depend on p: H₁, also H₂ in 4D, and H₁ to H_(d−1) on the 3- and 4-torus. For p other than 2 such input is reduced cell by cell on one thread (the `top_dim` shortcut still applies, except on the 3- and 4-torus), and `representatives=True` is not available. [Coefficient fields](concepts.md#coefficient-fields)
+
+    | bonsai 128³, 24 cores | F₂ (default) | F₂, `critical=False` | F₃ |
+    | --- | --- | --- | --- |
+    | V | 0.19 s, 0.09 GiB | 1.2 s, 0.27 GiB | 1.3 s, 0.33 GiB |
+    | T | 0.19 s, 0.08 GiB | 1.2 s, 0.29 GiB | 1.4 s, 0.35 GiB |
+
+    On bonsai 256³, F₃ used 2.35 GiB (V) and 2.49 GiB (T), against 1.95 and 2.05 GiB with `critical=False`.
   - 3D and 4D input is computed from its critical cells, on every core by default. Pairs, values, locations and their order are unchanged. `critical=False` (CLI `--no-critical`, or `CRIPSER_CRITICAL=0`) selects the previous computation. [Computation from critical cells](cli.md#computation-from-critical-cells)
 
     | Input, 24 cores | Before | Now |

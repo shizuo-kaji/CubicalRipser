@@ -117,8 +117,13 @@ private:
 public:
   ComputePairs(DenseCubicalGrids *_dcg, vector<WritePairs> &_wp);
   void compute_pairs_main(vector<Cube> &ctr);
+  // The reduction over the field of Column (reduce_columns.h).
   template <typename Column>
   void reduce_columns(vector<Cube> &ctr, size_t ctl_size,
                       uint64_t &num_apparent_pairs);
+  // The reduction with coefficients in F_p, p = config->modulus
+  // (compute_pairs_modp.cpp).
+  void reduce_columns_modp(vector<Cube> &ctr, size_t ctl_size,
+                           uint64_t &num_apparent_pairs);
   void assemble_columns_to_reduce(vector<Cube> &ctr, uint8_t _dim);
 };
