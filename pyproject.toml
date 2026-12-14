@@ -1,6 +1,6 @@
 [project]
 name = "cripser"
-version = "0.0.39"
+version = "0.1.0"
 description = "Cubical Ripser Python binding"
 license = "LGPL-3.0-or-later"
 license-files = ["LICENSE", "COPYING"]

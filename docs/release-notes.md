@@ -2,7 +2,7 @@
 
 [Manual](README.md) · [Installation](installation.md)
 
-- **Unreleased**
+- **v0.1.0**
   - `coeff=p` (CLI `--coeff p`) computes with coefficients in F_p for a prime p below 2³¹; the default stays 2, and nothing changes over F₂. Only 3D and 4D input can depend on p: H₁, also H₂ in 4D, and H₁ to H_(d−1) on the 3- and 4-torus. It is computed as over F₂, from its critical cells on every core by default (`top_dim=True` on the 3- and 4-torus computes in full), and `representatives=True` is not available. [Coefficient fields](concepts.md#coefficient-fields)
 
     | 24 cores | F₂ | F₃ | F₃, `critical=False` |
