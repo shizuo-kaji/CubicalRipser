@@ -82,10 +82,11 @@ and order, for both constructions and any thread count.
 | `CRIPSER_NUM_THREADS=n` | Limits the worker count of `--threads 0`. |
 
 Every cell is reduced anyway with `--periodic`, when the padded grid has
-2³² − 1 points or more, and when one dimension has 2³¹ critical cells or more. 1D and
-2D input have their own paths, and `--top_dim` its shortcut unless an axis
-has length 1. The environment variables are read once per process, the first
-time they are needed; in Python, set them before the first computation.
+2³² − 1 points or more, and when one dimension has 2³¹ critical cells or more.
+1D and 2D input have their own paths, and `--top_dim` its
+[shortcut](concepts.md#top-dimensional-shortcut) where it applies. The
+environment variables are read once per process, the first time they are
+needed; in Python, set them before the first computation.
 
 ## Output files
 

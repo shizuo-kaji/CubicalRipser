@@ -108,7 +108,7 @@ def compute_ph(
       versions did (CLI ``--no-critical``). The output is the same. For
       3D/4D input, periodic axes and ``representatives=True`` reduce every
       cell either way; ``top_dim=True`` takes its own shortcut either way
-      when every axis has length more than 1. The environment variable
+      where it applies. The environment variable
       ``CRIPSER_CRITICAL`` (``1`` or ``0``), read once per process, overrides
       this argument.
 

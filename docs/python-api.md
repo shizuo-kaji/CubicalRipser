@@ -147,7 +147,7 @@ What runs in parallel:
 | 1D and 2D input (not periodic 1D) | Grid scans and edge sort | Union-find sweeps; 2D H₀ and H₁ run on two threads even with `n_threads=1` |
 | 3D and 4D input, [from critical cells](cli.md#computation-from-critical-cells) | Scans, sorts and the matrix reduction | H₀ and top-dimension union-finds |
 | Reduction of every cell: `critical=False`, periodic 1D/3D/4D input, `representatives=True` in 3D/4D | — | All |
-| `top_dim=True` shortcut (every axis longer than 1) | — | All |
+| `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut), where it applies | — | All |
 
 | Input, 24 cores | Time with `n_threads=0`, relative to `n_threads=1` |
 | --- | --- |
