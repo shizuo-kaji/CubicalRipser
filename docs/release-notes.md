@@ -3,14 +3,17 @@
 [Manual](README.md) · [Installation](installation.md)
 
 - **Unreleased**
-  - `coeff=p` (CLI `--coeff p`) computes with coefficients in F_p for a prime p below 2³¹; the default stays 2, and nothing changes over F₂. Only 3D and 4D input can depend on p: H₁, also H₂ in 4D, and H₁ to H_(d−1) on the 3- and 4-torus. For p other than 2 such input is reduced cell by cell on one thread (the `top_dim` shortcut still applies, except on the 3- and 4-torus), and `representatives=True` is not available. [Coefficient fields](concepts.md#coefficient-fields)
+  - `coeff=p` (CLI `--coeff p`) computes with coefficients in F_p for a prime p below 2³¹; the default stays 2, and nothing changes over F₂. Only 3D and 4D input can depend on p: H₁, also H₂ in 4D, and H₁ to H_(d−1) on the 3- and 4-torus. It is computed as over F₂, from its critical cells on every core by default (`top_dim=True` on the 3- and 4-torus computes in full), and `representatives=True` is not available. [Coefficient fields](concepts.md#coefficient-fields)
 
-    | bonsai 128³, 24 cores | F₂ (default) | F₂, `critical=False` | F₃ |
+    | 24 cores | F₂ | F₃ | F₃, `critical=False` |
     | --- | --- | --- | --- |
-    | V | 0.19 s, 0.09 GiB | 1.2 s, 0.27 GiB | 1.3 s, 0.33 GiB |
-    | T | 0.19 s, 0.08 GiB | 1.2 s, 0.29 GiB | 1.4 s, 0.35 GiB |
+    | bonsai 128³ (V) | 0.19 s, 0.09 GiB | 0.19 s, 0.09 GiB | 1.3 s, 0.33 GiB |
+    | bonsai 256³ (V) | 0.73 s, 0.56 GiB | 0.74 s, 0.56 GiB | 11 s, 2.35 GiB |
+    | uniform noise 160³ (V) | 3.2 s, 0.47 GiB | 3.3 s, 0.53 GiB | 12 s, 1.37 GiB |
+    | uniform noise 36⁴ (V) | 2.3 s, 0.72 GiB | 2.6 s, 0.98 GiB | 73 s, 3.40 GiB |
+    | uniform noise 36⁴ (T) | 2.0 s, 0.38 GiB | 2.1 s, 0.46 GiB | 28 s, 2.09 GiB |
 
-    On bonsai 256³, F₃ used 2.35 GiB (V) and 2.49 GiB (T), against 1.95 and 2.05 GiB with `critical=False`.
+    The reduction is slower over F_p where it takes much of the time, as for H₁ of 4D noise. The reduced columns keep a coefficient in 1 byte for p < 2⁸, 2 for p < 2¹⁶ and 4 otherwise, so a larger p can take more memory: on 160³ noise (V), p = 2³¹ − 1 took 3.3 s and 0.65 GiB.
   - 3D and 4D input is computed from its critical cells, on every core by default. Pairs, values, locations and their order are unchanged. `critical=False` (CLI `--no-critical`, or `CRIPSER_CRITICAL=0`) selects the previous computation. [Computation from critical cells](cli.md#computation-from-critical-cells)
 
     | Input, 24 cores | Before | Now |

@@ -50,7 +50,7 @@ cripser.compute_ph(
 | `threshold` | Compute only the subcomplex of cells with filtration value below `threshold`, as the CLI [`--threshold`](cli.md#options) does. Classes still alive at `threshold` have death `threshold` and no destroyer. `None` (default) or `np.inf` means no threshold. |
 | `inf_cutoff` | Boolean switch: convert deaths ≥ `np.finfo(np.float64).max / 2` to `np.inf`. Set false to keep raw values. |
 | `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells); if false, reduce every cell on one thread, as earlier versions did. The output is the same. |
-| `coeff` | Compute with coefficients in F_p for this prime p below 2³¹; default 2. Only 3D/4D input can depend on it; for p other than 2 it is reduced cell by cell on one thread, except where the `top_dim=True` shortcut applies. Not with `representatives=True`. See [coefficient fields](concepts.md#coefficient-fields). |
+| `coeff` | Compute with coefficients in F_p for this prime p below 2³¹; default 2. Only 3D/4D input can depend on it. Not with `representatives=True`. See [coefficient fields](concepts.md#coefficient-fields). |
 
 ### Input shape and memory layout
 
@@ -147,7 +147,7 @@ What runs in parallel:
 | --- | --- | --- |
 | 1D and 2D input (not periodic 1D) | Grid scans and edge sort | Union-find sweeps; 2D H₀ and H₁ run on two threads even with `n_threads=1` |
 | 3D and 4D input, [from critical cells](cli.md#computation-from-critical-cells) | Scans, sorts and the matrix reduction | H₀ and top-dimension union-finds |
-| Reduction of every cell: `critical=False`, periodic 1D/3D/4D input, `representatives=True` or `coeff` other than 2 in 3D/4D | — | All |
+| Reduction of every cell: `critical=False`, periodic 1D/3D/4D input, `representatives=True` in 3D/4D | — | All |
 | `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut), where it applies | — | All |
 
 | Input, 24 cores | Time with `n_threads=0`, relative to `n_threads=1` |

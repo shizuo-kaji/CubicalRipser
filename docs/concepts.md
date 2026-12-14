@@ -206,12 +206,17 @@ same births were paired with other deaths. A large prime such as 2³¹ − 1
 gives the intervals over the rationals unless some H_k(X_t, X_s) has torsion
 of that order.
 
-For p other than 2, 3D and 4D input is not computed from its critical
-cells: it is reduced cell by cell on one thread, whatever `critical` and
-`n_threads` say, unless `top_dim=True` takes its union-find shortcut, which
-it does except on the 3- and 4-torus. `representatives=True` is not
-available. On bonsai 128³ (24 cores), F₃ took 1.3 s and 0.33 GiB, against
-0.19 s by default and 1.2 s, 0.27 GiB with `critical=False` over F₂.
+For p other than 2 the computation takes the same paths as over F₂, from
+[critical cells](cli.md#computation-from-critical-cells) on every core by
+default, except that `top_dim=True` on the 3- and 4-torus computes in full.
+`representatives=True` is not available. The matrix reductions carry a
+coefficient with each entry. On bonsai 128³ (24 cores), F₃ took 0.19 s and
+0.09 GiB by default, as F₂ did, and 1.3 s, 0.33 GiB with `critical=False`
+(F₂: 1.2 s, 0.27 GiB). Where the reduction takes much of the time it is
+slower: on 36⁴ uniform noise (V), F₃ took 2.6 s and 0.98 GiB, F₂ 2.3 s and
+0.72 GiB. From critical cells the reduced columns keep each coefficient in
+1 byte for p < 2⁸, 2 for p < 2¹⁶ and 4 otherwise: on 160³ uniform noise (V),
+F₃ took 0.53 GiB and F_p with p = 2³¹ − 1 0.65 GiB, against 0.47 GiB over F₂.
 
 ## Creator and destroyer cells
 

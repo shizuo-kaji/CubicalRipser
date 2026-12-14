@@ -42,11 +42,11 @@ C++ CLI. Input file extensions select the loader; see [formats](io.md#cli-input-
 | `--periodic` | Identify the two ends of every axis: compute on a torus; see [periodic boundaries](concepts.md#periodic-boundaries). Selected axes only are available in Python. |
 | `--threads n` | Worker count. 0 (default) uses every core, 1 one thread. See [computation from critical cells](#computation-from-critical-cells). |
 | `--no-critical` | Reduce every cell of 3D/4D input on one thread, as earlier versions did, instead of computing [from its critical cells](#computation-from-critical-cells) (the default, `--critical`). The output is the same. |
-| `--coeff p` | Coefficients in F_p for a prime p below 2³¹; default 2. For p other than 2, 3D/4D input is reduced cell by cell on one thread, except where the `--top_dim` shortcut applies. See [coefficient fields](concepts.md#coefficient-fields). |
+| `--coeff p` | Coefficients in F_p for a prime p below 2³¹; default 2. See [coefficient fields](concepts.md#coefficient-fields). |
 | `--verbose`, `-v` | Additional computation details. |
 
 Advanced reduction settings (the cache settings apply only where every cell is
-reduced: with `--no-critical`, `--periodic` or `--coeff` other than 2):
+reduced: with `--no-critical` or `--periodic`):
 
 | Option | Meaning / default |
 | --- | --- |
@@ -82,9 +82,8 @@ and order, for both constructions and any thread count.
 | `CRIPSER_CRITICAL=1` or `0` | Overrides the flag and the keyword, in both programs and in Python. |
 | `CRIPSER_NUM_THREADS=n` | Limits the worker count of `--threads 0`. |
 
-Every cell is reduced anyway with `--periodic`, with `--coeff` other than 2,
-when the padded grid has 2³² − 1 points or more, and when one dimension has
-2³¹ critical cells or more.
+Every cell is reduced anyway with `--periodic`, when the padded grid has
+2³² − 1 points or more, and when one dimension has 2³¹ critical cells or more.
 1D and 2D input have their own paths, and `--top_dim` its
 [shortcut](concepts.md#top-dimensional-shortcut) where it applies. The
 environment variables are read once per process, the first time they are

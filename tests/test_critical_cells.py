@@ -147,6 +147,7 @@ def test_critical_selection(run_cli_process, monkeypatch):
     assert critical("--critical")
     assert not critical("--no-critical")
     assert critical("--no-critical", "--critical")  # the last flag decides
+    assert critical("--coeff", "3")  # over F_p as well
     for value in ("1", "yes", " TRUE ", "on"):
         monkeypatch.setenv("CRIPSER_CRITICAL", value)
         assert critical("--no-critical"), value

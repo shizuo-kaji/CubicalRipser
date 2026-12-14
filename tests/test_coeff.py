@@ -6,10 +6,13 @@ exactly when p divides q.  On the 3-torus the top dimension can differ too.
 Everything else is the same for every p.
 """
 
+import os
+
 import numpy as np
 import pytest
 
 import cripser
+from cripser import datasets
 
 
 def _noise(shape, seed):
@@ -18,6 +21,18 @@ def _noise(shape, seed):
 
 # Inputs whose H_1 over F_2 differs from that over F_3 (found with GUDHI).
 DIFFERING = [((20, 20, 20), 22, "T"), ((24, 24, 24), 8, "V")]
+# 4D input whose H_1 and H_2 over F_2 differ from those over F_3.
+DIFFERING_4D = ((12, 12, 12, 12), 11, "T")
+
+# Inputs on which the computation from critical cells (the default) is
+# compared with the reduction of every cell: two that depend on p, and two
+# with many equal values, where the tie rules matter.
+CRITICAL = {
+    "3d": lambda: _noise(*DIFFERING[0][:2]),
+    "4d": lambda: _noise(*DIFFERING_4D[:2]),
+    "levels": lambda: datasets.uniform_noise((34, 36, 35), levels=4, seed=4),
+    "levels4d": lambda: datasets.uniform_noise((13, 14, 16, 15), levels=3, seed=9),
+}
 
 
 def _six_connected(points):
@@ -86,7 +101,8 @@ def test_cable_splits_when_p_divides_the_winding(filtration, ndim, q, p):
     assert all(_bars(ph, d) == [] for d in range(2, ndim))
 
 
-@pytest.mark.parametrize("shape,seed,filtration", DIFFERING + [((8, 8, 8, 8), 0, "V"), ((8, 8, 8, 8), 0, "T")])
+@pytest.mark.parametrize("shape,seed,filtration",
+                         DIFFERING + [DIFFERING_4D, ((8, 8, 8, 8), 0, "V"), ((8, 8, 8, 8), 0, "T")])
 @pytest.mark.parametrize("p", [3, 5])
 def test_matches_gudhi(shape, seed, filtration, p):
     gd = pytest.importorskip("gudhi")
@@ -112,6 +128,60 @@ def test_only_h1_depends_on_p_in_3d(shape, seed, filtration):
     top3 = cripser.compute_ph(arr, filtration=filtration, top_dim=True, coeff=3)
     np.testing.assert_array_equal(top2, top3)
     np.testing.assert_array_equal(_bars(top3, 2), _bars(f3, 2))
+
+
+def test_h1_and_h2_depend_on_p_in_4d():
+    shape, seed, filtration = DIFFERING_4D
+    arr = _noise(shape, seed)
+    f2 = cripser.compute_ph(arr, filtration=filtration)
+    f3 = cripser.compute_ph(arr, filtration=filtration, coeff=3)
+    for d in (1, 2):
+        assert _bars(f2, d) != _bars(f3, d), f"H{d}"
+    for d in (0, 3):
+        np.testing.assert_array_equal(f2[f2[:, 0] == d], f3[f3[:, 0] == d])
+
+# CRIPSER_CRITICAL would send both sides of these comparisons the same way
+# (as in test_critical_cells.py).
+compares_computations = pytest.mark.skipif(
+    "CRIPSER_CRITICAL" in os.environ,
+    reason="CRIPSER_CRITICAL overrides the choice of computation",
+)
+
+
+@compares_computations
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("name", sorted(CRITICAL))
+def test_critical_cells_match_every_cell(filtration, name):
+    # On any number of threads, byte for byte.  The stored columns keep their
+    # coefficients in 1, 2 or 4 bytes as p needs: 257 and 65537 are the
+    # smallest primes that need 2 and 4.
+    arr = CRITICAL[name]()
+    for p in (3, 257, 65537, 2**31 - 1):
+        expected = cripser.compute_ph(arr, filtration=filtration, coeff=p, critical=False,
+                                      inf_cutoff=False)
+        for n_threads in (1, 3, 0):
+            actual = cripser.compute_ph(arr, filtration=filtration, coeff=p, n_threads=n_threads,
+                                        inf_cutoff=False)
+            assert actual.tobytes() == expected.tobytes(), f"p={p}, n_threads={n_threads}"
+
+
+# The budget is read once per process, so this runs the CLI.
+@compares_computations
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("name", ["3d", "4d"])
+@pytest.mark.parametrize("p", ["3", "257", "65537"])
+def test_critical_cells_with_columns_cut_short(run_cli, monkeypatch, filtration, name, p):
+    # A small budget leaves columns with rows, and their coefficients, that
+    # the reduction has to look at itself; their address follows the
+    # coefficients of the rows before, 1, 2 or 4 bytes each.
+    arr = CRITICAL[name]()
+    expected = run_cli(arr, filtration, "--coeff", p, "--no-critical")
+    for budget in ("0", "2"):
+        monkeypatch.setenv("CRIPSER_EXPAND", budget)
+        for threads in ("1", "0"):
+            actual = run_cli(arr, filtration, "--coeff", p, "--critical", "--threads", threads)
+            np.testing.assert_array_equal(actual, expected,
+                                          err_msg=f"budget {budget}, --threads {threads}")
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
@@ -205,17 +275,6 @@ def test_large_prime():
     np.testing.assert_array_equal(large, small)
 
 
-def test_threads_and_critical_do_not_matter():
-    shape, seed, filtration = DIFFERING[0]
-    arr = _noise(shape, seed)
-    expected = cripser.compute_ph(arr, filtration=filtration, maxdim=2, coeff=3)
-    for n_threads in (1, 3):
-        for critical in (True, False):
-            actual = cripser.compute_ph(arr, filtration=filtration, maxdim=2, coeff=3,
-                                        n_threads=n_threads, critical=critical)
-            np.testing.assert_array_equal(actual, expected)
-
-
 @pytest.mark.parametrize("coeff", [0, 1, 4, 9, -3, 2**31])
 def test_rejects_coeff_that_is_not_a_prime_below_2_31(coeff):
     with pytest.raises(ValueError, match="prime below 2\\^31"):
@@ -234,10 +293,12 @@ def test_cli(run_cli, run_cli_process, filtration):
     compute = cripser.computePH if filtration == "V" else cripser.computePH_T
     expected = compute(arr, maxdim=2, coeff=3)
     np.testing.assert_array_equal(run_cli(arr, filtration, "--coeff", "3"), expected)
-    # Columns that are not cached are added as their coboundaries alone.
+    # In the reduction of every cell, columns that are not cached are added as
+    # their coboundaries alone.
+    np.testing.assert_array_equal(run_cli(arr, filtration, "--coeff", "3", "--no-critical",
+                                          "--min_recursion_to_cache", "1000000"), expected)
     np.testing.assert_array_equal(
-        run_cli(arr, filtration, "--coeff", "3", "--min_recursion_to_cache", "1000000"), expected)
-    np.testing.assert_array_equal(run_cli(arr, filtration, "--coeff", "3", "--cache_size", "3"), expected)
+        run_cli(arr, filtration, "--coeff", "3", "--no-critical", "--cache_size", "3"), expected)
     result = run_cli_process(arr, filtration, "--coeff", "4")
     assert result.returncode == 1
     assert "prime below 2^31" in result.stderr

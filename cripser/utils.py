@@ -115,9 +115,7 @@ def compute_ph(
     - coeff: compute with coefficients in F_p for this prime p (below 2^31;
       default 2). Only 3D/4D input depends on it: for 1D and 2D input, H0,
       and the top dimension of input that is not a 3- or 4-torus, every p
-      gives the same output. For p other than 2, 3D/4D input is reduced cell
-      by cell on one thread, as with ``critical=False``. Not supported with
-      ``representatives=True``.
+      gives the same output. Not supported with ``representatives=True``.
 
     Returns
     - Normally, an np.ndarray of shape (n, 9) (or (n,11) in 4D case):

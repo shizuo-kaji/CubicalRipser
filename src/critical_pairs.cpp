@@ -49,7 +49,16 @@ compute_pairs.cpp: the same pairs, with the same cells, in the same order.
   pairs are those of compute_pairs.cpp; they are appended in the order of
   the columns once the reduction is over.  The cache settings of
   compute_pairs.cpp (min_recursion_to_cache, cache_size) are not used: every
-  reduced column is kept, as 4 bytes a row.
+  reduced column is kept, as 4 bytes a row (over F_p 5, 6 or 8, with its
+  coefficient in as few bytes as p needs).
+
+- That reduction is over F_2 or F_p (Config::modulus), with the fields and
+  the working column of lazy_column.h.  Everything else is the same over
+  every field.  A cell has coefficient +-1 in the boundary of each cofacet,
+  so an apparent pair is a pair over every field.  The top dimension's
+  union-find reduces the incidence matrix of a graph, whose minors are 0 or
+  +-1: the ranks of its submatrices, and so its pivots and the rows it drops
+  from the dimension below, are those of every field.
 
 This file is part of CubicalRipser
 Modified by Shizuo Kaji
@@ -89,6 +98,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "cube.h"
 #include "cubical_cells.h"
 #include "dense_cubical_grids.h"
+#include "lazy_column.h"
 #include "parallel.h"
 #include "radix_sort.h"
 #include "write_pairs.h"
@@ -435,13 +445,152 @@ constexpr uint32_t kTailWords = (sizeof(void *) + sizeof(uint32_t) - 1) / sizeof
 
 inline uint32_t block_size(const uint32_t *block) { return block[0] & ~kTailFlag; }
 
-inline const CachedColumn *block_tail(const uint32_t *block) {
+// Over F_p the coefficients of the n rows of a stored column follow the
+// numbers of all its rows, as Coef: uint8_t for p < 2^8, uint16_t for
+// p < 2^16, else uint32_t.  The words they take.
+template <typename Field, typename Coef> inline uint32_t coef_words(uint32_t n) {
+  if constexpr (Field::has_coefficients)
+    return static_cast<uint32_t>((uint64_t{n} * sizeof(Coef) + sizeof(uint32_t) - 1) /
+                                 sizeof(uint32_t));
+  else
+    return 0u;
+}
+
+// The k-th of the coefficients that start at `at`.
+template <typename Coef> inline uint32_t load_coef(const uint32_t *at, uint32_t k) {
+  Coef c;
+  std::memcpy(&c, reinterpret_cast<const unsigned char *>(at) + sizeof(Coef) * k, sizeof(Coef));
+  return c;
+}
+
+template <typename Coef>
+inline void store_coefs(uint32_t *at, const std::vector<uint32_t> &coefs, size_t begin,
+                        size_t end) {
+  unsigned char *to = reinterpret_cast<unsigned char *>(at);
+  for (size_t k = begin; k < end; ++k, to += sizeof(Coef)) {
+    const Coef c = static_cast<Coef>(coefs[k]);
+    std::memcpy(to, &c, sizeof(Coef));
+  }
+}
+
+template <typename Field, typename Coef>
+inline const typename LazyColumn<Field>::Stored *block_tail(const uint32_t *block) {
   if ((block[0] & kTailFlag) == 0u)
     return nullptr;
-  const CachedColumn *tail;
-  std::memcpy(&tail, block + 1 + block_size(block), sizeof(tail));
+  const uint32_t count = block_size(block);
+  const typename LazyColumn<Field>::Stored *tail;
+  std::memcpy(&tail, block + 1 + count + coef_words<Field, Coef>(count), sizeof(tail));
   return tail;
 }
+
+// The coefficient of the pivot of a stored column that is not zero.
+template <typename Field, typename Coef> inline uint32_t pivot_coef(const uint32_t *block) {
+  if constexpr (Field::has_coefficients)
+    return load_coef<Coef>(block + 1 + block_size(block), 0);
+  else
+    return 1u;
+}
+
+// The coefficients of the rows of the column at work, by row number: pages
+// of kPage rows, each taken from a pool when a row of its own is first added
+// to and given back, zeroed, once the column is emptied.  The pool keeps as
+// many pages as one column of its thread touched at most, which for most
+// input is a small part of the rows; finding a coefficient takes two loads.
+template <typename Coef> class PagedCoefs {
+public:
+  void set_up(size_t rows) { pages.assign((rows >> kShift) + 1, kNoCell); }
+
+  // The coefficient of row, 0 until one is set.
+  Coef &at(uint32_t row) {
+    uint32_t &page = pages[row >> kShift];
+    if (page == kNoCell)
+      page = take(row >> kShift);
+    return pool[(static_cast<size_t>(page) << kShift) | (row & kMask)];
+  }
+
+  uint32_t get(uint32_t row) const {
+    const uint32_t page = pages[row >> kShift];
+    return page == kNoCell ? 0u : pool[(static_cast<size_t>(page) << kShift) | (row & kMask)];
+  }
+
+  // Sets every coefficient to 0.
+  void clear() {
+    for (const uint32_t at : taken) {
+      const uint32_t page = pages[at];
+      std::fill_n(pool.begin() + (static_cast<std::ptrdiff_t>(page) << kShift), kPage, Coef{0});
+      spare.push_back(page);
+      pages[at] = kNoCell;
+    }
+    taken.clear();
+  }
+
+private:
+  static constexpr unsigned kShift = 8;
+  static constexpr uint32_t kPage = 1u << kShift, kMask = kPage - 1;
+
+  uint32_t take(uint32_t at) {
+    taken.push_back(at);
+    if (!spare.empty()) {
+      const uint32_t page = spare.back();
+      spare.pop_back();
+      return page;
+    }
+    const uint32_t page = static_cast<uint32_t>(pool.size() >> kShift);
+    pool.resize(pool.size() + kPage, Coef{0});
+    return page;
+  }
+
+  std::vector<uint32_t> pages; // the page of the pool for each kPage rows
+  std::vector<uint32_t> taken; // the pages of the rows in use
+  std::vector<uint32_t> spare; // the pages of the pool not in use
+  std::vector<Coef> pool;
+};
+
+// The rows of the column at work over the critical cells (see
+// CriticalPairs::Impl::reduce).  Over F_2 the set of them, which gives the
+// largest, with toggle and max of BitTree called as they are.
+template <typename Field, typename Coef> class WorkRows : public BitTree {
+public:
+  void set_up(size_t rows, const Field &) { resize(rows); }
+  // The factor by which a column whose pivot, row, has coefficient c cancels
+  // row here.
+  uint32_t cancel_factor(uint32_t, uint32_t) const { return 1u; }
+  // After the column is emptied.
+  void forget() {}
+};
+
+// Over F_p the set of the rows with a nonzero coefficient, and those
+// coefficients, as Coef.
+template <typename Coef> class WorkRows<Fp, Coef> {
+public:
+  void set_up(size_t rows, const Fp &field) {
+    tree.resize(rows);
+    coefs.set_up(rows);
+    f = field.arithmetic();
+  }
+  // Adds c times the row.
+  void add(uint32_t row, uint32_t c) {
+    Coef &x = coefs.at(row);
+    const bool was = x != 0;
+    x = static_cast<Coef>(f.add(x, c));
+    if (was != (x != 0))
+      tree.toggle(row);
+  }
+  // Takes out a row that is in, whose coefficient is then read no more.
+  void toggle(uint32_t row) { tree.toggle(row); }
+  uint32_t max() const { return tree.max(); }
+  uint32_t coef(uint32_t row) const { return coefs.get(row); }
+  uint32_t cancel_factor(uint32_t row, uint32_t c) const {
+    return f.mul(f.neg(coef(row)), f.inv(c));
+  }
+  uint32_t mul(uint32_t a, uint32_t b) const { return f.mul(a, b); }
+  void forget() { coefs.clear(); }
+
+private:
+  BitTree tree;
+  PagedCoefs<Coef> coefs;
+  PrimeField f;
+};
 
 // Stable LSD radix sort by key(cube), skipping the digits all cubes share.
 template <typename Key>
@@ -609,188 +758,6 @@ inline uint32_t root_of(uint32_t *up, uint32_t x) {
   return x;
 }
 
-// The working column of compute_pairs.cpp (see there).
-void xor_merge_descending(const Cube *a, const Cube *a_end, const Cube *b,
-                          const Cube *b_end, CachedColumn &out) {
-  const CubeComparator less;
-  while (a != a_end && b != b_end) {
-    if (a->index == b->index) {
-      ++a;
-      ++b;
-    } else if (less(*b, *a)) {
-      out.push_back(*a++);
-    } else {
-      out.push_back(*b++);
-    }
-  }
-  out.insert(out.end(), a, a_end);
-  out.insert(out.end(), b, b_end);
-}
-
-class LazyColumn {
-  struct Cursor {
-    Cube head;
-    uint32_t span;
-  };
-  struct CursorLess {
-    bool operator()(const Cursor &a, const Cursor &b) const {
-      return CubeComparator()(a.head, b.head);
-    }
-  };
-
-public:
-  void reserve(size_t n) { fresh.reserve(n); }
-
-  void clear() {
-    fresh.clear();
-    spans.clear();
-    heads.clear();
-    held = Cube();
-  }
-
-  // A column in pivot order, which must outlive the working column.
-  void add_run(const Cube *begin, const Cube *end) {
-    if (held.index != NONE) {
-      fresh.push(held);
-      held = Cube();
-    }
-    push_span(begin, end);
-  }
-
-  // A column in pivot order whose first cell is the pivot just popped.
-  void add_cached(const Cube *column, size_t size) {
-    held = Cube(); // column[0] cancels it
-    push_span(column + 1, column + size);
-  }
-
-  void add_fresh(const CachedColumn &cubes) {
-    bool holding = held.index != NONE;
-    for (const auto &cube : cubes) {
-      if (holding && cube.index == held.index) {
-        holding = false;
-      } else {
-        fresh.push(cube);
-      }
-    }
-    if (holding) {
-      fresh.push(held);
-    }
-    held = Cube();
-  }
-
-  // Puts the cell that pop_pivot gave back.
-  void unpop() {
-    if (held.index != NONE) {
-      fresh.push(held);
-      held = Cube();
-    }
-  }
-
-  // Forgets the cell that pop_pivot gave.
-  void drop() { held = Cube(); }
-
-  Cube pop_pivot() {
-    const CubeComparator less;
-    const CursorLess cursor_less;
-    while (!fresh.empty() || !heads.empty()) {
-      const Cube top = (heads.empty() || (!fresh.empty() &&
-                                          !less(fresh.top(), heads.front().head)))
-                           ? fresh.top()
-                           : heads.front().head;
-      unsigned count = 0;
-      while (!fresh.empty() && fresh.top().index == top.index) {
-        fresh.pop();
-        ++count;
-      }
-      while (!heads.empty() && heads.front().head.index == top.index) {
-        const uint32_t s = heads.front().span;
-        std::pop_heap(heads.begin(), heads.end(), cursor_less);
-        heads.pop_back();
-        ++count;
-        auto &span = spans[s];
-        if (++span.first != span.second) {
-          heads.push_back({*span.first, s});
-          std::push_heap(heads.begin(), heads.end(), cursor_less);
-        }
-      }
-      if ((count & 1U) != 0U) {
-        held = top;
-        return held;
-      }
-    }
-    held = Cube();
-    return held;
-  }
-
-  CachedColumn reduced(CachedColumn &runs, CachedColumn &runs_tmp,
-                       std::vector<size_t> &ends, std::vector<size_t> &ends_tmp) {
-    std::vector<Cube> &items = fresh.container();
-    const CubeComparator less;
-    std::sort(items.begin(), items.end(),
-              [&less](const Cube &a, const Cube &b) { return less(b, a); });
-    runs.clear();
-    ends.clear();
-    if (held.index != NONE) {
-      runs.push_back(held);
-    }
-    for (size_t k = 0; k < items.size();) {
-      if (k + 1 < items.size() && items[k].index == items[k + 1].index) {
-        k += 2;
-      } else {
-        runs.push_back(items[k++]);
-      }
-    }
-    items.clear();
-    ends.push_back(runs.size());
-    for (const auto &span : spans) {
-      if (span.first != span.second) {
-        runs.insert(runs.end(), span.first, span.second);
-        ends.push_back(runs.size());
-      }
-    }
-    while (ends.size() > 1) {
-      runs_tmp.clear();
-      ends_tmp.clear();
-      size_t start = 0;
-      size_t r = 0;
-      for (; r + 1 < ends.size(); r += 2) {
-        xor_merge_descending(runs.data() + start, runs.data() + ends[r],
-                             runs.data() + ends[r], runs.data() + ends[r + 1],
-                             runs_tmp);
-        ends_tmp.push_back(runs_tmp.size());
-        start = ends[r + 1];
-      }
-      if (r < ends.size()) {
-        runs_tmp.insert(runs_tmp.end(), runs.begin() + start,
-                        runs.begin() + ends[r]);
-        ends_tmp.push_back(runs_tmp.size());
-      }
-      runs.swap(runs_tmp);
-      ends.swap(ends_tmp);
-    }
-    CachedColumn column(runs.begin(), runs.end());
-    if (runs.capacity() > (1U << 16) || runs_tmp.capacity() > (1U << 16)) {
-      CachedColumn().swap(runs);
-      CachedColumn().swap(runs_tmp);
-    }
-    return column;
-  }
-
-private:
-  void push_span(const Cube *begin, const Cube *end) {
-    if (begin == end)
-      return;
-    spans.emplace_back(begin, end);
-    heads.push_back({*begin, static_cast<uint32_t>(spans.size() - 1)});
-    std::push_heap(heads.begin(), heads.end(), CursorLess());
-  }
-
-  CubeQue fresh;
-  std::vector<std::pair<const Cube *, const Cube *>> spans;
-  std::vector<Cursor> heads;
-  Cube held;
-};
-
 // Prints the time since the last call under --verbose.
 class Lap {
 public:
@@ -900,7 +867,7 @@ struct CriticalPairs::Impl {
   template <bool T> bool dimension0();
   template <bool T> void build_forest();
   template <bool T> void top_dimension();
-  template <bool T> void reduce(uint8_t dim);
+  template <bool T, typename Field, typename Coef> void reduce(uint8_t dim);
   void assemble(uint8_t dim);
   template <bool T> void dimension(uint8_t dim);
 };
@@ -1450,7 +1417,9 @@ void CriticalPairs::Impl::assemble(uint8_t dim) {
 // column otherwise, whose reduction it then continues.  Stored columns are
 // never changed, only replaced, so each addition is of a sum of the earlier
 // columns, and at the end the pivots are those of the reduction in order.
-template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
+// Over F_p every addition is multiplied by the factor that cancels the pivot.
+template <bool T, typename Field, typename Coef>
+void CriticalPairs::Impl::reduce(uint8_t dim) {
   const Cells<T> cells(g, tb);
   Lap lap(config.verbose);
   const std::vector<Cube> &ctr = columns;
@@ -1532,25 +1501,29 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
   });
   lap("rows");
 
+  typedef typename Field::Entry Entry;
+  typedef typename LazyColumn<Field>::Stored Stored;
   // A column at work on one thread: the rows over the critical cells in
-  // `tree`, and in `lazy` the rows that were not looked at yet.
+  // `work`, and in `lazy` the rows that were not looked at yet.
   struct Reducer {
-    BitTree tree;
-    LazyColumn lazy;
+    WorkRows<Field, Coef> work;
+    LazyColumn<Field> lazy;
     bool lazy_active = false; // `lazy` may hold rows
     bool lazy_used = false;   // `lazy` has to be cleared
     WordArena arena;
-    std::deque<CachedColumn> tails;
-    CachedColumn batch, runs, runs_tmp;
+    std::deque<Stored> tails;
+    CachedColumn batch;
+    Stored runs, runs_tmp;
     std::vector<size_t> run_ends, run_ends_tmp;
-    std::vector<uint32_t> scratch;
+    std::vector<uint32_t> scratch, scratch_coefs;
     uint64_t replaced = 0, cells = 0, cut = 0, direct = 0, additions = 0, taken = 0;
   };
   std::vector<Reducer> reducers(workers);
   // The stored form of each column: the number of its rows (with kTailFlag
   // when rows follow that were not looked at), then the rows from the pivot
-  // on, then for kTailFlag the address of those other rows in pivot order.
-  // The first row of a stored column comes before all the rows it stands for.
+  // on, over F_p then their coefficients (see coef_words), then for kTailFlag
+  // the address of those other rows in pivot order, with their coefficients.  The first row
+  // of a stored column comes before all the rows it stands for.
   std::unique_ptr<std::atomic<const uint32_t *>[]> stored(
       new std::atomic<const uint32_t *>[ctl_size]);
   static const uint32_t kZeroColumn[1] = {0};
@@ -1564,25 +1537,30 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
   cubicalripser::parallel_blocks(
       workers, workers, [&](unsigned worker, size_t, size_t) {
         Reducer &w = reducers[worker];
-        CubeQue heap;
+        Field field;
+        field.set_up(g, dim, 0);
+        typename Field::Heap heap;
         CachedColumn batch;
         std::vector<uint64_t> keys; // the critical rows of a chunk's columns
+        std::vector<uint32_t> key_coefs; // over F_p, their coefficients
         std::vector<uint32_t> found;
         struct Pending {
           size_t end;
-          const CachedColumn *tail;
+          const Stored *tail;
         };
         std::vector<Pending> pending;
         uint64_t replaced = 0, cells_out = 0, cut = 0;
-        auto pop = [&heap]() { // false when the row cancels
-          const uint64_t index = heap.top().index;
+        // The next row with the sum of its coefficients; false when it is 0.
+        auto pop = [&heap, &field](Entry &row) {
+          row = heap.top();
           heap.pop();
-          bool odd = true;
-          while (!heap.empty() && heap.top().index == index) {
+          typename Field::Sum sum = field.accumulate(typename Field::Sum(0), row);
+          while (!heap.empty() && Field::cube(heap.top()).index == Field::cube(row).index) {
+            sum = field.accumulate(sum, heap.top());
             heap.pop();
-            odd = !odd;
           }
-          return odd;
+          row = field.entry(Field::cube(row), sum);
+          return field.nonzero(sum);
         };
         for (;;) {
           const size_t begin = next.fetch_add(kChunk);
@@ -1590,28 +1568,33 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
             break;
           const size_t end = std::min(ctl_size, begin + kChunk);
           keys.clear();
+          key_coefs.clear();
           pending.clear();
           for (size_t i = begin; i < end; ++i) {
             heap.clear();
+            field.reset();
             coboundary(ctr[i], batch);
             for (const Cube &c : batch)
-              heap.push(c);
+              heap.push(field.term(ctr[i], c));
             const size_t first = keys.size();
-            const CachedColumn *tail = nullptr;
+            const Stored *tail = nullptr;
             uint32_t passed = 0;
+            Entry lead;
             while (!heap.empty()) {
-              const Cube lead = heap.top();
-              if (!pop())
+              if (!pop(lead))
                 continue;
-              if (!apparent(lead)) {
-                keys.push_back(lead.index);
+              const Cube &cell = Field::cube(lead);
+              if (!apparent(cell)) {
+                keys.push_back(cell.index);
+                if constexpr (Field::has_coefficients)
+                  key_coefs.push_back(Field::coef(lead));
                 continue;
               }
               if (passed >= budget && keys.size() != first) {
-                CachedColumn rest(1, lead);
+                Stored rest(1, lead);
+                Entry row;
                 while (!heap.empty()) {
-                  const Cube row = heap.top();
-                  if (pop())
+                  if (pop(row))
                     rest.push_back(row);
                 }
                 w.tails.push_back(std::move(rest));
@@ -1620,10 +1603,12 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
                 break;
               }
               ++passed;
-              coboundary(owner_of(lead), batch);
+              const Cube face = owner_of(cell);
+              coboundary(face, batch);
+              field.cancel_by_face(lead, face);
               for (const Cube &c : batch) {
-                if (c.index != lead.index)
-                  heap.push(c);
+                if (c.index != cell.index)
+                  heap.push(field.term(face, c));
               }
             }
             replaced += passed;
@@ -1644,11 +1629,15 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
             const uint32_t count = static_cast<uint32_t>(pd.end - at);
             const uint32_t *block = kZeroColumn;
             if (count != 0) {
-              uint32_t *b = w.arena.allocate(1 + count + (pd.tail != nullptr ? kTailWords : 0));
+              const size_t words = size_t{count} + coef_words<Field, Coef>(count);
+              uint32_t *b =
+                  w.arena.allocate(1 + words + (pd.tail != nullptr ? kTailWords : 0));
               b[0] = count | (pd.tail != nullptr ? kTailFlag : 0u);
               std::copy(found.begin() + at, found.begin() + pd.end, b + 1);
+              if constexpr (Field::has_coefficients)
+                store_coefs<Coef>(b + 1 + count, key_coefs, at, pd.end);
               if (pd.tail != nullptr)
-                std::memcpy(b + 1 + count, &pd.tail, sizeof(pd.tail));
+                std::memcpy(b + 1 + words, &pd.tail, sizeof(pd.tail));
               block = b;
             }
             stored[i].store(block, std::memory_order_relaxed);
@@ -1668,23 +1657,41 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
   cubicalripser::parallel_blocks(
       workers, workers, [&](unsigned worker, size_t, size_t) {
         Reducer &w = reducers[worker];
-        w.tree.resize(rows.size());
+        {
+          Field field;
+          field.set_up(g, dim, 0);
+          w.work.set_up(rows.size(), field);
+        }
+        w.lazy.set_up(g, dim, 0);
         const CubeComparator earlier_column; // the later of two rows as pivots
         uint64_t direct = 0, additions = 0, taken = 0;
 
-        auto add = [&w](const uint32_t *block) {
+        // Adds a stored column times the factor.
+        auto add = [&w](const uint32_t *block, uint32_t factor) {
           const uint32_t count = block_size(block);
-          for (uint32_t k = 1; k <= count; ++k)
-            w.tree.toggle(block[k]);
-          if (const CachedColumn *tail = block_tail(block)) {
+          if constexpr (Field::has_coefficients) {
+            const uint32_t *coefs = block + 1 + count;
+            for (uint32_t k = 1; k <= count; ++k)
+              w.work.add(block[k], w.work.mul(load_coef<Coef>(coefs, k - 1), factor));
+          } else {
+            for (uint32_t k = 1; k <= count; ++k)
+              w.work.toggle(block[k]);
+          }
+          if (const Stored *tail = block_tail<Field, Coef>(block)) {
+            w.lazy.set_factor(factor);
             w.lazy.add_run(tail->data(), tail->data() + tail->size());
             w.lazy_active = w.lazy_used = true;
           }
         };
+        // The factor by which a stored column whose pivot is that of the
+        // column at work cancels it.
+        auto cancelling = [&w](const uint32_t *block) {
+          return w.work.cancel_factor(block[1], pivot_coef<Field, Coef>(block));
+        };
         // The pivot of the column at work, kNoCell when the column is zero.
         auto lead = [&]() -> uint32_t {
           for (;;) {
-            const uint32_t r = w.tree.max();
+            const uint32_t r = w.work.max();
             if (!w.lazy_active)
               return r;
             const Cube h = w.lazy.pop_pivot();
@@ -1697,8 +1704,10 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
                 w.lazy.unpop();
                 return r;
               }
-              coboundary(owner_of(h), w.batch);
-              w.lazy.add_fresh(w.batch); // h cancels
+              const Cube face = owner_of(h);
+              coboundary(face, w.batch);
+              w.lazy.cancel_held_by(face);
+              w.lazy.add_fresh(face, w.batch); // h cancels
               continue;
             }
             const uint32_t rh = rank.find(h.index);
@@ -1706,20 +1715,33 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
               w.lazy.unpop();
               return r;
             }
-            w.lazy.drop();
-            w.tree.toggle(rh);
+            if constexpr (Field::has_coefficients) {
+              const uint32_t c = w.lazy.held_coef();
+              w.lazy.drop();
+              w.work.add(rh, c);
+            } else {
+              w.lazy.drop();
+              w.work.toggle(rh);
+            }
           }
         };
         // Stores the column at work, whose pivot is known, and empties it.
         auto publish = [&]() -> const uint32_t * {
           std::vector<uint32_t> &ranks = w.scratch;
+          std::vector<uint32_t> &coefs = w.scratch_coefs;
           ranks.clear();
-          for (uint32_t r; (r = w.tree.max()) != kNoCell; w.tree.toggle(r))
+          if constexpr (Field::has_coefficients)
+            coefs.clear();
+          for (uint32_t r; (r = w.work.max()) != kNoCell; w.work.toggle(r)) {
             ranks.push_back(r);
-          const CachedColumn *tail = nullptr;
+            if constexpr (Field::has_coefficients)
+              coefs.push_back(w.work.coef(r));
+          }
+          w.work.forget();
+          const Stored *tail = nullptr;
           if (w.lazy_used) {
             if (w.lazy_active) {
-              CachedColumn rest =
+              Stored rest =
                   w.lazy.reduced(w.runs, w.runs_tmp, w.run_ends, w.run_ends_tmp);
               if (!rest.empty()) {
                 w.tails.push_back(std::move(rest));
@@ -1730,11 +1752,14 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
             w.lazy_active = w.lazy_used = false;
           }
           const uint32_t count = static_cast<uint32_t>(ranks.size());
-          uint32_t *block = w.arena.allocate(1 + count + (tail != nullptr ? kTailWords : 0));
+          const size_t words = size_t{count} + coef_words<Field, Coef>(count);
+          uint32_t *block = w.arena.allocate(1 + words + (tail != nullptr ? kTailWords : 0));
           block[0] = count | (tail != nullptr ? kTailFlag : 0u);
           std::copy(ranks.begin(), ranks.end(), block + 1);
+          if constexpr (Field::has_coefficients)
+            store_coefs<Coef>(block + 1 + count, coefs, 0, count);
           if (tail != nullptr)
-            std::memcpy(block + 1 + count, &tail, sizeof(tail));
+            std::memcpy(block + 1 + words, &tail, sizeof(tail));
           return block;
         };
 
@@ -1762,6 +1787,7 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
                     w.lazy.clear();
                     w.lazy_used = false;
                   }
+                  w.work.forget();
                   stored[cur].store(kZeroColumn);
                   break;
                 }
@@ -1781,8 +1807,8 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
                   direct += added ? 0 : 1;
                   break;
                 }
-                add(stored[j].load());
-                add(block);
+                add(stored[j].load(), 1u);
+                add(block, cancelling(block));
                 loaded = added = true;
                 cur = j;
                 ++taken;
@@ -1794,10 +1820,10 @@ template <bool T> void CriticalPairs::Impl::reduce(uint8_t dim) {
               if (block_size(other) == 0 || other[1] != p)
                 continue; // that column moved on
               if (!loaded) {
-                add(block);
+                add(block, 1u);
                 loaded = true;
               }
-              add(other);
+              add(other, cancelling(other));
               added = true;
               ++additions;
             }
@@ -1879,7 +1905,14 @@ template <bool T> void CriticalPairs::Impl::dimension(uint8_t dim) {
     assemble(dim);
   if (dim + 2 == top)
     build_forest<T>(); // its merging cells are rows this reduction drops
-  reduce<T>(dim);
+  if (config.modulus == 2)
+    reduce<T, F2, void>(dim);
+  else if (config.modulus < (1u << 8))
+    reduce<T, Fp, uint8_t>(dim);
+  else if (config.modulus < (1u << 16))
+    reduce<T, Fp, uint16_t>(dim);
+  else
+    reduce<T, Fp, uint32_t>(dim);
   std::vector<Cube>().swap(columns);
 }
 

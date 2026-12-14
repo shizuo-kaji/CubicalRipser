@@ -73,9 +73,7 @@ bool wants_critical_cells(const Config &config) {
 // requested or leaves the input to the reduction of every cell.
 bool critical_cells(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
                     const Config &config, StageTimer &timer) {
-  // Its reduction is over F_2 only; F_p reduces every cell.
-  if (config.modulus != 2 || !wants_critical_cells(config) ||
-      !CriticalPairs::supports(dcg))
+  if (!wants_critical_cells(config) || !CriticalPairs::supports(dcg))
     return false;
   static const char *const stage[] = {"", "Dimension 1", "Dimension 2",
                                       "Dimension 3", "Dimension 4"};
