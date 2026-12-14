@@ -71,14 +71,14 @@ def test_threshold_and_maxdim_are_checked_as_in_python(run_cli, run_cli_process,
         assert result.returncode == 1 and message in result.stderr
 
 
-@pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("option,value,name", [
-    ("--maxdim", "0.9", "maxdim"),
-    ("-m", "1oops", "maxdim"),
-    ("--threshold", "2e", "threshold"),
-    ("-mc", "1x", "min recursion"),
-    ("--cache_size", "20 30", "cache size"),
-    ("--threads", "1.5", "threads"),
+# Both programs parse the options with the same code.
+@pytest.mark.parametrize("option,value,name,filtration", [
+    ("--maxdim", "0.9", "maxdim", "V"),
+    ("-m", "1oops", "maxdim", "T"),
+    ("--threshold", "2e", "threshold", "V"),
+    ("-mc", "1x", "min recursion", "T"),
+    ("--cache_size", "20 30", "cache size", "V"),
+    ("--threads", "1.5", "threads", "T"),
 ])
 def test_numeric_options_reject_trailing_characters(run_cli_process, filtration, option, value, name):
     result = run_cli_process(np.array([0., 1.]), filtration, option, value)
@@ -96,8 +96,9 @@ def test_numeric_options_accept_complete_numbers(run_cli, filtration):
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("shape", [(30, 31), (5, 6, 7), (4, 5, 4, 5)])
-@pytest.mark.parametrize("options", [[], ["--embedded"], ["--top_dim"]])
+@pytest.mark.parametrize("shape, options", [
+    ((30, 31), []), ((5, 6, 7), ["--embedded"]), ((4, 5, 4, 5), ["--top_dim"]),
+])
 def test_print_shows_the_output_table(tmp_path, run_cli_process, filtration, shape, options):
     # --print lists the rows of the output file, with the same locations.
     arr = datasets.uniform_noise(shape, seed=4)
@@ -143,4 +144,4 @@ def test_nan_input_is_an_error(run_cli_process, filtration, shape, index, option
     arr[index] = np.nan
     result = run_cli_process(arr, filtration, "--maxdim", "0", *options)
     assert result.returncode == 1
-    assert f"input value at index {index} is NaN" in result.stderr
+    assert f"input value at index {index} is NaN, which has no place in a filtration" in result.stderr

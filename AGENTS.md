@@ -122,7 +122,7 @@ pytest
 ```
 
 `tests/` covers correctness (dimension-by-dimension checks against known topology in
-`test_3d_hole.py`, `test_4d_hole.py`, `test_alexander.py`), the computation from critical
+`test_datasets.py`, and the duality in `test_alexander.py`), the computation from critical
 cells against the reduction of every cell (`test_critical_cells.py`), `top_dim` against the
 full computation (`test_top_dim.py`, `test_periodic.py`), Fortran/C layout handling, memory
 behavior (`test_cripser_memory.py`), representative cycles, vectorization, and comparison

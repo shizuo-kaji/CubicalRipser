@@ -26,9 +26,11 @@ def test_every_component_below_the_threshold_is_reported(run_cli, filtration, sh
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("embedded", [False, True])
-@pytest.mark.parametrize("shape", [(12, 13), (6, 7, 5)])
-@pytest.mark.parametrize("top_dim", [False, True])
+# test_threshold.py checks every combination through Python.
+@pytest.mark.parametrize("shape, embedded, top_dim", [
+    ((12, 13), False, False), ((6, 7, 5), True, False), ((6, 7, 5), False, True),
+    ((12, 13), True, True),
+])
 def test_threshold_truncates_the_unthresholded_output(
     run_cli, filtration, embedded, shape, top_dim
 ):
@@ -56,9 +58,8 @@ def test_threshold_truncates_the_unthresholded_output(
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("shape", [(4, 5), (4, 5, 3)])
-@pytest.mark.parametrize("options", [
-    [], ["--embedded"], ["--top_dim"], ["--embedded", "--top_dim"], ["--embedded", "--periodic"],
-])
+# test_threshold.py checks the other options through Python.
+@pytest.mark.parametrize("options", [["--embedded"], ["--embedded", "--top_dim"]])
 def test_nothing_is_born_below_minus_inf(run_cli, filtration, shape, options):
     # The embedding's frame, at -DBL_MAX, is above the threshold too.
     arr = np.random.default_rng(0).random(shape)

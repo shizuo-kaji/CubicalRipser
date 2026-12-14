@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 
-@pytest.mark.parametrize(("shape", "order"), [((7, 8), "C"), ((7, 8, 9), "F")])
-@pytest.mark.parametrize("construction", ["V", "T"])
+# The adapter has no branch that depends on the construction and the layout together.
+@pytest.mark.parametrize(("construction", "shape", "order"), [("V", (7, 8), "C"), ("T", (7, 8, 9), "F")])
 def test_gudhi_subprocess_preserves_diagonal_connectivity_and_cavities(
     tmp_path, monkeypatch, shape, order, construction
 ):

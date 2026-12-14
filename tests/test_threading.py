@@ -8,9 +8,11 @@ import pytest
 import cripser
 
 
+# 1D and 2D input is split among workers from 2 * 2^16 pixels on: these take
+# up to four.
 @pytest.mark.parametrize(
     "shape, maxdim",
-    [((256, 256), 1), ((3000,), 0), ((24, 24, 24), 2)],
+    [((512, 512), 1), ((300000,), 0), ((24, 24, 24), 2)],
 )
 def test_thread_count_does_not_change_output(compute_ph_raw, shape, maxdim):
     arr = np.random.default_rng(1).random(shape)

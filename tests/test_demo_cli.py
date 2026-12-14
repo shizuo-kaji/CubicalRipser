@@ -49,10 +49,11 @@ def test_demo_numpy_batch_preserves_input_on_rerun(tmp_path):
     path = tmp_path / "field.npy"
     field = np.array([[0., 3., 5.], [4., 1., 6.]])
     np.save(path, field)
+    # A diagram left by an earlier run is neither read as input nor kept stale.
+    np.save(tmp_path / "field.ph.npy", np.zeros((1, 9)))
     command = [sys.executable, str(Path(cr.__file__)), str(tmp_path), "--batch", "1", "-it", "npy",
                "--filtration", "T", "--shift_value", "7"]
-    for _ in range(2):
-        subprocess.run(command, check=True)
+    subprocess.run(command, check=True)
     np.testing.assert_array_equal(np.load(path), field)
     np.testing.assert_array_equal(np.load(tmp_path / "field.ph.npy"), cripser.computePH_T(field + 7))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["field.npy", "field.ph.npy"]

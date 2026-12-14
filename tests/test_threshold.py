@@ -28,26 +28,26 @@ def _destroyer(table):
 @pytest.mark.parametrize("embedded", [False, True])
 @pytest.mark.parametrize("shape", [(40,), (12, 13), (41, 37), (6, 7, 5), (4, 5, 3, 4)])
 @pytest.mark.parametrize("top_dim", [False, True])
-@pytest.mark.parametrize("t", [2.5, 3.0])
-def test_threshold_truncates_the_unthresholded_output(filtration, embedded, shape, top_dim, t):
+def test_threshold_truncates_the_unthresholded_output(filtration, embedded, shape, top_dim):
     rng = np.random.default_rng(3)
     arr = rng.integers(0, 6, shape).astype(np.float64)
-    if embedded:
-        t = -t
     kwargs = dict(filtration=filtration, embedded=embedded, top_dim=top_dim, maxdim=arr.ndim - 1)
-
     full = compute_ph(arr, **kwargs)
-    expected = full[full[:, 1] < t].copy()
-    expected[expected[:, 2] >= t, 2] = t
-    table = compute_ph(arr, threshold=t, **kwargs)
-    assert _pairs(table) == _pairs(expected)
+    # Between two values, and at a value, which does not enter.
+    for t in (2.5, 3.0):
+        if embedded:
+            t = -t
+        expected = full[full[:, 1] < t].copy()
+        expected[expected[:, 2] >= t, 2] = t
+        table = compute_ph(arr, threshold=t, **kwargs)
+        assert _pairs(table) == _pairs(expected), t
 
-    # Classes alive at the threshold have no destroyer; the others die below it.
-    destroyer = _destroyer(table)
-    alive = table[:, 2] == t
-    assert np.all(destroyer[alive] == -1)
-    assert np.all(destroyer[~alive] >= 0)
-    assert np.all(table[:, 2] <= t)
+        # Classes alive at the threshold have no destroyer; the others die below it.
+        destroyer = _destroyer(table)
+        alive = table[:, 2] == t
+        assert np.all(destroyer[alive] == -1)
+        assert np.all(destroyer[~alive] >= 0)
+        assert np.all(table[:, 2] <= t)
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
@@ -92,14 +92,23 @@ def _with_infinities(shape, seed):
     return arr
 
 
+# Each periodic setting once per shape: on 1D input "first" is "all" and
+# "all_but_last" is "none", on 2D input "first" is "all_but_last".
+_BOTTOM_CASES = [
+    (shape, periodic)
+    for shape in [(9,), (4, 5), (6, 7), (4, 5, 3), (3, 4, 3, 3)]
+    for periodic in ["none", "first", "all_but_last", "all"]
+    if not (len(shape) == 1 and periodic in ("first", "all_but_last"))
+    and not (len(shape) == 2 and periodic == "all_but_last")
+]
+
+
 @pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("embedded", [False, True])
-@pytest.mark.parametrize("shape", [(9,), (4, 5), (6, 7), (4, 5, 3), (3, 4, 3, 3)])
+@pytest.mark.parametrize("shape, periodic", _BOTTOM_CASES)
 @pytest.mark.parametrize("top_dim", [False, True])
-@pytest.mark.parametrize("periodic", ["none", "first", "all_but_last", "all"])
-@pytest.mark.parametrize("t", [-np.inf, -np.finfo(np.float64).max])
 def test_threshold_at_the_bottom_truncates_the_unthresholded_output(
-    filtration, embedded, shape, top_dim, periodic, t
+    filtration, embedded, shape, periodic, top_dim
 ):
     # Nothing is born below -inf, and only values at -inf below -DBL_MAX: the
     # embedding's frame, at -DBL_MAX, is not.  It used to enter under -inf
@@ -109,12 +118,13 @@ def test_threshold_at_the_bottom_truncates_the_unthresholded_output(
     kwargs = dict(filtration=filtration, embedded=embedded, top_dim=top_dim,
                   periodic=_periodic(periodic, arr.ndim), maxdim=arr.ndim, inf_cutoff=False)
     full = compute_ph(arr, **kwargs)
-    expected = full[full[:, 1] < t].copy()
-    expected[expected[:, 2] >= t, 2] = t
-    table = compute_ph(arr, threshold=t, **kwargs)
-    assert _pairs(table) == _pairs(expected)
-    if t == -np.inf:
-        assert len(table) == 0
+    for t in (-np.inf, -np.finfo(np.float64).max):
+        expected = full[full[:, 1] < t].copy()
+        expected[expected[:, 2] >= t, 2] = t
+        table = compute_ph(arr, threshold=t, **kwargs)
+        assert _pairs(table) == _pairs(expected), t
+        if t == -np.inf:
+            assert len(table) == 0
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])

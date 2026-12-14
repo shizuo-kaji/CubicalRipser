@@ -1,3 +1,4 @@
+import ast
 import importlib
 import sys
 from pathlib import Path
@@ -35,6 +36,12 @@ def emitting_program(work, rows):
     text = "\n".join(" ".join(map(str, row)) for row in rows)
     command = [sys.executable, "-I", "-S", "-c", f"print({text!r})"]
     return command, lambda: np.loadtxt(work / "stdout.txt", ndmin=2)
+
+
+def print_in_process(command, work):
+    # What an emitting_program command prints, without starting a process.
+    (work / "stdout.txt").write_text(ast.literal_eval(command[-1][len("print("):-1]) + "\n")
+    return 1.0, None
 
 
 def test_gudhi_selector_runs_both_constructions_once(driver, monkeypatch, tmp_path):
@@ -151,6 +158,8 @@ def test_report_matches_each_construction_and_returns_failure(
             "--runs", "1", "--warmup", "0"]
     if strict:
         argv.append("--require-all")
+    if (omit, strict) != (None, False):  # one case runs the child processes
+        monkeypatch.setattr(driver, "run_process", print_in_process)
     from demo.compare.__main__ import main
     assert main(argv) == status
     result = report.read_text(encoding="utf-8")

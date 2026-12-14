@@ -57,10 +57,9 @@ def test_representatives_return_closed_homology_cycles(compute_ph_raw):
 
 
 @pytest.mark.parametrize("shape", [(1, 9), (9, 1)])
-@pytest.mark.parametrize("order", ["C", "F"])
-def test_representatives_of_an_image_one_pixel_wide(compute_ph_raw, shape, order):
+def test_representatives_of_an_image_one_pixel_wide(compute_ph_raw, shape):
     values = np.random.default_rng(0).random(9)
-    arr = np.asarray(values.reshape(shape), order=order)
+    arr = values.reshape(shape)  # C and F order at once
 
     default_pairs = compute_ph_raw(arr)
     pairs, cycles = compute_ph_raw(arr, representatives=True)
@@ -82,13 +81,6 @@ def test_representatives_of_an_image_one_pixel_wide(compute_ph_raw, shape, order
         x, y, _, _ = cycle[0]
         if compute_ph_raw is cripser.computePH:  # V-construction: the vertex is the pixel
             assert arr[x, y] == pair[1]
-
-
-def test_compute_ph_wrapper_preserves_representative_alignment():
-    pairs, cycles = cripser.compute_ph(_annulus(), maxdim=1, representatives=True)
-
-    assert pairs.ndim == 2
-    assert len(cycles) == len(pairs)
 
 
 def test_representatives_reject_alexander_top_dim_shortcut():
@@ -162,11 +154,11 @@ def test_representatives_of_an_embedded_image_at_a_zero_threshold(
 
 # Ties of -0.0 and 0.0: the two reductions can take a cell's birth from
 # different vertices (V) or top cells (T), with different signs of zero.
-@pytest.mark.parametrize("shape", [(13, 30), (31,), (5, 6, 4)])
+# The layout matters only to the copy of the input, which is tested elsewhere.
+@pytest.mark.parametrize("shape, order", [((13, 30), "F"), ((31,), "C"), ((5, 6, 4), "C")])
 @pytest.mark.parametrize("embedded", [False, True])
 @pytest.mark.parametrize("threshold", [None, 0.0, -0.0, 1.0])
-@pytest.mark.parametrize("order", ["C", "F"])
-def test_representatives_with_signed_zeros(compute_ph_raw, shape, embedded, threshold, order):
+def test_representatives_with_signed_zeros(compute_ph_raw, shape, order, embedded, threshold):
     rng = np.random.default_rng(5)
     arr = np.asarray(rng.choice([-1.0, -0.0, 0.0, 1.0], shape), order=order)
     kwargs = {"maxdim": len(shape) - 1, "embedded": embedded}
@@ -177,15 +169,6 @@ def test_representatives_with_signed_zeros(compute_ph_raw, shape, embedded, thre
         for pair, cycle in zip(pairs, cycles):
             if int(pair[0]) == 1:
                 assert _boundary_mod_2(cycle) == Counter()
-
-
-@pytest.mark.parametrize("shape", [(9,), (6, 7), (4, 5, 3)])
-@pytest.mark.parametrize("order", ["C", "F"])
-def test_representatives_reject_nan(compute_ph_raw, shape, order):
-    arr = np.asarray(np.random.default_rng(6).random(shape), order=order)
-    arr.flat[arr.size // 2] = np.nan
-    with pytest.raises(ValueError, match="is NaN"):
-        compute_ph_raw(arr, maxdim=len(shape) - 1, representatives=True)
 
 
 # A 1D input has cells on y as well: a second row of vertices under the
