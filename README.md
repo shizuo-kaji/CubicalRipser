@@ -14,6 +14,8 @@ time-varying binary masks, and PyTorch integration.
 [Try in Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb) ·
 [Release notes](docs/release-notes.md)
 
+![Overview: NumPy arrays (time series, images, volumes, mask sequences) go into compute_ph, which returns persistence intervals with creator and destroyer locations. The table feeds persistence diagrams, cycle plots, persistence images and histogram volumes. With PyTorch, a topological loss sends gradients back to the creator and destroyer pixels.](docs/images/overview.svg)
+
 ## Quickstart
 
 Python 3.9 or later:

@@ -1,0 +1,531 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="660" viewBox="0 0 1000 660" role="img" aria-labelledby="title desc">
+<title id="title">What CubicalRipser does</title>
+<desc id="desc">Arrays with one to four axes (time series, images, volumes, mask sequences) go into compute_ph, which computes cubical persistent homology in C++ and returns a table of intervals with birth, death, creator and destroyer locations. The table feeds persistence diagrams, cycle plots, persistence images and spatial histogram volumes. With PyTorch, compute_ph_torch makes the computation differentiable: a topological loss sends gradients back to the creator and destroyer pixels.</desc>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/></marker>
+<marker id="aho" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d9480f"/></marker>
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #1f2328; }
+.h { font-size: 16px; font-weight: 600; }
+.s { font-size: 12.5px; fill: #59636e; }
+.it { font-size: 14px; font-weight: 600; }
+.ic { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 12.5px; font-weight: 600; }
+.d { font-size: 12.5px; fill: #59636e; }
+.f { font-size: 12px; fill: #59636e; }
+.fc { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 11px; fill: #59636e; }
+.badge { font-size: 13px; font-weight: 700; fill: #ffffff; }
+.chip { font-size: 11px; }
+.tb { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 11.5px; }
+.vt { font-size: 13px; font-weight: 600; }
+.th { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 10.5px; fill: #59636e; }
+.code { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 13px; font-weight: 600; }
+.code2 { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 12px; }
+.back { font-size: 12.5px; fill: #a63a0c; }
+</style>
+</defs>
+<rect x="0.5" y="0.5" width="999" height="659" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+<!-- 1. Input -->
+<rect x="20" y="20" width="250" height="410" rx="12" fill="#f1f7ff" stroke="#0969da" stroke-opacity="0.35"/>
+<circle cx="44" cy="45" r="11" fill="#0969da"/>
+<text x="44" y="49.5" class="badge" text-anchor="middle">1</text>
+<text x="64" y="50" class="h">Input</text>
+<text x="36" y="72" class="s">NumPy arrays with 1–4 axes</text>
+<rect x="36" y="94" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<polyline points="41.0,118.5 44.0,114.0 47.0,121.5 50.0,111.0 53.0,115.5 56.0,106.5 59.0,120.0 62.0,117.0 65.0,127.5 68.0,123.0 71.0,112.5 74.0,117.0 77.0,114.0" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="94" y="113" class="it">1D time series</text>
+<text x="94" y="131" class="d">signals, spectra</text>
+<rect x="36" y="156" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="39" y="159" width="8" height="8" fill="#d1d4d8"/>
+<rect x="47" y="159" width="8" height="8" fill="#b4b8bc"/>
+<rect x="55" y="159" width="8" height="8" fill="#979ca1"/>
+<rect x="63" y="159" width="8" height="8" fill="#a1a5aa"/>
+<rect x="71" y="159" width="8" height="8" fill="#c7cbcf"/>
+<rect x="39" y="167" width="8" height="8" fill="#a1a5aa"/>
+<rect x="47" y="167" width="8" height="8" fill="#5d6269"/>
+<rect x="55" y="167" width="8" height="8" fill="#4a5057"/>
+<rect x="63" y="167" width="8" height="8" fill="#676c72"/>
+<rect x="71" y="167" width="8" height="8" fill="#aaaeb3"/>
+<rect x="39" y="175" width="8" height="8" fill="#8e9298"/>
+<rect x="47" y="175" width="8" height="8" fill="#545960"/>
+<rect x="55" y="175" width="8" height="8" fill="#dbdee2"/>
+<rect x="63" y="175" width="8" height="8" fill="#545960"/>
+<rect x="71" y="175" width="8" height="8" fill="#979ca1"/>
+<rect x="39" y="183" width="8" height="8" fill="#aaaeb3"/>
+<rect x="47" y="183" width="8" height="8" fill="#71767c"/>
+<rect x="55" y="183" width="8" height="8" fill="#40464e"/>
+<rect x="63" y="183" width="8" height="8" fill="#5d6269"/>
+<rect x="71" y="183" width="8" height="8" fill="#b4b8bc"/>
+<rect x="39" y="191" width="8" height="8" fill="#dbdee2"/>
+<rect x="47" y="191" width="8" height="8" fill="#bec2c6"/>
+<rect x="55" y="191" width="8" height="8" fill="#8e9298"/>
+<rect x="63" y="191" width="8" height="8" fill="#a1a5aa"/>
+<rect x="71" y="191" width="8" height="8" fill="#d1d4d8"/>
+<text x="94" y="175" class="it">2D images</text>
+<text x="94" y="193" class="d">photos, microscopy</text>
+<rect x="36" y="218" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<polygon points="43,233 53,223 77,223 67,233" fill="#cfe2fb" stroke="#0969da" stroke-width="1"/>
+<polygon points="67,233 77,223 77,247 67,257" fill="#9fc3f2" stroke="#0969da" stroke-width="1"/>
+<rect x="43" y="233" width="24" height="24" fill="#e6f0fd" stroke="#0969da" stroke-width="1"/>
+<line x1="51" y1="233" x2="51" y2="257" stroke="#0969da" stroke-opacity="0.45"/>
+<line x1="43" y1="241" x2="67" y2="241" stroke="#0969da" stroke-opacity="0.45"/>
+<line x1="59" y1="233" x2="59" y2="257" stroke="#0969da" stroke-opacity="0.45"/>
+<line x1="43" y1="249" x2="67" y2="249" stroke="#0969da" stroke-opacity="0.45"/>
+<text x="94" y="237" class="it">3D / 4D volumes</text>
+<text x="94" y="255" class="d">CT, MRI, simulations</text>
+<rect x="36" y="280" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="41" y="299" width="22" height="22" fill="#ffffff" stroke="#0969da" stroke-width="1"/>
+<rect x="44" y="302" width="4" height="4" fill="#ffffff"/>
+<rect x="48" y="302" width="4" height="4" fill="#0969da"/>
+<rect x="52" y="302" width="4" height="4" fill="#0969da"/>
+<rect x="56" y="302" width="4" height="4" fill="#ffffff"/>
+<rect x="44" y="306" width="4" height="4" fill="#0969da"/>
+<rect x="48" y="306" width="4" height="4" fill="#0969da"/>
+<rect x="52" y="306" width="4" height="4" fill="#0969da"/>
+<rect x="56" y="306" width="4" height="4" fill="#0969da"/>
+<rect x="44" y="310" width="4" height="4" fill="#0969da"/>
+<rect x="48" y="310" width="4" height="4" fill="#0969da"/>
+<rect x="52" y="310" width="4" height="4" fill="#0969da"/>
+<rect x="56" y="310" width="4" height="4" fill="#0969da"/>
+<rect x="44" y="314" width="4" height="4" fill="#ffffff"/>
+<rect x="48" y="314" width="4" height="4" fill="#0969da"/>
+<rect x="52" y="314" width="4" height="4" fill="#0969da"/>
+<rect x="56" y="314" width="4" height="4" fill="#ffffff"/>
+<rect x="48" y="292" width="22" height="22" fill="#ffffff" stroke="#0969da" stroke-width="1"/>
+<rect x="51" y="295" width="4" height="4" fill="#0969da"/>
+<rect x="55" y="295" width="4" height="4" fill="#0969da"/>
+<rect x="59" y="295" width="4" height="4" fill="#0969da"/>
+<rect x="63" y="295" width="4" height="4" fill="#ffffff"/>
+<rect x="51" y="299" width="4" height="4" fill="#0969da"/>
+<rect x="55" y="299" width="4" height="4" fill="#ffffff"/>
+<rect x="59" y="299" width="4" height="4" fill="#0969da"/>
+<rect x="63" y="299" width="4" height="4" fill="#0969da"/>
+<rect x="51" y="303" width="4" height="4" fill="#0969da"/>
+<rect x="55" y="303" width="4" height="4" fill="#0969da"/>
+<rect x="59" y="303" width="4" height="4" fill="#0969da"/>
+<rect x="63" y="303" width="4" height="4" fill="#0969da"/>
+<rect x="51" y="307" width="4" height="4" fill="#ffffff"/>
+<rect x="55" y="307" width="4" height="4" fill="#0969da"/>
+<rect x="59" y="307" width="4" height="4" fill="#0969da"/>
+<rect x="63" y="307" width="4" height="4" fill="#ffffff"/>
+<rect x="55" y="285" width="22" height="22" fill="#ffffff" stroke="#0969da" stroke-width="1"/>
+<rect x="58" y="288" width="4" height="4" fill="#0969da"/>
+<rect x="62" y="288" width="4" height="4" fill="#0969da"/>
+<rect x="66" y="288" width="4" height="4" fill="#0969da"/>
+<rect x="70" y="288" width="4" height="4" fill="#0969da"/>
+<rect x="58" y="292" width="4" height="4" fill="#0969da"/>
+<rect x="62" y="292" width="4" height="4" fill="#ffffff"/>
+<rect x="66" y="292" width="4" height="4" fill="#ffffff"/>
+<rect x="70" y="292" width="4" height="4" fill="#0969da"/>
+<rect x="58" y="296" width="4" height="4" fill="#0969da"/>
+<rect x="62" y="296" width="4" height="4" fill="#ffffff"/>
+<rect x="66" y="296" width="4" height="4" fill="#ffffff"/>
+<rect x="70" y="296" width="4" height="4" fill="#0969da"/>
+<rect x="58" y="300" width="4" height="4" fill="#0969da"/>
+<rect x="62" y="300" width="4" height="4" fill="#0969da"/>
+<rect x="66" y="300" width="4" height="4" fill="#0969da"/>
+<rect x="70" y="300" width="4" height="4" fill="#0969da"/>
+<text x="94" y="299" class="it">Mask sequences</text>
+<text x="94" y="317" class="d">videos, time-lapse</text>
+<line x1="36" y1="350" x2="254" y2="350" stroke="#0969da" stroke-opacity="0.2"/>
+<text x="36" y="368" class="f">Read: images, DICOM, NRRD, NPY, CSV,</text>
+<text x="36" y="384" class="f">Perseus, DIPHA, slice stacks</text>
+<text x="36" y="400" class="f">Prepare: binarize, distance transforms</text>
+<!-- 2. Compute -->
+<rect x="310" y="20" width="340" height="410" rx="12" fill="#f7f3ff" stroke="#8250df" stroke-opacity="0.35"/>
+<circle cx="334" cy="45" r="11" fill="#8250df"/>
+<text x="334" y="49.5" class="badge" text-anchor="middle">2</text>
+<text x="354" y="50" class="h">Persistent homology</text>
+<text x="326" y="72" class="s">compute_ph · CLI · multi-threaded C++ core</text>
+<rect x="369.5" y="89.5" width="57" height="57" rx="3" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="371.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="379.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="387.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="395.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="403.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="411.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="419.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="371.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="379.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="387.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="395.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="403.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="411.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="419.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="371.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="379.0" y="107" width="7" height="7" fill="#8250df"/>
+<rect x="387.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="395.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="403.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="411.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="419.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="371.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="379.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="387.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="395.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="403.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="411.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="419.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="371.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="379.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="387.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="395.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="403.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="411.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="419.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="371.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="379.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="387.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="395.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="403.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="411.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="419.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="371.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="379.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="387.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="395.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="403.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="411.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="419.0" y="139" width="7" height="7" fill="#eceef2"/>
+<text x="398" y="162" class="d" text-anchor="middle">t₁</text>
+<line x1="430.0" y1="118" x2="448.0" y2="118" stroke="#8c959f" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="451.5" y="89.5" width="57" height="57" rx="3" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="453.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="461.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="469.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="477.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="485.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="493.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="501.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="453.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="461.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="469.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="477.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="485.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="493.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="501.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="453.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="461.0" y="107" width="7" height="7" fill="#8250df"/>
+<rect x="469.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="477.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="485.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="493.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="501.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="453.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="461.0" y="115" width="7" height="7" fill="#8250df"/>
+<rect x="469.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="477.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="485.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="493.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="501.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="453.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="461.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="469.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="477.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="485.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="493.0" y="123" width="7" height="7" fill="#8250df"/>
+<rect x="501.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="453.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="461.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="469.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="477.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="485.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="493.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="501.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="453.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="461.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="469.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="477.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="485.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="493.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="501.0" y="139" width="7" height="7" fill="#eceef2"/>
+<text x="480" y="162" class="d" text-anchor="middle">t₂</text>
+<line x1="512.0" y1="118" x2="530.0" y2="118" stroke="#8c959f" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="533.5" y="89.5" width="57" height="57" rx="3" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="535.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="543.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="551.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="559.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="567.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="575.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="583.0" y="91" width="7" height="7" fill="#eceef2"/>
+<rect x="535.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="543.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="551.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="559.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="567.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="575.0" y="99" width="7" height="7" fill="#8250df"/>
+<rect x="583.0" y="99" width="7" height="7" fill="#eceef2"/>
+<rect x="535.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="543.0" y="107" width="7" height="7" fill="#8250df"/>
+<rect x="551.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="559.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="567.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="575.0" y="107" width="7" height="7" fill="#8250df"/>
+<rect x="583.0" y="107" width="7" height="7" fill="#eceef2"/>
+<rect x="535.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="543.0" y="115" width="7" height="7" fill="#8250df"/>
+<rect x="551.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="559.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="567.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="575.0" y="115" width="7" height="7" fill="#8250df"/>
+<rect x="583.0" y="115" width="7" height="7" fill="#eceef2"/>
+<rect x="535.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="543.0" y="123" width="7" height="7" fill="#8250df"/>
+<rect x="551.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="559.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="567.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="575.0" y="123" width="7" height="7" fill="#8250df"/>
+<rect x="583.0" y="123" width="7" height="7" fill="#eceef2"/>
+<rect x="535.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="543.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="551.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="559.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="567.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="575.0" y="131" width="7" height="7" fill="#8250df"/>
+<rect x="583.0" y="131" width="7" height="7" fill="#eceef2"/>
+<rect x="535.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="543.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="551.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="559.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="567.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="575.0" y="139" width="7" height="7" fill="#eceef2"/>
+<rect x="583.0" y="139" width="7" height="7" fill="#eceef2"/>
+<text x="562" y="162" class="d" text-anchor="middle">t₃</text>
+<text x="480" y="186" class="d" text-anchor="middle">As the threshold t rises, record when components (H₀),</text>
+<text x="480" y="202" class="d" text-anchor="middle">loops (H₁) and voids (H₂) are born and die</text>
+<rect x="328" y="226" width="40" height="40" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<line x1="334" y1="232" x2="362" y2="232" stroke="#8c959f" stroke-width="1.2"/>
+<line x1="334" y1="232" x2="334" y2="260" stroke="#8c959f" stroke-width="1.2"/>
+<line x1="334" y1="246" x2="362" y2="246" stroke="#8c959f" stroke-width="1.2"/>
+<line x1="348" y1="232" x2="348" y2="260" stroke="#8c959f" stroke-width="1.2"/>
+<line x1="334" y1="260" x2="362" y2="260" stroke="#8c959f" stroke-width="1.2"/>
+<line x1="362" y1="232" x2="362" y2="260" stroke="#8c959f" stroke-width="1.2"/>
+<circle cx="334" cy="232" r="3.6" fill="#8250df" fill-opacity="0.45"/>
+<circle cx="348" cy="232" r="3.6" fill="#8250df" fill-opacity="0.95"/>
+<circle cx="362" cy="232" r="3.6" fill="#8250df" fill-opacity="0.70"/>
+<circle cx="334" cy="246" r="3.6" fill="#8250df" fill-opacity="0.70"/>
+<circle cx="348" cy="246" r="3.6" fill="#8250df" fill-opacity="0.45"/>
+<circle cx="362" cy="246" r="3.6" fill="#8250df" fill-opacity="0.95"/>
+<circle cx="334" cy="260" r="3.6" fill="#8250df" fill-opacity="0.95"/>
+<circle cx="348" cy="260" r="3.6" fill="#8250df" fill-opacity="0.70"/>
+<circle cx="362" cy="260" r="3.6" fill="#8250df" fill-opacity="0.45"/>
+<text x="374" y="243" class="vt">V-construction</text>
+<text x="374" y="259" class="d">pixel = vertex</text>
+<rect x="488" y="226" width="40" height="40" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="492" y="230" width="10" height="10" fill="#8250df" fill-opacity="0.35"/>
+<rect x="503" y="230" width="10" height="10" fill="#8250df" fill-opacity="0.85"/>
+<rect x="514" y="230" width="10" height="10" fill="#8250df" fill-opacity="0.60"/>
+<rect x="492" y="241" width="10" height="10" fill="#8250df" fill-opacity="0.60"/>
+<rect x="503" y="241" width="10" height="10" fill="#8250df" fill-opacity="0.35"/>
+<rect x="514" y="241" width="10" height="10" fill="#8250df" fill-opacity="0.85"/>
+<rect x="492" y="252" width="10" height="10" fill="#8250df" fill-opacity="0.85"/>
+<rect x="503" y="252" width="10" height="10" fill="#8250df" fill-opacity="0.60"/>
+<rect x="514" y="252" width="10" height="10" fill="#8250df" fill-opacity="0.35"/>
+<text x="534" y="243" class="vt">T-construction</text>
+<text x="534" y="259" class="d">pixel = square</text>
+<rect x="326.0" y="282" width="124" height="20" rx="10" fill="#ffffff" stroke="#8250df" stroke-opacity="0.5"/>
+<text x="388" y="296" class="chip" text-anchor="middle">periodic boundaries</text>
+<rect x="456.0" y="282" width="112" height="20" rx="10" fill="#ffffff" stroke="#8250df" stroke-opacity="0.5"/>
+<text x="512" y="296" class="chip" text-anchor="middle">Alexander duality</text>
+<rect x="574.0" y="282" width="60" height="20" rx="10" fill="#ffffff" stroke="#8250df" stroke-opacity="0.5"/>
+<text x="604" y="296" class="chip" text-anchor="middle">top_dim</text>
+<rect x="342.0" y="308" width="136" height="20" rx="10" fill="#ffffff" stroke="#8250df" stroke-opacity="0.5"/>
+<text x="410" y="322" class="chip" text-anchor="middle">representative cycles</text>
+<rect x="484.0" y="308" width="56" height="20" rx="10" fill="#ffffff" stroke="#8250df" stroke-opacity="0.5"/>
+<text x="512" y="322" class="chip" text-anchor="middle">zigzag</text>
+<rect x="546.0" y="308" width="72" height="20" rx="10" fill="#ffffff" stroke="#8250df" stroke-opacity="0.5"/>
+<text x="582" y="322" class="chip" text-anchor="middle">threshold</text>
+<rect x="326" y="342" width="308" height="70" rx="6" fill="#ffffff" stroke="#8250df" stroke-opacity="0.35"/>
+<text x="354" y="357" class="th" text-anchor="middle">dim</text>
+<text x="406" y="357" class="th" text-anchor="middle">birth</text>
+<text x="460" y="357" class="th" text-anchor="middle">death</text>
+<text x="528" y="357" class="th" text-anchor="middle">creator</text>
+<text x="600" y="357" class="th" text-anchor="middle">destroyer</text>
+<line x1="334" y1="363" x2="626" y2="363" stroke="#d0d7de"/>
+<text x="354" y="379" class="tb" text-anchor="middle">0</text>
+<text x="406" y="379" class="tb" text-anchor="middle">0.02</text>
+<text x="460" y="379" class="tb" text-anchor="middle">∞</text>
+<text x="528" y="379" class="tb" text-anchor="middle">(4, 1)</text>
+<text x="600" y="379" class="tb" text-anchor="middle">—</text>
+<text x="354" y="393" class="tb" text-anchor="middle">1</text>
+<text x="406" y="393" class="tb" text-anchor="middle">0.15</text>
+<text x="460" y="393" class="tb" text-anchor="middle">0.71</text>
+<text x="528" y="393" class="tb" text-anchor="middle">(2, 5)</text>
+<text x="600" y="393" class="tb" text-anchor="middle">(3, 3)</text>
+<text x="354" y="407" class="tb" text-anchor="middle">1</text>
+<text x="406" y="407" class="tb" text-anchor="middle">0.30</text>
+<text x="460" y="407" class="tb" text-anchor="middle">0.42</text>
+<text x="528" y="407" class="tb" text-anchor="middle">(6, 2)</text>
+<text x="600" y="407" class="tb" text-anchor="middle">(6, 4)</text>
+<!-- 3. Analyze -->
+<rect x="690" y="20" width="290" height="410" rx="12" fill="#f0f8f3" stroke="#1a7f37" stroke-opacity="0.35"/>
+<circle cx="714" cy="45" r="11" fill="#1a7f37"/>
+<text x="714" y="49.5" class="badge" text-anchor="middle">3</text>
+<text x="734" y="50" class="h">Analyze &amp; visualize</text>
+<text x="706" y="72" class="s">plots and features from the PH table</text>
+<rect x="706" y="94" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<line x1="713" y1="100" x2="746" y2="100" stroke="#8c959f" stroke-width="1" stroke-dasharray="2 2"/>
+<line x1="713" y1="133" x2="746" y2="100" stroke="#8c959f" stroke-width="1"/>
+<polyline points="713,98 713,133 748,133" fill="none" stroke="#1f2328" stroke-width="1.2"/>
+<circle cx="714.3" cy="100.0" r="2.4" fill="#1a7f37"/>
+<circle cx="716.3" cy="119.1" r="2.4" fill="#1a7f37"/>
+<circle cx="719.6" cy="113.9" r="2.4" fill="#1a7f37"/>
+<circle cx="718.3" cy="123.1" r="2.4" fill="#1a7f37"/>
+<circle cx="722.9" cy="118.2" r="2.4" fill="#1a7f37"/>
+<circle cx="724.9" cy="104.6" r="2.4" fill="#bf8700"/>
+<circle cx="729.5" cy="108.6" r="2.4" fill="#bf8700"/>
+<circle cx="733.5" cy="109.2" r="2.4" fill="#bf8700"/>
+<circle cx="727.5" cy="113.9" r="2.4" fill="#bf8700"/>
+<text x="764" y="113" class="ic">plot_diagrams</text>
+<text x="764" y="131" class="d">persistence diagrams</text>
+<rect x="706" y="158" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="709" y="161" width="8" height="8" fill="#d1d4d8"/>
+<rect x="717" y="161" width="8" height="8" fill="#c7cbcf"/>
+<rect x="725" y="161" width="8" height="8" fill="#bec2c6"/>
+<rect x="733" y="161" width="8" height="8" fill="#c7cbcf"/>
+<rect x="741" y="161" width="8" height="8" fill="#dbdee2"/>
+<rect x="709" y="169" width="8" height="8" fill="#c7cbcf"/>
+<rect x="717" y="169" width="8" height="8" fill="#545960"/>
+<rect x="725" y="169" width="8" height="8" fill="#4a5057"/>
+<rect x="733" y="169" width="8" height="8" fill="#5d6269"/>
+<rect x="741" y="169" width="8" height="8" fill="#c7cbcf"/>
+<rect x="709" y="177" width="8" height="8" fill="#bec2c6"/>
+<rect x="717" y="177" width="8" height="8" fill="#4a5057"/>
+<rect x="725" y="177" width="8" height="8" fill="#d1d4d8"/>
+<rect x="733" y="177" width="8" height="8" fill="#545960"/>
+<rect x="741" y="177" width="8" height="8" fill="#bec2c6"/>
+<rect x="709" y="185" width="8" height="8" fill="#c7cbcf"/>
+<rect x="717" y="185" width="8" height="8" fill="#5d6269"/>
+<rect x="725" y="185" width="8" height="8" fill="#545960"/>
+<rect x="733" y="185" width="8" height="8" fill="#4a5057"/>
+<rect x="741" y="185" width="8" height="8" fill="#d1d4d8"/>
+<rect x="709" y="193" width="8" height="8" fill="#dbdee2"/>
+<rect x="717" y="193" width="8" height="8" fill="#c7cbcf"/>
+<rect x="725" y="193" width="8" height="8" fill="#c7cbcf"/>
+<rect x="733" y="193" width="8" height="8" fill="#bec2c6"/>
+<rect x="741" y="193" width="8" height="8" fill="#d1d4d8"/>
+<polygon points="721,173 737,173 737,189 721,189" fill="none" stroke="#bf8700" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="721" cy="173" r="2" fill="#bf8700"/>
+<circle cx="737" cy="173" r="2" fill="#bf8700"/>
+<circle cx="737" cy="189" r="2" fill="#bf8700"/>
+<circle cx="721" cy="189" r="2" fill="#bf8700"/>
+<text x="764" y="177" class="ic">plot_cycles</text>
+<text x="764" y="195" class="d">H₁ loops drawn on the image</text>
+<rect x="706" y="222" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="709" y="225" width="8" height="8" fill="#1a7f37" fill-opacity="0.08"/>
+<rect x="717" y="225" width="8" height="8" fill="#1a7f37" fill-opacity="0.09"/>
+<rect x="725" y="225" width="8" height="8" fill="#1a7f37" fill-opacity="0.19"/>
+<rect x="733" y="225" width="8" height="8" fill="#1a7f37" fill-opacity="0.34"/>
+<rect x="741" y="225" width="8" height="8" fill="#1a7f37" fill-opacity="0.19"/>
+<rect x="709" y="233" width="8" height="8" fill="#1a7f37" fill-opacity="0.10"/>
+<rect x="717" y="233" width="8" height="8" fill="#1a7f37" fill-opacity="0.14"/>
+<rect x="725" y="233" width="8" height="8" fill="#1a7f37" fill-opacity="0.36"/>
+<rect x="733" y="233" width="8" height="8" fill="#1a7f37" fill-opacity="0.68"/>
+<rect x="741" y="233" width="8" height="8" fill="#1a7f37" fill-opacity="0.34"/>
+<rect x="709" y="241" width="8" height="8" fill="#1a7f37" fill-opacity="0.27"/>
+<rect x="717" y="241" width="8" height="8" fill="#1a7f37" fill-opacity="0.43"/>
+<rect x="725" y="241" width="8" height="8" fill="#1a7f37" fill-opacity="0.38"/>
+<rect x="733" y="241" width="8" height="8" fill="#1a7f37" fill-opacity="0.37"/>
+<rect x="741" y="241" width="8" height="8" fill="#1a7f37" fill-opacity="0.19"/>
+<rect x="709" y="249" width="8" height="8" fill="#1a7f37" fill-opacity="0.52"/>
+<rect x="717" y="249" width="8" height="8" fill="#1a7f37" fill-opacity="0.91"/>
+<rect x="725" y="249" width="8" height="8" fill="#1a7f37" fill-opacity="0.53"/>
+<rect x="733" y="249" width="8" height="8" fill="#1a7f37" fill-opacity="0.17"/>
+<rect x="741" y="249" width="8" height="8" fill="#1a7f37" fill-opacity="0.09"/>
+<rect x="709" y="257" width="8" height="8" fill="#1a7f37" fill-opacity="0.38"/>
+<rect x="717" y="257" width="8" height="8" fill="#1a7f37" fill-opacity="0.65"/>
+<rect x="725" y="257" width="8" height="8" fill="#1a7f37" fill-opacity="0.39"/>
+<rect x="733" y="257" width="8" height="8" fill="#1a7f37" fill-opacity="0.13"/>
+<rect x="741" y="257" width="8" height="8" fill="#1a7f37" fill-opacity="0.08"/>
+<text x="764" y="241" class="ic">persistence_image</text>
+<text x="764" y="259" class="d">fixed-size feature vectors</text>
+<rect x="706" y="286" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="711" y="305" width="22" height="22" fill="#ffffff" stroke="#1a7f37" stroke-width="1"/>
+<rect x="719" y="306" width="6" height="6" fill="#1a7f37" fill-opacity="0.45"/>
+<rect x="726" y="320" width="6" height="6" fill="#1a7f37" fill-opacity="0.45"/>
+<line x1="718.5" y1="305" x2="718.5" y2="327" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="711" y1="312.5" x2="733" y2="312.5" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="725.5" y1="305" x2="725.5" y2="327" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="711" y1="319.5" x2="733" y2="319.5" stroke="#1a7f37" stroke-opacity="0.3"/>
+<rect x="718" y="298" width="22" height="22" fill="#ffffff" stroke="#1a7f37" stroke-width="1"/>
+<rect x="719" y="306" width="6" height="6" fill="#1a7f37" fill-opacity="0.65"/>
+<rect x="733" y="306" width="6" height="6" fill="#1a7f37" fill-opacity="0.65"/>
+<line x1="725.5" y1="298" x2="725.5" y2="320" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="718" y1="305.5" x2="740" y2="305.5" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="732.5" y1="298" x2="732.5" y2="320" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="718" y1="312.5" x2="740" y2="312.5" stroke="#1a7f37" stroke-opacity="0.3"/>
+<rect x="725" y="291" width="22" height="22" fill="#ffffff" stroke="#1a7f37" stroke-width="1"/>
+<rect x="733" y="299" width="6" height="6" fill="#1a7f37" fill-opacity="0.85"/>
+<rect x="726" y="306" width="6" height="6" fill="#1a7f37" fill-opacity="0.85"/>
+<rect x="740" y="292" width="6" height="6" fill="#1a7f37" fill-opacity="0.85"/>
+<line x1="732.5" y1="291" x2="732.5" y2="313" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="725" y1="298.5" x2="747" y2="298.5" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="739.5" y1="291" x2="739.5" y2="313" stroke="#1a7f37" stroke-opacity="0.3"/>
+<line x1="725" y1="305.5" x2="747" y2="305.5" stroke="#1a7f37" stroke-opacity="0.3"/>
+<text x="764" y="305" class="ic">create_PH_histogram_volume</text>
+<text x="764" y="323" class="d">feature maps on the image grid</text>
+<rect x="706" y="350" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<path d="M716,356 h17 l7,7 v21 h-24 z" fill="#ffffff" stroke="#1a7f37" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M733,356 v7 h7" fill="none" stroke="#1a7f37" stroke-width="1.2" stroke-linejoin="round"/>
+<line x1="721" y1="370" x2="735" y2="370" stroke="#1a7f37" stroke-opacity="0.6" stroke-width="1.4"/>
+<line x1="721" y1="375" x2="735" y2="375" stroke="#1a7f37" stroke-opacity="0.6" stroke-width="1.4"/>
+<line x1="721" y1="380" x2="735" y2="380" stroke="#1a7f37" stroke-opacity="0.6" stroke-width="1.4"/>
+<text x="764" y="369" class="ic">to_gudhi_diagrams</text>
+<text x="764" y="387" class="d">GUDHI, CSV and NPY export</text>
+<!-- flow -->
+<line x1="276" y1="225.0" x2="304" y2="225.0" stroke="#8c959f" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="656" y1="225.0" x2="684" y2="225.0" stroke="#8c959f" stroke-width="2" marker-end="url(#ah)"/>
+<!-- 4. PyTorch -->
+<rect x="20" y="450" width="960" height="190" rx="12" fill="#fff5ee" stroke="#d9480f" stroke-opacity="0.35"/>
+<circle cx="44" cy="475" r="11" fill="#d9480f"/>
+<text x="44" y="479.5" class="badge" text-anchor="middle">4</text>
+<text x="64" y="480" class="h">Differentiable topology with PyTorch</text>
+<text x="36" y="502" class="s">optimize inputs or train networks with topological loss terms</text>
+<rect x="40" y="518" width="200" height="66" rx="8" fill="#ffffff" stroke="#d9480f" stroke-opacity="0.55"/>
+<rect x="50" y="528" width="46" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="53" y="531" width="8" height="8" fill="#d9480f" fill-opacity="0.43"/>
+<rect x="61" y="531" width="8" height="8" fill="#d9480f" fill-opacity="0.34"/>
+<rect x="69" y="531" width="8" height="8" fill="#d9480f" fill-opacity="0.28"/>
+<rect x="77" y="531" width="8" height="8" fill="#d9480f" fill-opacity="0.37"/>
+<rect x="85" y="531" width="8" height="8" fill="#d9480f" fill-opacity="0.46"/>
+<rect x="53" y="539" width="8" height="8" fill="#d9480f" fill-opacity="0.31"/>
+<rect x="61" y="539" width="8" height="8" fill="#d9480f" fill-opacity="0.19"/>
+<rect x="69" y="539" width="8" height="8" fill="#d9480f" fill-opacity="0.22"/>
+<rect x="77" y="539" width="8" height="8" fill="#d9480f" fill-opacity="0.28"/>
+<rect x="85" y="539" width="8" height="8" fill="#d9480f" fill-opacity="0.40"/>
+<rect x="53" y="547" width="8" height="8" fill="#d9480f" fill-opacity="0.28"/>
+<rect x="61" y="547" width="8" height="8" fill="#d9480f" fill-opacity="0.22"/>
+<rect x="69" y="547" width="8" height="8" fill="#d9480f" fill-opacity="0.55"/>
+<rect x="77" y="547" width="8" height="8" fill="#d9480f" fill-opacity="0.25"/>
+<rect x="85" y="547" width="8" height="8" fill="#d9480f" fill-opacity="0.34"/>
+<rect x="53" y="555" width="8" height="8" fill="#d9480f" fill-opacity="0.37"/>
+<rect x="61" y="555" width="8" height="8" fill="#d9480f" fill-opacity="0.28"/>
+<rect x="69" y="555" width="8" height="8" fill="#d9480f" fill-opacity="0.22"/>
+<rect x="77" y="555" width="8" height="8" fill="#d9480f" fill-opacity="0.16"/>
+<rect x="85" y="555" width="8" height="8" fill="#d9480f" fill-opacity="0.31"/>
+<rect x="53" y="563" width="8" height="8" fill="#d9480f" fill-opacity="0.46"/>
+<rect x="61" y="563" width="8" height="8" fill="#d9480f" fill-opacity="0.40"/>
+<rect x="69" y="563" width="8" height="8" fill="#d9480f" fill-opacity="0.31"/>
+<rect x="77" y="563" width="8" height="8" fill="#d9480f" fill-opacity="0.34"/>
+<rect x="85" y="563" width="8" height="8" fill="#d9480f" fill-opacity="0.43"/>
+<rect x="77.75" y="555.75" width="6.5" height="6.5" fill="none" stroke="#1f2328" stroke-width="1.5"/>
+<rect x="69.75" y="547.75" width="6.5" height="6.5" fill="none" stroke="#1f2328" stroke-width="1.5"/>
+<text x="108" y="546" class="code">x: torch.Tensor</text>
+<text x="108" y="564" class="fc">requires_grad=True</text>
+<rect x="280" y="518" width="200" height="66" rx="8" fill="#ffffff" stroke="#d9480f" stroke-opacity="0.55"/>
+<text x="380" y="546" class="code" text-anchor="middle">compute_ph_torch(x)</text>
+<text x="380" y="564" class="d" text-anchor="middle">PH table as a tensor</text>
+<rect x="520" y="518" width="250" height="66" rx="8" fill="#ffffff" stroke="#d9480f" stroke-opacity="0.55"/>
+<text x="645" y="537" class="code2" text-anchor="middle">finite_lifetimes</text>
+<text x="645" y="555" class="code2" text-anchor="middle">persistence_image</text>
+<text x="645" y="573" class="code2" text-anchor="middle">wasserstein_distance</text>
+<rect x="810" y="518" width="150" height="66" rx="8" fill="#ffffff" stroke="#d9480f" stroke-opacity="0.55"/>
+<text x="885" y="546" class="h" text-anchor="middle">loss</text>
+<text x="885" y="564" class="d" text-anchor="middle">topological + task</text>
+<line x1="244" y1="551.0" x2="276" y2="551.0" stroke="#d9480f" stroke-width="2" marker-end="url(#aho)"/>
+<line x1="484" y1="551.0" x2="516" y2="551.0" stroke="#d9480f" stroke-width="2" marker-end="url(#aho)"/>
+<line x1="774" y1="551.0" x2="806" y2="551.0" stroke="#d9480f" stroke-width="2" marker-end="url(#aho)"/>
+<path d="M885,588 V610 H73 V592" fill="none" stroke="#d9480f" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#aho)"/>
+<rect x="300" y="600" width="420" height="20" fill="#fff5ee"/>
+<text x="510" y="614.5" class="back" text-anchor="middle">loss.backward(): gradients flow to the creator and destroyer pixels</text>
+</svg>

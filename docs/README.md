@@ -47,6 +47,5 @@ directories are not provided by a normal wheel installation.
 
 - [Main notebook](../demo/cubicalripser.ipynb), also available in [Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb).
 - [Hands-on TDA tutorial](https://colab.research.google.com/github/shizuo-kaji/TutorialTopologicalDataAnalysis/blob/master/TopologicalDataAnalysisWithPython.ipynb), including a time-series frequency-regression example.
-- Deep learning examples: [Homology-enhanced CNNs](https://github.com/shizuo-kaji/HomologyCNN) and [Pretraining CNNs without Data](https://github.com/shizuo-kaji/PretrainCNNwithNoData).
 
 [Project overview, citation, and license](../README.md)
