@@ -10,61 +10,165 @@
 #include <unordered_map>
 #include <vector>
 
+#include "prime_field.h"
 #include "union_find.h"
 
 namespace {
 
 constexpr uint32_t kNone = std::numeric_limits<uint32_t>::max();
 
-// Working column as a max-heap with lazy F_2 cancellation.  Adding a column
+// The reduction is written once for every coefficient field.  A field is a
+// class of coefficients, with the names lazy_column.h uses:
+//
+//   Entry                 a cell (its rank) with its coefficient
+//   Sum, Factor           a sum of coefficients, and what a column is
+//                         multiplied by when it is added
+//   has_coefficients      false over F_2, where an entry is its cell alone
+//   cell(e)               the cell of an entry
+//   term(cell, negative)  the entry of a cell with coefficient 1 or -1
+//   accumulate(s, e)      adds an entry to a sum
+//   nonzero(s), entry(cell, s)
+//                         whether a sum is nonzero, and the entry it makes
+//   factor(e, pivot)      what a column with this pivot is multiplied by to
+//                         cancel e, an entry of the same cell
+//   times(e, factor)      an entry times a factor
+//
+// Entries are ordered by cell.  Over F_2 all of these are the identity, a
+// constant or nothing, so the code compiled for F_2 is that of a reduction
+// over F_2 alone.
+
+// Coefficients in F_2.  An entry of a column is its cell, and a sum of
+// columns keeps the cells that occur in it an odd number of times.
+struct F2 {
+  typedef uint32_t Entry;
+  typedef unsigned Sum; // the number of occurrences
+  struct Factor {};
+  static constexpr bool has_coefficients = false;
+
+  explicit F2(uint32_t) {}
+  static uint32_t cell(Entry entry) { return entry; }
+  Entry term(uint32_t cell, bool) const { return cell; }
+  Sum accumulate(Sum sum, Entry) const { return sum + 1; }
+  bool nonzero(Sum sum) const { return (sum & 1U) != 0U; }
+  Entry entry(uint32_t cell, Sum) const { return cell; }
+  Factor factor(Entry, Entry) const { return {}; }
+  Entry times(Entry entry, Factor) const { return entry; }
+};
+
+// Coefficients in F_p for a prime p other than 2.  An entry is its cell in
+// the high half and its coefficient, in [1, p), in the low half.
+class Fp {
+public:
+  typedef uint64_t Entry;
+  typedef uint32_t Sum;
+  typedef uint32_t Factor;
+  static constexpr bool has_coefficients = true;
+
+  explicit Fp(uint32_t p) : f(p) {}
+  static uint32_t cell(Entry entry) {
+    return static_cast<uint32_t>(entry >> 32);
+  }
+  Entry term(uint32_t cell, bool negative) const {
+    return entry(cell, negative ? f.minus_one() : 1U);
+  }
+  Sum accumulate(Sum sum, Entry entry) const { return f.add(sum, coef(entry)); }
+  bool nonzero(Sum sum) const { return sum != 0; }
+  Entry entry(uint32_t cell, Sum sum) const {
+    return static_cast<uint64_t>(cell) << 32 | sum;
+  }
+  Factor factor(Entry entry, Entry pivot) const {
+    return f.mul(f.neg(coef(entry)), f.inv(coef(pivot)));
+  }
+  Entry times(Entry entry, Factor factor) const {
+    return this->entry(cell(entry), f.mul(coef(entry), factor));
+  }
+
+private:
+  PrimeField f;
+
+  static uint32_t coef(Entry entry) { return static_cast<uint32_t>(entry); }
+};
+
+// The faces of a cell come in pairs along each of its axes, the lower one
+// first (for_each_face_run).  With d[a, a+1] = [a+1] - [a], the boundary of
+// I_1 x ... x I_k gives the upper face along its j-th axis (from 0) the
+// coefficient (-1)^j and the lower one -(-1)^j.  True when the i-th face has
+// coefficient -1.
+inline bool face_is_negative(unsigned i) { return (((i >> 1) ^ i) & 1U) == 0U; }
+
+// Working column as a max-heap with lazy cancellation.  Adding a column
 // only pushes its entries, so a long working column (a cycle being pushed
 // down past many cells) is not copied on every addition.
-class WorkingColumn {
+template <class Field> class WorkingColumn : private Field {
+  typedef typename Field::Entry Entry;
+
 public:
+  explicit WorkingColumn(const Field &field) : Field(field) {}
+
   void clear() { heap_.clear(); }
 
-  void add(const std::vector<uint32_t> &column) {
-    for (uint32_t cell : column) {
-      heap_.push_back(cell);
+  void add(const std::vector<Entry> &column) {
+    for (Entry entry : column) {
+      heap_.push_back(entry);
       std::push_heap(heap_.begin(), heap_.end());
     }
   }
 
-  // Largest entry with odd multiplicity (the pivot), or kNone if the column
-  // is zero.  Cancelled pairs above it are discarded.
-  uint32_t pivot() {
-    while (!heap_.empty()) {
-      const uint32_t top = pop();
-      if (!heap_.empty() && heap_.front() == top) {
-        pop();
-        continue;
-      }
-      heap_.push_back(top);
+  // Adds a column times a factor.
+  void add(const std::vector<Entry> &column, typename Field::Factor factor) {
+    for (Entry entry : column) {
+      heap_.push_back(this->times(entry, factor));
       std::push_heap(heap_.begin(), heap_.end());
-      return top;
     }
-    return kNone;
+  }
+
+  // The largest cell with a nonzero coefficient (over F_2, with odd
+  // multiplicity) as one entry, the pivot; its cell is kNone if the column is
+  // zero.  Cancelled entries above it are discarded.
+  Entry pivot() {
+    while (!heap_.empty()) {
+      const Entry first = heap_.front();
+      const uint32_t cell = Field::cell(first);
+      // Every entry between the top of a heap and an entry of the same cell
+      // is of that cell, so the top is alone unless one of the two below it
+      // shares its cell.
+      const size_t size = heap_.size();
+      if ((size < 2 || Field::cell(heap_[1]) != cell) &&
+          (size < 3 || Field::cell(heap_[2]) != cell))
+        return first;
+      typename Field::Sum sum = 0;
+      do {
+        sum = this->accumulate(sum, pop());
+      } while (!heap_.empty() && Field::cell(heap_.front()) == cell);
+      if (this->nonzero(sum)) {
+        const Entry top = this->entry(cell, sum);
+        heap_.push_back(top);
+        std::push_heap(heap_.begin(), heap_.end());
+        return top;
+      }
+    }
+    return this->entry(kNone, 0);
   }
 
   // Removes the entry just returned by pivot().
   void remove_pivot() { pop(); }
 
   // The reduced column in increasing order; leaves the working column empty.
-  void drain(std::vector<uint32_t> &out) {
+  void drain(std::vector<Entry> &out) {
     out.clear();
-    for (uint32_t cell = pivot(); cell != kNone; cell = pivot()) {
+    for (Entry entry = pivot(); Field::cell(entry) != kNone; entry = pivot()) {
       remove_pivot();
-      out.push_back(cell);
+      out.push_back(entry);
     }
     std::reverse(out.begin(), out.end());
   }
 
 private:
-  std::vector<uint32_t> heap_;
+  std::vector<Entry> heap_;
 
-  uint32_t pop() {
+  Entry pop() {
     std::pop_heap(heap_.begin(), heap_.end());
-    const uint32_t top = heap_.back();
+    const Entry top = heap_.back();
     heap_.pop_back();
     return top;
   }
@@ -113,9 +217,10 @@ public:
     return vertex_run_[younger];
   }
 
-  // The edge runs on the tree path between vertex runs a and b, which share a
-  // tree.
-  void path(uint32_t a, uint32_t b, std::vector<uint32_t> &edges) {
+  // The tree path from vertex run b to vertex run a, which share a tree:
+  // calls emit(e, from, to) for each of its edge runs e, with the vertices,
+  // by number, that the path goes through it from and to.
+  template <class Emit> void path(uint32_t a, uint32_t b, Emit &&emit) {
     const uint32_t u = index_[a];
     const uint32_t w = index_[b];
     // Climb from both ends in turn, marking visited vertices; the first
@@ -142,12 +247,14 @@ public:
         seen_[y] = mark_w;
       }
     }
-    edges.clear();
     for (uint32_t v = u; v != ancestor; v = tree_parent_[v])
-      edges.push_back(tree_edge_[v]);
+      emit(tree_edge_[v], tree_parent_[v], v);
     for (uint32_t v = w; v != ancestor; v = tree_parent_[v])
-      edges.push_back(tree_edge_[v]);
+      emit(tree_edge_[v], v, tree_parent_[v]);
   }
+
+  // The vertex run with this number.
+  uint32_t run_of(uint32_t vertex) const { return vertex_run_[vertex]; }
 
 private:
   std::vector<uint32_t> index_;      // run id -> vertex number
@@ -179,9 +286,9 @@ private:
 
 class ConedReducer {
 public:
-  ConedReducer(const ZigzagRunTable &table, bool exhaustive)
+  ConedReducer(const ZigzagRunTable &table, bool exhaustive, uint32_t modulus)
       : table_(table), grid_(table.grid), exhaustive_(exhaustive),
-        n_(static_cast<uint32_t>(table.runs.size())),
+        modulus_(modulus), n_(static_cast<uint32_t>(table.runs.size())),
         birth_column_(2 * static_cast<size_t>(n_) + 1, kNone) {}
 
   std::vector<ConedPair> run(int max_dim) {
@@ -192,8 +299,12 @@ public:
     // down from the top lets every birth found in one dimension skip its own
     // column in the next (clearing).
     const int top = std::min(max_dim + 1, grid_.dim + 1);
-    for (int dim = top; dim >= 2; --dim)
-      pair_boundaries(static_cast<uint8_t>(dim), dim == top);
+    for (int dim = top; dim >= 2; --dim) {
+      if (modulus_ != 2 && depends_on_field(dim))
+        pair_boundaries<Fp>(static_cast<uint8_t>(dim), dim == top);
+      else
+        pair_boundaries<F2>(static_cast<uint8_t>(dim), dim == top);
+    }
     return std::move(pairs_);
   }
 
@@ -201,6 +312,7 @@ private:
   const ZigzagRunTable &table_;
   const ZigzagCellGrid &grid_;
   const bool exhaustive_;
+  const uint32_t modulus_; // the prime p of the coefficients F_p
   const uint32_t n_;
   // birth_column_[q]: the column whose pivot is cell q, i.e. q is the birth of
   // a pair; kNone otherwise.
@@ -220,26 +332,44 @@ private:
     return grid_.cell_dim(table_.runs[run].cell);
   }
 
-  // Boundary as increasing ranks: d(w·r) = r + w·(dr), with d(w·v) = v + w.
-  void boundary(uint32_t rank, std::vector<uint32_t> &out) const {
+  // Whether the pairs found by reducing the dim-cells can depend on the
+  // field.  They give the zigzag intervals of dimension dim - 1 and dim - 2
+  // (see compute_zigzag).  Those of dimension 0 are the same over every
+  // field, and so are those of dimension d - 1 for d spatial axes: by
+  // Alexander duality they are the intervals of the reduced H_0 of the
+  // complements (their components apart from the unbounded one).  That leaves
+  // dimension 1 for three spatial axes; everything else is reduced over F_2
+  // for every p.
+  bool depends_on_field(int dim) const { return grid_.dim == 3 && dim <= 3; }
+
+  // Boundary as increasing ranks: d(w·r) = r - w·(dr), with d(w·v) = v - w.
+  template <class Field>
+  void boundary(uint32_t rank, std::vector<typename Field::Entry> &out,
+                const Field &field) const {
     out.clear();
+    unsigned i = 0; // counts the faces
     if (rank > n_) {
       const uint32_t run = cone_run(rank);
-      out.push_back(base_rank(run));
+      out.push_back(field.term(base_rank(run), false));
       if (run_dim(run) == 0)
-        out.push_back(0);
+        out.push_back(field.term(0, true));
       else
-        table_.for_each_face_run(
-            run, [&](uint32_t q) { out.push_back(cone_rank(q)); });
+        table_.for_each_face_run(run, [&](uint32_t q) {
+          out.push_back(field.term(cone_rank(q), !face_is_negative(i++)));
+        });
     } else {
-      table_.for_each_face_run(
-          rank - 1, [&](uint32_t q) { out.push_back(base_rank(q)); });
+      table_.for_each_face_run(rank - 1, [&](uint32_t q) {
+        out.push_back(field.term(base_rank(q), face_is_negative(i++)));
+      });
     }
     std::sort(out.begin(), out.end());
   }
 
-  // Reduction state of one dimension.
-  struct Reduction {
+  // Reduction state of one dimension, over one field.
+  template <class Field> struct Reduction {
+    explicit Reduction(uint32_t modulus) : field(modulus), working(field) {}
+
+    Field field;
     uint8_t dim;
     bool top;
     // Columns hold only positive edges (dimension 2; see pair_boundaries).
@@ -247,38 +377,46 @@ private:
     // Cached columns are reduced exhaustively (see pair_boundaries).
     bool exhaustive;
     // Reduced columns that differ from the boundary of their cell.
-    std::unordered_map<uint32_t, std::vector<uint32_t>> reduced;
-    std::vector<uint32_t> column;
-    WorkingColumn working;
+    std::unordered_map<uint32_t, std::vector<typename Field::Entry>> reduced;
+    std::vector<typename Field::Entry> column;
+    WorkingColumn<Field> working;
   };
 
-  void drop_negative_edges(std::vector<uint32_t> &column) const {
+  template <class Field>
+  void drop_negative_edges(std::vector<typename Field::Entry> &column) const {
     column.erase(std::remove_if(column.begin(), column.end(),
-                                [this](uint32_t rank) {
+                                [this](typename Field::Entry entry) {
+                                  const uint32_t rank = Field::cell(entry);
                                   return rank <= n_ &&
                                          negative_edge_[rank - 1];
                                 }),
                  column.end());
   }
 
-  // Adds the reduced column of `owner` to the working column.
-  void add_column_of(uint32_t owner, Reduction &red) {
+  // Adds the reduced column of `owner`, whose pivot is the cell of `entry`,
+  // to the working column, times the factor that cancels `entry` there.
+  template <class Field>
+  void add_column_of(uint32_t owner, typename Field::Entry entry,
+                     Reduction<Field> &red) {
     const auto cached = red.reduced.find(owner);
     if (cached != red.reduced.end()) {
-      red.working.add(cached->second);
+      red.working.add(cached->second,
+                      red.field.factor(entry, cached->second.back()));
       return;
     }
-    boundary(owner, red.column);
+    boundary(owner, red.column, red.field);
     if (red.positive_edges_only)
-      drop_negative_edges(red.column);
-    red.working.add(red.column);
+      drop_negative_edges<Field>(red.column);
+    red.working.add(red.column, red.field.factor(entry, red.column.back()));
   }
 
   // Reduces the column of `cell` already loaded into red.working and records
   // its pair.  `cache` keeps the reduced column even if no column was added.
-  void reduce(uint32_t cell, bool cache, Reduction &red) {
-    for (uint32_t pivot = red.working.pivot(); pivot != kNone;
-         pivot = red.working.pivot()) {
+  template <class Field>
+  void reduce(uint32_t cell, bool cache, Reduction<Field> &red) {
+    for (auto entry = red.working.pivot(); Field::cell(entry) != kNone;
+         entry = red.working.pivot()) {
+      const uint32_t pivot = Field::cell(entry);
       const uint32_t other = birth_column_[pivot];
       if (other == kNone) {
         birth_column_[pivot] = cell;
@@ -287,7 +425,7 @@ private:
           store_reduced(cell, red);
         return;
       }
-      add_column_of(other, red);
+      add_column_of(other, entry, red);
       cache = true;
     }
     // A zero column creates a dim-cycle.  Below the top dimension such a cell
@@ -299,31 +437,33 @@ private:
   // Moves the working column, whose pivot has just been paired, into the
   // cache.  With exhaustive reduction, every entry below the pivot that is the
   // pivot of another column is eliminated first, so cached columns stay short.
-  void store_reduced(uint32_t cell, Reduction &red) {
-    std::vector<uint32_t> &stored = red.reduced[cell];
+  template <class Field>
+  void store_reduced(uint32_t cell, Reduction<Field> &red) {
+    std::vector<typename Field::Entry> &stored = red.reduced[cell];
     if (!red.exhaustive) {
       red.working.drain(stored);
       return;
     }
     stored.assign(1, red.working.pivot());
     red.working.remove_pivot();
-    for (uint32_t entry = red.working.pivot(); entry != kNone;
+    for (auto entry = red.working.pivot(); Field::cell(entry) != kNone;
          entry = red.working.pivot()) {
-      const uint32_t other = birth_column_[entry];
+      const uint32_t other = birth_column_[Field::cell(entry)];
       if (other == kNone) {
         red.working.remove_pivot();
         stored.push_back(entry);
       } else {
-        add_column_of(other, red); // cancels entry
+        add_column_of(other, entry, red); // cancels entry
       }
     }
     std::reverse(stored.begin(), stored.end());
   }
 
-  void reduce_boundary(uint32_t cell, Reduction &red) {
-    boundary(cell, red.column);
+  template <class Field>
+  void reduce_boundary(uint32_t cell, Reduction<Field> &red) {
+    boundary(cell, red.column, red.field);
     if (red.positive_edges_only)
-      drop_negative_edges(red.column);
+      drop_negative_edges<Field>(red.column);
     red.working.clear();
     red.working.add(red.column);
     reduce(cell, false, red);
@@ -341,8 +481,8 @@ private:
   // the time on noisy 2D sequences by up to a third and cost about 15% on
   // smooth ones; it slowed down three-dimensional frames, and enabling it only
   // once reuse becomes frequent was slower than either fixed choice.
-  void pair_boundaries(uint8_t dim, bool top) {
-    Reduction red;
+  template <class Field> void pair_boundaries(uint8_t dim, bool top) {
+    Reduction<Field> red(modulus_);
     red.dim = dim;
     red.top = top;
     red.positive_edges_only = dim == 2;
@@ -372,8 +512,10 @@ private:
   // (elder rule).  For a triangle w·e inside one component, adding the
   // triangles along the path between the ends of e in a spanning forest of L
   // cancels the cone part, leaving the cycle e + path in K, which is reduced
-  // against the base columns as usual.
-  void pair_cone_triangles(Reduction &red) {
+  // against the base columns as usual.  With signs, the path runs from the
+  // upper end of e to its lower end, and an edge it goes through from its
+  // upper end to its lower end has coefficient -1.
+  template <class Field> void pair_cone_triangles(Reduction<Field> &red) {
     ConeForest forest(n_);
     for (uint32_t k = n_; k-- > 0;) { // increasing rank 2n - k
       const uint32_t run = table_.deletion_order[k];
@@ -398,11 +540,20 @@ private:
       }
       if (cleared)
         continue;
-      forest.path(ends[0], ends[1], red.column);
-      red.column.push_back(run);
-      for (uint32_t &edge : red.column)
-        edge = base_rank(edge);
-      drop_negative_edges(red.column);
+      red.column.clear();
+      forest.path(ends[0], ends[1],
+                  [&](uint32_t edge, uint32_t from, uint32_t to) {
+                    bool negative = false;
+                    // The lower end of an edge is its vertex with the lower
+                    // cell id.
+                    if constexpr (Field::has_coefficients)
+                      negative = table_.runs[forest.run_of(from)].cell >
+                                 table_.runs[forest.run_of(to)].cell;
+                    red.column.push_back(
+                        red.field.term(base_rank(edge), negative));
+                  });
+      red.column.push_back(red.field.term(base_rank(run), false));
+      drop_negative_edges<Field>(red.column);
       red.working.clear();
       red.working.add(red.column);
       // The column is not the boundary of its cell, so it is always kept.
@@ -450,6 +601,7 @@ private:
 } // namespace
 
 std::vector<ConedPair> reduce_coned_filtration(const ZigzagRunTable &table,
-                                               int max_dim, bool exhaustive) {
-  return ConedReducer(table, exhaustive).run(max_dim);
+                                               int max_dim, bool exhaustive,
+                                               uint32_t modulus) {
+  return ConedReducer(table, exhaustive, modulus).run(max_dim);
 }

@@ -20,7 +20,8 @@ connect="union":         K_0 → K_0 ∪ K_1 ← K_1 → K_1 ∪ K_2 ← … ←
 ```
 
 The result is the barcode of this zigzag in each homology dimension, with
-coefficients in F₂.
+coefficients in F₂ or, with `coeff=p`, in F_p (see
+[Coefficient fields](#coefficient-fields)).
 
 ## Computation
 
@@ -42,7 +43,7 @@ print(zz[:, :3])
 
 ```text
 cripser.compute_zigzag(masks, *, filtration="V", connect="intersection", maxdim=3,
-                       exhaustive=True)
+                       exhaustive=True, coeff=2)
 ```
 
 | Parameter | Meaning |
@@ -52,6 +53,7 @@ cripser.compute_zigzag(masks, *, filtration="V", connect="intersection", maxdim=
 | `connect` | `"intersection"` (default) or `"union"`. |
 | `maxdim` | Highest homology dimension to compute; bounded by the number of spatial axes minus one. |
 | `exhaustive` | Exhaustive reduction for two spatial axes (see [Method and cost](#method-and-cost)). The result does not depend on it. |
+| `coeff` | Compute with coefficients in F_p for this prime p below 2³¹; default 2. Only H₁ of sequences with three spatial axes can depend on it. See [Coefficient fields](#coefficient-fields). |
 
 Real-valued data must be thresholded first, for example `masks = video <= level`
 for sublevel sets. `cripser.load_series` stacks image files along axis 0, which
@@ -113,6 +115,30 @@ table, for example `cripser.to_gudhi_diagrams(zz)` and `cripser.plot_diagrams(zz
   `(b, d - 0.5)`; intervals still alive in the last frame end at `T - 1`.
 - Reversing the frames reverses every interval: `(b, d)` becomes
   `(T - 1 - d, T - 1 - b)`.
+
+## Coefficient fields
+
+`coeff=p` computes with coefficients in F_p for a prime p below 2³¹, as for
+[`compute_ph`](concepts.md#coefficient-fields); the default is 2. Only the H₁
+intervals of sequences with three spatial axes can depend on p. H₀ is the same
+over every field, and so is the highest dimension (H₁ for two spatial axes, H₂
+for three): by Alexander duality its intervals are those of the reduced H₀ of
+the complements, that is, of their components apart from the unbounded one.
+
+For example, let C be a closed curve that winds twice along a solid torus T.
+The loop of C is twice the loop of T, so the inclusion of C in T is zero on H₁
+over F₂ and an isomorphism over F₃. For the frames T, C, T with
+`connect="intersection"`, H₁ has the intervals `(0, 0)`, `(0.5, 1.5)` and
+`(2, 2)` over F₂ and the single interval `(0, 2)` over F₃.
+
+Over F_p the matrix reduction carries a coefficient with each entry, and only
+where the result can depend on p. For one or two spatial axes, and for
+`maxdim=0`, the computation is that over F₂. With three spatial axes, two of
+the three reductions carry coefficients: both give intervals of H₁, and one of
+them part of H₂ as well. The third, which gives the rest of H₂, is that over
+F₂. With three spatial axes and one thread, F₃ took 0.74 s against 0.72 s over
+F₂ on 16 smooth frames of 64³, and 3.1 s against 2.6 s (162 MiB against
+155 MiB) on 12 noisy frames of 40³; p = 2³¹ − 1 took the same as p = 3.
 
 ## Method and cost
 

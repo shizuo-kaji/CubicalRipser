@@ -9,7 +9,11 @@ addition order, and rank 2n - k is the cone w·(deletion_order[k]).  A cell of
 rank q enters at index q, so ranks double as filtration values.
 
 H_0 is computed by union-find.  Higher dimensions use boundary-matrix
-reduction with clearing (twist), from the top dimension down.  Cohomology, as
+reduction with clearing (twist), from the top dimension down, over F_2 or
+F_p.  The reduction is one template over the field; over F_p it runs only
+where the pairs can depend on p (three spatial axes, the reductions of the 2-
+and 3-cells, which give the zigzag intervals of dimension 1), and over F_2
+everywhere else.  Cohomology, as
 in the main CubicalRipser pipeline, is not used here: the cocycles of classes
 killed by coning span large parts of the complex, whereas the corresponding
 cycles stay small.  In dimension 1 the pairs among cone cells come from
@@ -33,7 +37,9 @@ struct ConedPair {
   uint32_t death; // rank of the destroying cell
 };
 
-// All finite pairs of dimension 0..max_dim.  The only essential class, born by
-// the cone vertex, is omitted.  The pairs do not depend on `exhaustive`.
+// All finite pairs of dimension 0..max_dim, with coefficients in F_p for the
+// prime p = modulus.  The only essential class, born by the cone vertex, is
+// omitted.  The pairs do not depend on `exhaustive`.
 std::vector<ConedPair> reduce_coned_filtration(const ZigzagRunTable &table,
-                                               int max_dim, bool exhaustive);
+                                               int max_dim, bool exhaustive,
+                                               uint32_t modulus);

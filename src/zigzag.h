@@ -12,7 +12,8 @@ stack by the V-construction (mask entries are vertices) or the T-construction
 The computation follows FastZigzag (T. K. Dey and T. Hou, "Fast Computation of
 Zigzag Persistence", ESA 2022): every maximal run of presence of a cell becomes
 one cell of an up-down filtration, whose barcode is read off the ordinary
-persistence of its coned filtration.  Coefficients are in F_2.
+persistence of its coned filtration.  Coefficients are in F_2 or, for another
+prime p, in F_p.
 
 Intervals are reported on the coarse positions 0..2T-2 of the zigzag above:
 even p is frame p/2 and odd p is the connecting complex between frames
@@ -49,8 +50,11 @@ struct ZigzagInterval {
 
 // Intervals of dimension 0..min(maxdim, d-1), sorted by (dim, birth, death).
 // `exhaustive` selects exhaustive reduction of cached columns for 2D frames
-// (see zigzag_reduction.h); the intervals do not depend on it.
+// (see zigzag_reduction.h); the intervals do not depend on it.  `modulus` is
+// the prime p of the coefficients F_p (see checked_modulus in persistence.h);
+// only dimension 1 of three spatial axes can depend on it.
 std::vector<ZigzagInterval> compute_zigzag(const ZigzagMasks &masks,
                                            bool tconstruction,
                                            bool union_connect, int maxdim,
-                                           bool exhaustive = true);
+                                           bool exhaustive = true,
+                                           uint32_t modulus = 2);

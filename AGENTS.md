@@ -38,7 +38,9 @@ ties.
 
 The input is copied once into the grid (`fillValues` in `dense_cubical_grids.h`), which
 also rejects NaN. Worker threads come from `parallel.h` (`worker_count`,
-`parallel_blocks`). Zigzag persistence (`zigzag*.cpp`, `cripser/zigzag.py`) is separate.
+`parallel_blocks`). Zigzag persistence (`zigzag*.cpp`, `cripser/zigzag.py`) is separate;
+its reduction (`zigzag_reduction.cpp`) is one template over F₂ and F_p (`coeff`), with
+the arithmetic of `prime_field.h`, which `lazy_column.h` shares.
 
 ## Non-negotiables when modifying code
 

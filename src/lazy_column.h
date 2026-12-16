@@ -3,7 +3,8 @@
 The heap working column of the cohomology reductions (LazyColumn), written
 once for every coefficient field, and the fields: F2, and Fp for a prime p
 other than 2 (Config::modulus, below 2^31).  ComputePairs::reduce_columns
-(reduce_columns.h) and CriticalPairs (critical_pairs.cpp) reduce with it.
+(reduce_columns.h) and CriticalPairs (critical_pairs.cpp) reduce with it.  The
+arithmetic of F_p is in prime_field.h.
 
 A field is a class of coefficients that LazyColumn derives from:
 
@@ -61,6 +62,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "cube.h"
 #include "cubical_cells.h"
 #include "dense_cubical_grids.h"
+#include "prime_field.h"
 
 namespace {
 
@@ -96,39 +98,6 @@ struct F2 {
   void note_pivot(const Cube &, uint32_t) {}
   void set_factor(uint32_t) {}
   void cancel_by_face(const Cube &, const Cube &) {}
-};
-
-// Arithmetic in F_p for a prime p below 2^31, on representatives in [0, p).
-class PrimeField {
-public:
-  explicit PrimeField(uint32_t p = 2) : p_(p) {}
-
-  uint32_t add(uint32_t a, uint32_t b) const {
-    const uint64_t s = static_cast<uint64_t>(a) + b;
-    return static_cast<uint32_t>(s >= p_ ? s - p_ : s);
-  }
-  uint32_t mul(uint32_t a, uint32_t b) const {
-    return static_cast<uint32_t>(static_cast<uint64_t>(a) * b % p_);
-  }
-  uint32_t neg(uint32_t a) const { return a == 0 ? 0 : p_ - a; }
-  // The inverse of a nonzero a, by the extended Euclidean algorithm.
-  uint32_t inv(uint32_t a) const {
-    int64_t r0 = p_, r1 = a, s0 = 0, s1 = 1;
-    while (r1 != 0) {
-      const int64_t q = r0 / r1;
-      const int64_t r2 = r0 - q * r1;
-      r0 = r1;
-      r1 = r2;
-      const int64_t s2 = s0 - q * s1;
-      s0 = s1;
-      s1 = s2;
-    }
-    return static_cast<uint32_t>(s0 < 0 ? s0 + p_ : s0);
-  }
-  uint32_t minus_one() const { return p_ - 1; }
-
-private:
-  uint32_t p_;
 };
 
 // A cell with its coefficient.

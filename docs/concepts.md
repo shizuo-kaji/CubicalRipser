@@ -190,7 +190,8 @@ relative to an earlier one X_s, or to the empty set. For example, a loop born
 at s that is q times a loop born at t puts ℤ/q in H₁(X_t, X_s): over F_p it
 dies at t exactly when p divides q, and lives on otherwise. A curve winding
 twice along a solid torus, or the boundary of a Möbius band, is such a loop
-for q = 2.
+for q = 2. `compute_zigzag` takes `coeff` too; see
+[zigzag persistence](zigzag.md#coefficient-fields).
 
 | Input | Dimensions that can depend on `coeff` |
 | --- | --- |

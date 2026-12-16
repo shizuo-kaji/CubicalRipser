@@ -14,6 +14,7 @@ def compute_zigzag(
     connect: str = "intersection",
     maxdim: int = 3,
     exhaustive: bool = True,
+    coeff: int = 2,
 ) -> np.ndarray:
     """Compute zigzag persistent homology of a sequence of binary masks.
 
@@ -26,7 +27,7 @@ def compute_zigzag(
 
         K_0 -> K_0 ∪ K_1 <- K_1 -> K_1 ∪ K_2 <- ... <- K_{T-1}.
 
-    Coefficients are in F₂.
+    Coefficients are in F₂, or in F_p for ``coeff=p``.
 
     Parameters
     - masks: array of shape ``(T, n1)``, ``(T, n1, n2)`` or
@@ -44,6 +45,9 @@ def compute_zigzag(
       the dimension-1 computation (default).  This is faster on noisy
       sequences and somewhat slower on smooth ones; the result is the same
       either way.  It has no effect for one or three spatial axes.
+    - coeff: compute with coefficients in F_p for this prime p (below 2^31;
+      default 2), as in :func:`compute_ph`.  Only the intervals of dimension
+      1 of sequences with three spatial axes can depend on it.
 
     Returns
     - np.ndarray of shape (n, 9):
@@ -89,4 +93,5 @@ def compute_zigzag(
         union_connect=connect == "union",
         maxdim=int(maxdim),
         exhaustive=bool(exhaustive),
+        coeff=coeff,
     )

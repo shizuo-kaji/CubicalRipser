@@ -10,7 +10,7 @@ Both functions return a Counter of ``(dim, birth, death)`` in coarse positions
   1-2 spatial axes (the cone array has two more axes).
 - ``explicit_fzz_zigzag`` runs FastZigzag (Dey, Hou 2022) with an explicit
   boundary matrix and plain column reduction.  Both constructions and both
-  connection types.
+  connection types; coefficients in F_2 or, with ``coeff=p``, in F_p.
 """
 
 from __future__ import annotations
@@ -67,13 +67,14 @@ def _cells(extent, d):
 
 
 def _faces(cell):
+    """The facets of a cell with their signs in its boundary."""
     anchor, axes = cell
-    for a in axes:
+    for j, a in enumerate(axes):
         rest = tuple(x for x in axes if x != a)
-        yield (anchor, rest)
+        yield (anchor, rest), -((-1) ** j)
         shifted = list(anchor)
         shifted[a] += 1
-        yield (tuple(shifted), rest)
+        yield (tuple(shifted), rest), (-1) ** j
 
 
 def _present(mask, cell, tconstruction):
@@ -110,7 +111,29 @@ def _reduce(boundaries):
     return pairs
 
 
-def explicit_fzz_zigzag(masks, filtration="V", connect="intersection") -> Counter:
+def _reduce_mod(boundaries, p):
+    """As _reduce, for columns {row: coefficient} over F_p."""
+    pivot_of, columns, pairs = {}, [], []
+    for j, boundary in enumerate(boundaries):
+        column = {row: c % p for row, c in boundary.items() if c % p}
+        while column and max(column) in pivot_of:
+            pivot = max(column)
+            other = columns[pivot_of[pivot]]
+            factor = -column[pivot] * pow(other[pivot], -1, p)
+            for row, c in other.items():
+                c = (column.get(row, 0) + factor * c) % p
+                if c:
+                    column[row] = c
+                else:
+                    del column[row]
+        columns.append(column)
+        if column:
+            pivot_of[max(column)] = j
+            pairs.append((max(column), j))
+    return pairs
+
+
+def explicit_fzz_zigzag(masks, filtration="V", connect="intersection", coeff=2) -> Counter:
     masks = np.asarray(masks, dtype=bool)
     T, d = masks.shape[0], masks.ndim - 1
     tcon = filtration == "T"
@@ -140,7 +163,7 @@ def explicit_fzz_zigzag(masks, filtration="V", connect="intersection") -> Counte
     for op, c, p in ops:
         if op == "+":
             copy_of[c] = len(runs)
-            runs.append((len(c[1]), [copy_of[f] for f in _faces(c)]))
+            runs.append((len(c[1]), [(copy_of[f], sign) for f, sign in _faces(c)]))
             add_pos.append(p)
         else:
             del_pos[copy_of[c]] = p
@@ -148,20 +171,21 @@ def explicit_fzz_zigzag(masks, filtration="V", connect="intersection") -> Counte
     n = len(runs)
 
     # Coned filtration: w, the runs in addition order, the cones in reverse
-    # deletion order.
-    boundaries, dims = [set()], [0]
+    # deletion order; d(w.r) = r - w.(dr) and d(w.v) = v - w.
+    boundaries, dims = [{}], [0]
     for dim, faces in runs:
-        boundaries.append({f + 1 for f in faces})
+        boundaries.append({f + 1: sign for f, sign in faces})
         dims.append(dim)
     cone_rank = {r: 2 * n - k for k, r in enumerate(del_order)}
     for r in reversed(del_order):
         dim, faces = runs[r]
-        boundaries.append({r + 1} | ({0} if dim == 0 else {cone_rank[f] for f in faces}))
+        cone = {0: -1} if dim == 0 else {cone_rank[f]: -sign for f, sign in faces}
+        boundaries.append({r + 1: 1, **cone})
         dims.append(dim + 1)
     run_of = {**{q: q - 1 for q in range(1, n + 1)}, **{q: r for r, q in cone_rank.items()}}
 
     out: Counter = Counter()
-    for birth, death in _reduce(boundaries):
+    for birth, death in _reduce(boundaries) if coeff == 2 else _reduce_mod(boundaries, coeff):
         dim = dims[birth]
         b, k = run_of[birth], run_of[death]
         if death <= n:  # ordinary

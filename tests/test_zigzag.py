@@ -1,9 +1,11 @@
 from collections import Counter
+from itertools import groupby
 
 import numpy as np
 import pytest
 
 import cripser
+from test_coeff import _cable
 from zigzag_reference import explicit_fzz_zigzag, spacetime_cone_zigzag
 
 
@@ -27,6 +29,31 @@ def ring(n=5):
     r[1:-1, 1:-1] = True
     r[n // 2, n // 2] = False
     return r
+
+
+def cable(q):
+    """Values 0 on a closed curve winding q times along a solid torus, 1 on
+    the rest of the solid torus and 2 around it (see test_coeff._cable).  The
+    loop of the curve is q times that of the solid torus, so the inclusion is
+    an isomorphism of H_1 over F_p unless p divides q, when it is zero."""
+    return _cable(q, n=16, radius=5.0, tube=2.0)
+
+
+def growing_barcode(first, frames, connect, **kwargs):
+    """The zigzag barcode of the masks ``first <= t``, t = 0..frames-1, from
+    the sublevel persistence of ``first``."""
+    ph = cripser.compute_ph(first.astype(np.float64), maxdim=first.ndim - 1, **kwargs)
+    expected = Counter()
+    for k, b, d in ph[:, :3]:
+        if b >= frames or d == b:
+            continue
+        last = frames - 1 if d >= frames else d - 1  # last frame alive
+        if connect == "intersection":
+            key = (int(k), int(2 * b), int(2 * last + 1 if d < frames else 2 * last))
+        else:
+            key = (int(k), int(max(2 * b - 1, 0)), int(2 * last))
+        expected[key] += 1
+    return expected
 
 
 def test_blob_lifetime_and_location():
@@ -149,19 +176,7 @@ def test_growing_masks_match_sublevel_persistence(filtration, connect):
         frames = 5
         first = rng.integers(0, frames + 1, size=shape)  # frames = never
         masks = np.stack([first <= t for t in range(frames)])
-        ph = cripser.compute_ph(
-            first.astype(np.float64), filtration=filtration, maxdim=len(shape) - 1
-        )
-        expected = Counter()
-        for k, b, d in ph[:, :3]:
-            if b >= frames or d == b:
-                continue
-            last = frames - 1 if d >= frames else d - 1  # last frame alive
-            if connect == "intersection":
-                key = (int(k), int(2 * b), int(2 * last + 1 if d < frames else 2 * last))
-            else:
-                key = (int(k), int(max(2 * b - 1, 0)), int(2 * last))
-            expected[key] += 1
+        expected = growing_barcode(first, frames, connect, filtration=filtration)
         assert barcode(masks, filtration=filtration, connect=connect) == expected
 
 
@@ -220,6 +235,110 @@ def test_maxdim_truncates_dimensions():
         np.testing.assert_array_equal(
             cripser.compute_zigzag(masks, maxdim=maxdim), full[full[:, 0] <= maxdim]
         )
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("connect", ["intersection", "union"])
+@pytest.mark.parametrize("q", [2, 3])
+@pytest.mark.parametrize("p", [2, 3, 5])
+def test_coeff_winding_loop_splits_when_p_divides_the_winding(filtration, connect, q, p):
+    # H_1 is F_p at every position, and the inclusion of the curve in the
+    # solid torus is multiplication by q.  The connecting complex of two
+    # different frames is the curve (intersection) or the solid torus (union).
+    arr = cable(q)
+    wide = [True, False, True, False, False, True]  # the solid torus, or the curve
+    join = min if connect == "intersection" else max
+    positions = [wide[0]]
+    for a, b in zip(wide, wide[1:]):
+        positions += [join(a, b), b]
+    last = len(positions) - 1
+    if q % p:
+        h1 = [(0, last)]
+    else:  # one interval for each stretch of the same complex
+        h1, start = [], 0
+        for _, group in groupby(positions):
+            end = start + len(list(group))
+            h1.append((start, end - 1))
+            start = end
+    expected = Counter({(0, 0, last): 1})
+    expected.update((1, b, d) for b, d in h1)
+    masks = np.stack([arr <= 1 if w else arr <= 0 for w in wide])
+    assert barcode(masks, filtration=filtration, connect=connect, coeff=p) == expected
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("connect", ["intersection", "union"])
+@pytest.mark.parametrize("q", [2, 3])
+def test_coeff_growing_masks_match_sublevel_persistence(filtration, connect, q):
+    first = cable(q)
+    masks = np.stack([first <= t for t in range(3)])
+    kwargs = dict(filtration=filtration, connect=connect)
+    by_p = {}
+    for p in (2, 3):
+        by_p[p] = barcode(masks, coeff=p, **kwargs)
+        assert by_p[p] == growing_barcode(first, 3, connect, filtration=filtration, coeff=p)
+    assert by_p[2] != by_p[3]
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("connect", ["intersection", "union"])
+@pytest.mark.parametrize("p", [3, 5])
+def test_coeff_matches_explicit_fastzigzag_reference(filtration, connect, p):
+    rng = np.random.default_rng(19 + p)
+    for shape, cases in (((7,), 4), ((5, 5), 8), ((4, 4, 4), 8), ((5, 4, 5), 4)):
+        for _ in range(cases):
+            masks = random_masks(rng, int(rng.integers(2, 6)), shape, rng.uniform(0.5, 0.85))
+            expected = explicit_fzz_zigzag(masks, filtration, connect, coeff=p)
+            assert barcode(masks, filtration=filtration, connect=connect, coeff=p) == expected
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("connect", ["intersection", "union"])
+def test_only_dimension_1_of_three_spatial_axes_depends_on_coeff(filtration, connect):
+    rng = np.random.default_rng(23)
+    kwargs = dict(filtration=filtration, connect=connect)
+    for shape in ((40,), (14, 15)):
+        masks = random_masks(rng, 6, shape, 0.6)
+        np.testing.assert_array_equal(
+            cripser.compute_zigzag(masks, coeff=7, **kwargs),
+            cripser.compute_zigzag(masks, **kwargs),
+        )
+    # The cable next to, and apart from, a block of noise.
+    arr = cable(2)
+    frames = np.stack([arr <= 1, arr <= 0, arr <= 1, arr <= 0])
+    gap = np.zeros((4, 16, 16, 3), dtype=bool)
+    masks = np.concatenate([frames, gap, random_masks(rng, 4, (16, 16, 12), 0.75)], axis=3)
+    f2 = cripser.compute_zigzag(masks, **kwargs)
+    f3 = cripser.compute_zigzag(masks, coeff=3, **kwargs)
+    assert sorted(map(tuple, f2[f2[:, 0] == 1][:, 1:3])) != sorted(map(tuple, f3[f3[:, 0] == 1][:, 1:3]))
+    for dim in (0, 2):  # with the same locations and order
+        assert np.count_nonzero(f2[:, 0] == dim) > 1
+        np.testing.assert_array_equal(f2[f2[:, 0] == dim], f3[f3[:, 0] == dim])
+    # Without H_2, the reduction that finds H_1 is the first one.
+    np.testing.assert_array_equal(
+        cripser.compute_zigzag(masks, coeff=3, maxdim=1, **kwargs), f3[f3[:, 0] <= 1]
+    )
+    # H_0 alone is computed over F_2.
+    np.testing.assert_array_equal(
+        cripser.compute_zigzag(masks, coeff=3, maxdim=0, **kwargs), f3[f3[:, 0] == 0]
+    )
+
+
+def test_coeff_large_prime():
+    arr = cable(3)
+    masks = np.stack([arr <= 1, arr <= 0, arr <= 2, arr <= 0, arr <= 1])
+    small = cripser.compute_zigzag(masks, coeff=46337)
+    large = cripser.compute_zigzag(masks, coeff=2**31 - 1)
+    np.testing.assert_array_equal(large, small)
+    assert barcode(masks, coeff=3) != barcode(masks, coeff=2**31 - 1)
+
+
+@pytest.mark.parametrize("coeff", [0, 1, 4, 9, -3, 2**31])
+def test_rejects_coeff_that_is_not_a_prime_below_2_31(coeff):
+    with pytest.raises(ValueError, match="prime below 2\\^31"):
+        cripser.compute_zigzag(np.zeros((2, 3, 3), dtype=bool), coeff=coeff)
+    with pytest.raises(TypeError):  # as compute_ph, it takes no float
+        cripser.compute_zigzag(np.zeros((2, 3, 3), dtype=bool), coeff=3.0)
 
 
 def test_empty_frames():

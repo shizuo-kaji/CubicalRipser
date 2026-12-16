@@ -8,6 +8,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include "persistence.h"
 #include "zigzag.h"
 
 namespace nb = nanobind;
@@ -15,10 +16,12 @@ namespace nb = nanobind;
 // masks: (T, n_0[, n_1[, n_2]]) boolean array, C- or Fortran-contiguous.
 // Returns an (n, 9) float64 array
 //   [dim, birth, death, birth_x, birth_y, birth_z, death_x, death_y, death_z]
-// with birth/death in frame units (coarse position / 2).
+// with birth/death in frame units (coarse position / 2).  coeff is the prime
+// p of the coefficients F_p.
 static nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
                                 bool tconstruction, bool union_connect,
-                                int maxdim, bool exhaustive) {
+                                int maxdim, bool exhaustive, int64_t coeff) {
+  const uint32_t modulus = checked_modulus(coeff);
   const size_t nd = masks.ndim();
   if (nd < 2 || nd > 4) {
     throw std::invalid_argument(
@@ -48,7 +51,7 @@ static nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
   {
     nb::gil_scoped_release no_gil;
     intervals = compute_zigzag(view, tconstruction, union_connect, maxdim,
-                               exhaustive);
+                               exhaustive, modulus);
   }
 
   const size_t rows = intervals.size();
@@ -74,5 +77,5 @@ void bind_zigzag(nb::module_ &m) {
   m.def("computeZigzag", &computeZigzag, "Compute zigzag persistence of a mask sequence",
         nb::arg("masks"), nb::arg("tconstruction") = false,
         nb::arg("union_connect") = false, nb::arg("maxdim") = 3,
-        nb::arg("exhaustive") = true);
+        nb::arg("exhaustive") = true, nb::arg("coeff") = 2);
 }
