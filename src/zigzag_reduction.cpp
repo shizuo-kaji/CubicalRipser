@@ -297,13 +297,17 @@ public:
     pair_components();
     // Pairs of dimension p are found by reducing the (p + 1)-cells.  Going
     // down from the top lets every birth found in one dimension skip its own
-    // column in the next (clearing).
-    const int top = std::min(max_dim + 1, grid_.dim + 1);
+    // column in the next (clearing).  Without it those columns are reduced to
+    // zero, which costs far more than the reduction above that finds them:
+    // the dimensions above max_dim + 1 are reduced too, only for clearing.
+    // (H_0 alone, max_dim = 0, needs no reduction.)
+    const int top = max_dim >= 1 ? grid_.dim + 1 : 1;
     for (int dim = top; dim >= 2; --dim) {
+      const bool record = dim <= max_dim + 1;
       if (modulus_ != 2 && depends_on_field(dim))
-        pair_boundaries<Fp>(static_cast<uint8_t>(dim), dim == top);
+        pair_boundaries<Fp>(static_cast<uint8_t>(dim), dim == top, record);
       else
-        pair_boundaries<F2>(static_cast<uint8_t>(dim), dim == top);
+        pair_boundaries<F2>(static_cast<uint8_t>(dim), dim == top, record);
     }
     return std::move(pairs_);
   }
@@ -372,6 +376,8 @@ private:
     Field field;
     uint8_t dim;
     bool top;
+    // The pairs are returned; otherwise they only clear the next dimension.
+    bool record;
     // Columns hold only positive edges (dimension 2; see pair_boundaries).
     bool positive_edges_only;
     // Cached columns are reduced exhaustively (see pair_boundaries).
@@ -420,7 +426,8 @@ private:
       const uint32_t other = birth_column_[pivot];
       if (other == kNone) {
         birth_column_[pivot] = cell;
-        pairs_.push_back({static_cast<uint8_t>(red.dim - 1), pivot, cell});
+        if (red.record)
+          pairs_.push_back({static_cast<uint8_t>(red.dim - 1), pivot, cell});
         if (cache)
           store_reduced(cell, red);
         return;
@@ -481,10 +488,12 @@ private:
   // the time on noisy 2D sequences by up to a third and cost about 15% on
   // smooth ones; it slowed down three-dimensional frames, and enabling it only
   // once reuse becomes frequent was slower than either fixed choice.
-  template <class Field> void pair_boundaries(uint8_t dim, bool top) {
+  template <class Field>
+  void pair_boundaries(uint8_t dim, bool top, bool record) {
     Reduction<Field> red(modulus_);
     red.dim = dim;
     red.top = top;
+    red.record = record;
     red.positive_edges_only = dim == 2;
     red.exhaustive = exhaustive_ && dim == 2 && grid_.dim == 2;
     for (uint32_t run = 0; run < n_; ++run) {

@@ -4,6 +4,7 @@
 
 - **Unreleased**
   - `compute_zigzag` takes `coeff=p` for coefficients in F_p (a prime p below 2³¹; default 2). Only the H₁ intervals of sequences with three spatial axes can depend on p, and the reduction carries coefficients only in the two passes that give them; the results over F₂ are unchanged. With three spatial axes, F₃ took 3% longer than F₂ on smooth masks and 15–20% longer on noisy ones. [Coefficient fields](zigzag.md#coefficient-fields)
+  - `compute_zigzag` with `maxdim` below the highest dimension was slower than the full computation, because its first reduction ran without clearing: on 16 smooth frames of 64³, `maxdim=0` took 74.6 s and `maxdim=1` 4.6 s, against 0.9 s for every dimension. The higher dimensions are now reduced as well, only for clearing, and both take 0.9 s; on 12 noisy frames of 40³, 60.9 s and 4.0 s became 3.1 s and 2.9 s. The intervals are unchanged. [Method and cost](zigzag.md#method-and-cost)
 - **v0.1.0**
   - `coeff=p` (CLI `--coeff p`) computes with coefficients in F_p for a prime p below 2³¹; the default stays 2, and nothing changes over F₂. Only 3D and 4D input can depend on p: H₁, also H₂ in 4D, and H₁ to H_(d−1) on the 3- and 4-torus. It is computed as over F₂, from its critical cells on every core by default (`top_dim=True` on the 3- and 4-torus computes in full), and `representatives=True` is not available. [Coefficient fields](concepts.md#coefficient-fields)
 

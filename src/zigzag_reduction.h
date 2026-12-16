@@ -39,7 +39,9 @@ struct ConedPair {
 
 // All finite pairs of dimension 0..max_dim, with coefficients in F_p for the
 // prime p = modulus.  The only essential class, born by the cone vertex, is
-// omitted.  The pairs do not depend on `exhaustive`.
+// omitted.  The pairs do not depend on `exhaustive`.  For max_dim >= 1 every
+// dimension is reduced whatever max_dim is, the higher ones for clearing, so
+// a lower max_dim saves the pairs and little of the time.
 std::vector<ConedPair> reduce_coned_filtration(const ZigzagRunTable &table,
                                                int max_dim, bool exhaustive,
                                                uint32_t modulus);

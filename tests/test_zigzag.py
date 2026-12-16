@@ -227,14 +227,19 @@ def test_exhaustive_reduction_does_not_change_result(filtration, connect):
         )
 
 
-def test_maxdim_truncates_dimensions():
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("connect", ["intersection", "union"])
+def test_maxdim_truncates_dimensions(filtration, connect):
     rng = np.random.default_rng(2)
-    masks = random_masks(rng, 4, (5, 5, 4))
-    full = cripser.compute_zigzag(masks)
-    for maxdim in range(3):
-        np.testing.assert_array_equal(
-            cripser.compute_zigzag(masks, maxdim=maxdim), full[full[:, 0] <= maxdim]
-        )
+    kwargs = dict(filtration=filtration, connect=connect)
+    for shape in ((30,), (9, 8), (5, 5, 4)):
+        masks = random_masks(rng, 4, shape)
+        full = cripser.compute_zigzag(masks, **kwargs)
+        for maxdim in range(len(shape)):
+            np.testing.assert_array_equal(
+                cripser.compute_zigzag(masks, maxdim=maxdim, **kwargs),
+                full[full[:, 0] <= maxdim],
+            )
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])

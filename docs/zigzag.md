@@ -153,6 +153,9 @@ read from the ordinary persistence of its coned filtration.
 - Time depends mainly on the number of runs and on the structure of the
   sequence. Masks that change little between frames are fast to process;
   frame-to-frame noise multiplies the runs and the work.
+- A lower `maxdim` leaves intervals out but saves little time: every
+  dimension is still reduced, because what the higher ones find shortens the
+  reduction of the lower ones (clearing).
 - For two spatial axes, `exhaustive=True` (default) keeps the reduced columns
   of the dimension-1 computation exhaustively reduced. This shortens columns
   that are added many times, which is faster on noisy sequences; on smooth
