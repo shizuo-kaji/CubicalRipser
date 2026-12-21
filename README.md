@@ -111,8 +111,8 @@ For larger batches, see [choosing the number of workers](docs/torch.md#choosing-
 ## Performance
 
 On the 128³ bonsai CT volume, CubicalRipser 0.1.0 computed the H₀–H₂
-diagrams in **154 ms (V)** and **144 ms (T)** on an 8-core Apple M2.
-Both barcodes matched GUDHI for the corresponding construction.
+diagrams in **179 ms (V)** and **142 ms (T)** on an 8-core Apple M2.
+Both barcodes matched GUDHI 3.13.0 for the corresponding construction.
 [Timings, peak memory and reproduction steps](docs/benchmarks.md)
 
 ## Applications
