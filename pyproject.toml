@@ -15,7 +15,7 @@ dependencies = ["numpy"]
 [project.urls]
 Homepage = "https://github.com/shizuo-kaji/CubicalRipser"
 Issues = "https://github.com/shizuo-kaji/CubicalRipser/issues"
-Documentation = "https://github.com/shizuo-kaji/CubicalRipser/blob/main/docs/README.md"
+Documentation = "https://shizuo-kaji.github.io/CubicalRipser/manual.html"
 Changelog = "https://github.com/shizuo-kaji/CubicalRipser/blob/main/docs/release-notes.md"
 Tutorial = "https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb"
 

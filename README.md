@@ -4,7 +4,8 @@ Fast persistent homology for time series, images and 3D/4D volumes.
 Find out when components, loops and voids appear and disappear, and locate
 the pixels or voxels responsible.
 
-**[Read the manual](docs/README.md)** ·
+**[Interactive demo](https://shizuo-kaji.github.io/CubicalRipser/)** ·
+[Read the manual](https://shizuo-kaji.github.io/CubicalRipser/manual.html) ·
 [Try in Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb) ·
 [Benchmarks](docs/benchmarks.md) ·
 [Release notes](docs/release-notes.md)
@@ -60,8 +61,8 @@ Here `"T"` treats pixels as squares. The default `"V"` treats them as
 vertices. Coordinates follow NumPy axis order, starting at zero.
 The table also contains a connected component with `death=np.inf`.
 See the [Python API](docs/python-api.md) and [output semantics](docs/concepts.md).
-To move the threshold yourself and explore a 3D CT scan,
-[run the interactive guide locally](pages/README.md#local-preview).
+[Move the threshold](https://shizuo-kaji.github.io/CubicalRipser/) to see the loop appear and disappear,
+or [explore the loops in a 3D CT scan](https://shizuo-kaji.github.io/CubicalRipser/#bonsai).
 
 ### Command line
 

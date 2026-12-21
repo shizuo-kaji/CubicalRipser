@@ -1,5 +1,8 @@
 # CubicalRipser website
 
+[Interactive demo](https://shizuo-kaji.github.io/CubicalRipser/) ·
+[Online manual](https://shizuo-kaji.github.io/CubicalRipser/manual.html)
+
 The [project README](../README.md) and [manual](../docs/README.md) supply
 the Python example, BibTeX entry and documentation. Edit them at the source.
 The homepage, chapter layout, search and interactive figures live here.
@@ -103,15 +106,14 @@ PY
 
 ## Publish
 
-In the repository's **Settings → Pages**, select **GitHub Actions** as
-the publishing source. In **Actions → Build and publish GitHub Pages**,
-choose **Run workflow** on `main`. The [workflow](../.github/workflows/pages.yml)
-only deploys on a manual run from that branch. Pull requests affecting the
-site run the build checks. The Pages workflow has no PyPI publishing step.
+The publishing source in **Settings → Pages** is **GitHub Actions**.
+To publish an update, open [Build and publish GitHub Pages](https://github.com/shizuo-kaji/CubicalRipser/actions/workflows/pages.yml)
+and choose **Run workflow** on `main`. The [workflow](../.github/workflows/pages.yml)
+deploys only on a manual run from that branch. Pull requests affecting
+the site run the build checks. The Pages workflow has no PyPI publishing step.
 
-After the first deployment, check the public URL from the deployment job,
-both figure controls and a manual search before linking the live site from
-the project README and repository homepage.
+After deployment, visit the public URL and move the threshold slider,
+switch the bonsai diagram between V and T, and search for `compute_ph`.
 
 See GitHub's instructions for [choosing a publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 and [deploying with Actions](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
