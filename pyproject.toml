@@ -35,7 +35,6 @@ build-backend = "setuptools.build_meta"
 # 3.9–3.11 use version-specific wheels; wheels built for 3.12 use the abi3 tag and will be reused for 3.13+.
 # nanobind requires Python 3.9 or higher; additionally, jobs for 3.13/3.14 are not required.
 build = ["cp39-*", "cp310-*", "cp311-*", "cp312-*"]
-skip = "pp* cp31?t-*"
 # Exercise both constructions in the installed wheel (macOS x86_64 is cross-built).
 test-command = 'python -I "{project}/tests/test_wheel_smoke.py"'
 test-skip = "*-macosx_x86_64 *-macosx_universal2:x86_64"
