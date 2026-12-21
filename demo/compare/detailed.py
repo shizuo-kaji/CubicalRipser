@@ -395,7 +395,9 @@ def _gudhi_pair_rows(arr: np.ndarray, filtration: str, maxdim: int) -> np.ndarra
 
     coord_dims = _coord_dims_for_ndim(arr.ndim)
     rows: list[list[float]] = []
-    zero_loc = [0.0] * coord_dims
+    # Essential classes have no destroyer. Match computePH on all axes,
+    # including the padding columns for 1D and 2D inputs.
+    missing_loc = [-1.0] * coord_dims
     for dim in range(maxdim + 1):
         intervals = np.asarray(cc.persistence_intervals_in_dimension(dim), dtype=np.float64)
         if intervals.size == 0:
@@ -440,7 +442,7 @@ def _gudhi_pair_rows(arr: np.ndarray, filtration: str, maxdim: int) -> np.ndarra
                     float(interval[0]),
                     np.inf,
                     *_location_from_linear_index(int(birth_idx), arr.shape, coord_dims),
-                    *zero_loc,
+                    *missing_loc,
                 ]
             )
     if not rows:

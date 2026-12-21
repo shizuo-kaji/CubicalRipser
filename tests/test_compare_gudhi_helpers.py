@@ -12,6 +12,19 @@ def detailed(monkeypatch):
     return detailed
 
 
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("ndim", [1, 2, 3, 4])
+def test_gudhi_pair_locations_with_an_essential_class(detailed, filtration, ndim):
+    pytest.importorskip("gudhi")
+    # The line has a finite pair born at the origin and an essential
+    # component born at index 2. All values are distinct.
+    shape = (3,) + (2,) * (ndim - 1)
+    values = np.arange(np.prod(shape), dtype=np.float64).reshape(shape) + 3
+    values[(slice(None),) + (0,) * (ndim - 1)] = [1, 2, 0]
+    rows = detailed._gudhi_pair_rows(values, filtration, ndim - 1)
+    np.testing.assert_array_equal(rows, detailed._ours_pair_rows(values, filtration, ndim - 1))
+
+
 def test_collect_sample_dataset_paths_expands_directory(tmp_path, detailed):
     repo_root = tmp_path / "repo"
     sample_dir = repo_root / "sample"
