@@ -7,6 +7,10 @@ The `cripser.torch` namespace, batch API and segmentation loss require a
 version. With PyPI 0.1.0, use `from cripser import compute_ph_torch, finite_lifetimes`
 for differentiable persistence on a single array.
 
+**PyPI 0.1.0** reverses the gradient sign when you pass `embedded=True`
+to `compute_ph_torch`. Use the default `embedded=False` or build from
+source for the [gradient correction](release-notes.md).
+
 ## Differentiable persistent homology
 
 Install PyTorch alongside CubicalRipser. Importing `cripser` alone leaves

@@ -4,6 +4,10 @@ CubicalRipser computes persistent homology of scalar arrays in one to four
 spatial dimensions, with coefficients in F₂ or F_p. This manual describes the Python
 package, command-line programs, C interface, and tools shipped in this repository.
 
+This manual follows the development branch. Check the
+[release notes](release-notes.md) for features that require a source build,
+or read the [manual for PyPI 0.1.0](https://github.com/shizuo-kaji/CubicalRipser/blob/v0.1.0/docs/README.md).
+
 ## Start here
 
 1. [Install CubicalRipser](installation.md).
