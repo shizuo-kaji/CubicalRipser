@@ -32,6 +32,7 @@ from .plots import plot_cycle, plot_cycles, plot_diagrams
 
 
 _OPTIONAL_MODULES = {
+    "torch": "torch",
     "compute_ph_torch": "torch_utils",
     "finite_lifetimes": "torch_utils",
     "wasserstein_distance": "distance",

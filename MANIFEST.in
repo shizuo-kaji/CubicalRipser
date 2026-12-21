@@ -5,4 +5,4 @@ exclude *.egg-info
 recursive-include tests *.py
 include demo/__init__.py demo/cr.py
 recursive-include demo/compare *.py
-include CMakeLists.txt
+include CMakeLists.txt include/cripser.h tests/c_api_smoke.c

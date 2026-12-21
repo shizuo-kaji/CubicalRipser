@@ -19,4 +19,34 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 DenseCubicalGrids::DenseCubicalGrids(Config& _config, uint8_t d, uint32_t x, uint32_t y, uint32_t z, uint32_t w)
     : config(&_config), threshold(_config.threshold), dim(d),
       img_x(x), img_y(y), img_z(z), img_w(w), ax(x), ay(y), az(z), aw(w),
-      tconstruction_(_config.tconstruction) {}
+      tconstruction_(_config.tconstruction) {
+    // Before even the duality pre-scan can read the input, bound the
+    // padded allocation and every signed CellStencil offset. This must
+    // also cover embedded planar inputs, whose axes may exceed CUBE_MAX_AXIS.
+    const uint32_t axes[4] = {x, y, z, w};
+    const bool dual = config->method == ALEXANDER && dim > 1 &&
+        std::all_of(axes, axes + dim, [](uint32_t n) { return n > 1; });
+    if (usesPlanarFastPath() && !config->embedded && !dual) return;
+
+    // A top-dimension call can take either the original or the dual
+    // grid, depending on the values. Allow room for either embedding.
+    size_t elements = 1;
+    size_t max_offset = 0;
+    for (int a = dim == 4 ? 3 : 2; a >= 0; --a) {
+        const unsigned padding = hasFrame(a, axes[a], config->embedded || dual) ? 4u : 2u;
+        if (axes[a] > UINT32_MAX - padding ||
+            elements > SIZE_MAX / sizeof(double) / (axes[a] + padding))
+            throw std::length_error("padded grid size overflows the index range");
+        max_offset += elements;  // one step along each axis
+        elements *= axes[a] + padding;
+    }
+    if (dim == 4 && max_offset > INT32_MAX)
+        throw std::length_error("4D stencil offset exceeds the int32 range");
+
+    // On a torus, winding_rank_jumps indexes every vertex before the
+    // usual UnionFind check. Periodic axes add no vertices to the grid.
+    const unsigned all_axes = (1u << dim) - 1u;
+    if (dual && (config->periodic & all_axes) == all_axes &&
+        static_cast<uint64_t>(x) * y * z * w > UINT32_MAX)
+        throw std::length_error("UnionFind supports at most 2^32-1 vertices");
+}

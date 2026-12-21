@@ -38,7 +38,7 @@ cripser.compute_ph(
 
 | Parameter | Meaning |
 | --- | --- |
-| `arr` | Numeric NumPy array with 1–4 axes; converted to `float64` if needed. |
+| `arr` | Numeric NumPy array with 1–4 axes. The computation uses double precision. |
 | `filtration` | `"V"` (default) or `"T"`; see [constructions](concepts.md#v-and-t-constructions). |
 | `maxdim` | Highest homology dimension to compute; bounded by the number of axes minus one, or by the number of axes when every axis is periodic. |
 | `top_dim` | Compute only the top dimension, by Alexander duality; see the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
@@ -58,13 +58,19 @@ cripser.compute_ph(
 - Values must not be NaN; `ValueError` gives the index of a NaN value. Replace
   missing values with `np.inf` (`-np.inf` with `embedded=True`) to leave them
   out of the filtration; see [missing values](concepts.md#missing-values).
-- Both C- and Fortran-contiguous arrays are supported. Conversion of dtype or
-  noncontiguous views may allocate a copy; account for this with large volumes.
+- Both C- and Fortran-contiguous arrays are supported. Aligned, native-endian
+  `float32` and `float64` inputs go directly into the grid copy. Other dtypes
+  and noncontiguous views may require an extra array. Keep the input unchanged
+  while the calculation is running, including from other threads.
 - For 3D/4D input, 2D input with `top_dim=True` or `representatives=True`, and
   1D input with a periodic axis, each axis must be at most **32760**. These
   paths use packed 15-bit coordinates and reject larger axes with `ValueError`.
 - Other 1D/2D computations, including 2D input with periodic axes, use wider
   coordinate encoding and do not have that axis limit.
+- In 4D, the sum of the padded grid strides in elements must fit in a signed
+  32-bit offset. With `top_dim=True` the check allows room for either the
+  original or the dual grid. A fully periodic top-dimension computation
+  supports at most 2³² − 1 vertices.
 - A scalar time series is a 1D array. RGB channels, batches, and time axes are
   not inferred: every array axis is treated as a cubical-complex direction.
   Convert color images to scalar values and process independent samples separately.
@@ -108,7 +114,11 @@ The Python entry points share the following options.
 | `threshold` | Numeric cutoff, `None` or `np.inf` | Numeric cutoff. Omit it or pass `np.inf` for no cutoff | Unavailable |
 | Essential deaths | `np.inf` by default, raw with `inf_cutoff=False` | Raw `DBL_MAX` | `np.inf` |
 
-For example, the two native functions compute different constructions on the same array.
+Use aligned CPU arrays for the low-level bindings. The high-level
+`compute_ph` copies unaligned NumPy views into aligned storage.
+For PyTorch tensors on a GPU, use [`cripser.torch`](torch.md).
+
+The two native functions compute different constructions on the same array.
 
 ```python
 raw_v = cripser.computePH(image, maxdim=1)

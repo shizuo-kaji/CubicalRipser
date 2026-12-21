@@ -74,8 +74,9 @@ uint8_t periodic_axes(nb::handle periodic, size_t ndim) {
 }
 
 // Persistent homology of `img` under the requested construction.
+template <typename Input>
 nb::object computePH(
-    bool tconstruction, nb::ndarray<const double, nb::any_contig> img,
+    bool tconstruction, nb::ndarray<const Input, nb::any_contig, nb::device::cpu> img,
     int maxdim, bool top_dim, bool embedded, bool representatives,
     int n_threads, double threshold, nb::handle periodic, bool critical,
     int64_t coeff)
@@ -102,6 +103,10 @@ nb::object computePH(
         throw std::invalid_argument("computePH: input array must have 1 to 4 dimensions");
     }
 
+    // Contiguous NumPy views can still start at an arbitrary byte offset.
+    if (reinterpret_cast<std::uintptr_t>(img.data()) % alignof(Input))
+        throw std::invalid_argument("computePH requires aligned input; use compute_ph for unaligned arrays");
+
     // any_contig accepts either C- or F-contiguous arrays. Determine which,
     // by nanobind's rule: the stride of an axis of length 1 can be anything
     // (0 in np.asfortranarray(a)[None], 1 in np.moveaxis(a[..., None], -1, 0)),
@@ -119,6 +124,11 @@ nb::object computePH(
         }
     }
 
+    // Check before narrowing to the grid's 32-bit axis lengths.
+    for (size_t i = 0; i < nd; ++i) {
+        if (img.shape(i) > UINT32_MAX - 4u)
+            throw std::invalid_argument("input axis too large for the padded grid");
+    }
     const uint8_t ndim = static_cast<uint8_t>(nd);
     config.periodic = periodic_axes(periodic, nd);
     config.maxdim = maxdim;
@@ -283,9 +293,9 @@ nb::object computePH(
 }
 
 // computePH of one construction, as bound in the module.
-template <bool TConstruction>
+template <bool TConstruction, typename Input>
 nb::object computePH_construction(
-    nb::ndarray<const double, nb::any_contig> img, int maxdim, bool top_dim,
+    nb::ndarray<const Input, nb::any_contig, nb::device::cpu> img, int maxdim, bool top_dim,
     bool embedded, const std::string & /*location*/, bool representatives,
     int n_threads, double threshold, nb::handle periodic, bool critical,
     int64_t coeff)
@@ -300,18 +310,22 @@ nb::object computePH_construction(
 NB_MODULE(_cripser, m) {
     m.doc() = "Persistent homology of cubical complexes (CubicalRipser)";
 
-    const auto def_computePH = [&m](const char *name, auto function, const char *doc) {
+    const auto def_computePH = [&m](const char *name, auto function, auto arr, const char *doc) {
         m.def(name, function, doc,
-              nb::arg("arr"), nb::arg("maxdim") = 3, nb::arg("top_dim") = false,
+              arr, nb::arg("maxdim") = 3, nb::arg("top_dim") = false,
               nb::arg("embedded") = false, nb::arg("location") = "yes",
               nb::arg("representatives") = false, nb::arg("n_threads") = 0,
               nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false,
               nb::arg("critical") = true, nb::arg("coeff") = 2);
     };
-    def_computePH("computePH", &computePH_construction<false>,
-                  "Compute Persistent Homology (V-construction)");
-    def_computePH("computePH_T", &computePH_construction<true>,
-                  "Compute Persistent Homology (T-construction)");
+    // Match float32 exactly. Keep the double overload as the only
+    // conversion target, including for integers beyond float32 precision.
+    const char *v = "Compute Persistent Homology (V-construction)";
+    const char *t = "Compute Persistent Homology (T-construction)";
+    def_computePH("computePH", &computePH_construction<false, float>, nb::arg("arr").noconvert(), v);
+    def_computePH("computePH", &computePH_construction<false, double>, nb::arg("arr"), v);
+    def_computePH("computePH_T", &computePH_construction<true, float>, nb::arg("arr").noconvert(), t);
+    def_computePH("computePH_T", &computePH_construction<true, double>, nb::arg("arr"), t);
 
     bind_zigzag(m);
 

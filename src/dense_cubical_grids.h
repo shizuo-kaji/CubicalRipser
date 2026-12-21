@@ -252,7 +252,8 @@ public:
 		return {0, 0, 0, 0};
 	}
 
-	void gridFromArray(const double *arr, bool fortran_order) {
+	template <typename Input>
+	void gridFromArray(const Input *arr, bool fortran_order) {
 		validateShape();
 		fillValues(arr, fortran_order);
 		// T-construction (the number of vertices = that of the top cells plus one, in each dimension;
@@ -314,12 +315,18 @@ public:
 	}
 
 private:
+    // A padded axis has one outer layer and optionally an inner frame.
+    bool hasFrame(int a, uint32_t n, bool embedded) const {
+        return embedded && !periodic(a) && (a < 2 ? a < dim : n > 1);
+    }
+
 	// A NaN value is neither below nor above any other, so it has no place
 	// in the filtration: the copies below reject input with one, as a NaN
 	// threshold is rejected.  They test every value and throw after the
 	// loop, which keeps the loop free of branches; only then is the input
 	// searched again, for the index of its first NaN in memory order.
-	[[noreturn]] void reject_nan(const double *arr, bool fortran_order) const {
+	template <typename Input>
+	[[noreturn]] void reject_nan(const Input *arr, bool fortran_order) const {
 		const uint32_t n[4] = {img_x, img_y, img_z, img_w};
 		const size_t count = static_cast<size_t>(n[0]) * n[1] * n[2] * n[3];
 		size_t i = 0;
@@ -339,7 +346,8 @@ private:
 			"filtration; replace NaN values before computing");
 	}
 
-	void fillValues(const double *arr, bool fortran_order) {
+	template <typename Input>
+	void fillValues(const Input *arr, bool fortran_order) {
 		const bool embedded = config->embedded;
 		const double sgn = embedded ? -1 : 1;
         const bool use_planar_fastpath_storage = !embedded && usesPlanarFastPath();
@@ -402,7 +410,7 @@ private:
 				lo[a] = 0;
 				size[a] = 1;
 			} else {
-				lo[a] = (embedded && !periodic(a) && (a < 2 ? a < dim : n[a] > 1)) ? 2 : 1;
+				lo[a] = hasFrame(a, n[a], embedded) ? 2 : 1;
 				size[a] = n[a] + 2 * lo[a];
 			}
 		}

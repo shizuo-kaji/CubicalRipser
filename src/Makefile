@@ -20,7 +20,9 @@ else
 endif
 
 # Architecture flags
+ifeq ($(shell uname -s),Darwin)
 ARCHFLAGS   = $(addprefix -arch ,$(ARCHS))
+endif
 
 # Base compile flags
 CXXFLAGS    = $(OPTFLAGS) $(WARNFLAGS) -std=$(CXXSTD) $(ARCHFLAGS) -pthread
@@ -48,8 +50,13 @@ DEPS        = $(OBJS1:.o=.d) $(OBJDIR)/tcubicalripser.cpp.d
 
 .DEFAULT_GOAL := all
 
-.PHONY: all clean dirs
+.PHONY: all c-api clean dirs
 all: $(TARGET1) $(TARGET2)
+
+# Use the same shared-library export rules and header as the CMake build.
+c-api:
+	cmake -S .. -B $(OBJDIR)/native -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF -DBUILD_C_API=ON -DBUILD_TESTING=OFF
+	cmake --build $(OBJDIR)/native --config Release --target cripser_c
 
 dirs:
 	@mkdir -p $(OBJDIR)

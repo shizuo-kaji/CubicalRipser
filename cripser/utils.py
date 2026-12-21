@@ -81,7 +81,7 @@ def compute_ph(
     """Compute persistent homology using `cripser` or `tcripser`.
 
     Parameters
-    - arr: numeric numpy array (1D/2D/3D/4D); non-float64 input is converted as needed
+    - arr: numeric numpy array (1D/2D/3D/4D); contiguous float32 and float64 inputs are read directly
     - maxdim, top_dim, embedded, location: forwarded to the pybind function
     - periodic: ``True`` identifies the two ends of every axis, so the array is
       computed on a torus; a sequence of booleans, one per axis, does so along
@@ -134,9 +134,10 @@ def compute_ph(
         raise ValueError("Expected a 1D-4D array")
     if not np.issubdtype(arr.dtype, np.number):
         raise TypeError("Expected a numeric numpy array")
-    # Convert here rather than letting nanobind do it implicitly: its conversion
-    # also forces C-order, which would discard the Fortran-contiguous fast path.
-    if arr.dtype != np.float64:
+    # Promote other dtypes in NumPy to retain Fortran order. The native
+    # float32 overload widens each value while copying into the double grid.
+    direct_float = arr.dtype == np.float32 and (arr.flags.c_contiguous or arr.flags.f_contiguous)
+    if not arr.flags.aligned or (arr.dtype != np.float64 and not direct_float):
         arr = arr.astype(np.float64)
     kwargs = dict(
         maxdim=maxdim,

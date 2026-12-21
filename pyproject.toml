@@ -1,17 +1,23 @@
 [project]
 name = "cripser"
 version = "0.1.0"
-description = "Cubical Ripser Python binding"
+description = "Fast cubical persistent homology for time series, images and 3D/4D volumes"
 license = "LGPL-3.0-or-later"
 license-files = ["LICENSE", "COPYING"]
-urls = { "Homepage" = "https://github.com/shizuo-kaji/CubicalRipser" }
-keywords = ["persistent homology", "TDA", "cubical complex", "image", "volume"]
+keywords = ["persistent homology", "topological data analysis", "TDA", "cubical complex", "image analysis", "PyTorch"]
 dynamic = ["readme"]
 authors = [
     { name = "Shizuo Kaji", email = "shizuo.kaji@gmail.com"}
     ]
 requires-python = ">=3.9"
 dependencies = ["numpy"]
+
+[project.urls]
+Homepage = "https://github.com/shizuo-kaji/CubicalRipser"
+Issues = "https://github.com/shizuo-kaji/CubicalRipser/issues"
+Documentation = "https://github.com/shizuo-kaji/CubicalRipser/blob/main/docs/README.md"
+Changelog = "https://github.com/shizuo-kaji/CubicalRipser/blob/main/docs/release-notes.md"
+Tutorial = "https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb"
 
 [build-system]
 # setuptools reads metadata from [project]; setup.py drives CMake directly.

@@ -14,22 +14,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# nanobind requires CMake's unified `Python` package (not legacy `Python3`)
-# and the SABIModule component for STABLE_ABI / Limited API builds.
-find_package(Python REQUIRED COMPONENTS Interpreter Development.Module Development.SABIModule)
-
-# Locate nanobind installed by the active Python interpreter (declared in
-# pyproject.toml's build-system.requires, so always available during builds).
-execute_process(
-    COMMAND "${Python_EXECUTABLE}" -c "import nanobind, sys; sys.stdout.write(nanobind.cmake_dir())"
-    OUTPUT_VARIABLE nanobind_DIR
-    RESULT_VARIABLE _nanobind_status
-)
-if(NOT _nanobind_status EQUAL 0)
-    message(FATAL_ERROR "Failed to locate nanobind via the active Python interpreter (${Python_EXECUTABLE}). Install it with `pip install nanobind`.")
-endif()
-find_package(nanobind CONFIG REQUIRED)
-
+option(BUILD_PYTHON "Build the Python extension" ON)
+option(BUILD_C_API "Build the shared library with a C interface" OFF)
 
 # Include directories
 include_directories("src/")
@@ -47,32 +33,51 @@ add_library(mylib STATIC
     src/ph_2d.cpp
 )
 
-# Only the Python bindings expose representative cycles and zigzag persistence.
-add_library(python_algorithms OBJECT
-    src/representatives.cpp
-    src/zigzag.cpp
-    src/zigzag_reduction.cpp
-    src/zigzag_runs.cpp
-)
-
 # The computation uses std::thread (parallel.h, ph_2d.cpp).
 find_package(Threads REQUIRED)
 target_link_libraries(mylib PUBLIC Threads::Threads)
 
-# Python module using nanobind, for both constructions. STABLE_ABI lets a
-# single wheel built on Python ≥3.12 cover all newer CPython versions
-# (Limited API / abi3).
-nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp src/zigzag_pybind.cpp)
-target_link_libraries(_cripser PRIVATE mylib python_algorithms)
+if(BUILD_PYTHON)
+    # nanobind requires CMake's unified `Python` package (not legacy `Python3`)
+    # and the SABIModule component for STABLE_ABI / Limited API builds.
+    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module Development.SABIModule)
 
-# setup.py packages this target, including with multi-config generators.
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/_cripser-$<CONFIG>.path"
-              CONTENT "$<TARGET_FILE:_cripser>")
+    # Locate nanobind installed by the active Python interpreter (declared in
+    # pyproject.toml's build-system.requires, so always available during builds).
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" -c "import nanobind, sys; sys.stdout.write(nanobind.cmake_dir())"
+        OUTPUT_VARIABLE nanobind_DIR
+        RESULT_VARIABLE _nanobind_status
+    )
+    if(NOT _nanobind_status EQUAL 0)
+        message(FATAL_ERROR "Failed to locate nanobind via the active Python interpreter (${Python_EXECUTABLE}). Install it with `pip install nanobind`.")
+    endif()
+    find_package(nanobind CONFIG REQUIRED)
 
-# Inject package version from setup.py if provided
-if(DEFINED CRIPSER_VERSION)
-  message(STATUS "Injecting version ${CRIPSER_VERSION} into the extension")
-  target_compile_definitions(_cripser PRIVATE VERSION_INFO="${CRIPSER_VERSION}")
+    # Only the Python bindings expose representative cycles and zigzag persistence.
+    add_library(python_algorithms OBJECT
+        src/representatives.cpp
+        src/zigzag.cpp
+        src/zigzag_reduction.cpp
+        src/zigzag_runs.cpp
+    )
+
+    # Python module using nanobind, for both constructions. STABLE_ABI lets a
+    # single wheel built on Python ≥3.12 cover all newer CPython versions
+    # (Limited API / abi3).
+    nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp src/zigzag_pybind.cpp)
+    target_link_libraries(_cripser PRIVATE mylib python_algorithms)
+
+    # setup.py packages this target, including with multi-config generators.
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/_cripser-$<CONFIG>.path"
+                  CONTENT "$<TARGET_FILE:_cripser>")
+
+    # Inject package version from setup.py if provided
+    if(DEFINED CRIPSER_VERSION)
+      message(STATUS "Injecting version ${CRIPSER_VERSION} into the extension")
+      target_compile_definitions(_cripser PRIVATE VERSION_INFO="${CRIPSER_VERSION}")
+    endif()
+    set_target_properties(python_algorithms _cripser PROPERTIES FOLDER "cripser")
 endif()
 
 # Command-line executables: the V-construction, and the T-construction
@@ -83,5 +88,48 @@ add_executable(tcubicalripser src/cubicalripser.cpp src/image_io.cpp)
 target_link_libraries(tcubicalripser PRIVATE mylib)
 target_compile_definitions(tcubicalripser PRIVATE CRIPSER_TCONSTRUCTION)
 
+include(GNUInstallDirs)
+install(TARGETS cubicalripser tcubicalripser RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES LICENSE COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/cripser)
+
+if(BUILD_C_API)
+    add_library(cripser_c SHARED src/cripser_c.cpp)
+    target_link_libraries(cripser_c PRIVATE mylib)
+    target_include_directories(cripser_c PUBLIC include)
+    target_compile_definitions(cripser_c PRIVATE CRIPSER_C_EXPORTS)
+    set_target_properties(cripser_c PROPERTIES OUTPUT_NAME cripser
+                          CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+    # Keep the static C++ implementation out of the shared library's public ABI.
+    if(APPLE)
+        target_link_options(cripser_c PRIVATE
+            "LINKER:-exported_symbol,_cripser_abi_version"
+            "LINKER:-exported_symbol,_cripser_options_init"
+            "LINKER:-exported_symbol,_cripser_compute_ph"
+            "LINKER:-exported_symbol,_cripser_compute_ph_f32"
+            "LINKER:-exported_symbol,_cripser_free_result")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(exports "${CMAKE_CURRENT_BINARY_DIR}/cripser.map")
+        file(GENERATE OUTPUT "${exports}"
+             CONTENT "{ global: cripser_abi_version; cripser_options_init; cripser_compute_ph; cripser_compute_ph_f32; cripser_free_result; local: *; };\n")
+        target_link_options(cripser_c PRIVATE "LINKER:--version-script,${exports}")
+        set_property(TARGET cripser_c APPEND PROPERTY LINK_DEPENDS "${exports}")
+    endif()
+
+    install(TARGETS cripser_c
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(FILES include/cripser.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+    include(CTest)
+    if(BUILD_TESTING)
+        enable_language(C)
+        add_executable(c_api_smoke tests/c_api_smoke.c)
+        target_compile_features(c_api_smoke PRIVATE c_std_99)
+        target_link_libraries(c_api_smoke PRIVATE cripser_c)
+        add_test(NAME c_api_smoke COMMAND c_api_smoke)
+    endif()
+endif()
+
 # Optional: Group libraries and executables in folders in IDEs
-set_target_properties(mylib python_algorithms _cripser cubicalripser tcubicalripser PROPERTIES FOLDER "cripser")
+set_target_properties(mylib cubicalripser tcubicalripser PROPERTIES FOLDER "cripser")

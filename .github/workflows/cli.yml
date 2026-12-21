@@ -1,0 +1,73 @@
+name: Build command-line programs and C API
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build, test and install without Python
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
+            -DBUILD_PYTHON=OFF -DBUILD_C_API=ON -DBUILD_TESTING=ON
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          cmake --install build --config Release --prefix "$PWD/package"
+
+      - name: Package both programs, the C API and licenses
+        working-directory: package
+        run: |
+          mkdir ../dist
+          name="CubicalRipser-${RUNNER_OS}-${RUNNER_ARCH}"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -E tar cf "../dist/$name.zip" --format=zip bin lib include share
+          else
+            # A tar archive preserves the executable bits on macOS and Linux.
+            COPYFILE_DISABLE=1 tar -czf "../dist/$name.tar.gz" bin lib include share
+          fi
+
+      - name: Check both constructions from the unpacked archive
+        run: |
+          mkdir unpacked
+          cd unpacked
+          cmake -E tar xf ../dist/*
+          test -s share/licenses/cripser/LICENSE
+          test -s share/licenses/cripser/COPYING
+          test -s include/cripser.h
+          case "$RUNNER_OS" in
+            Linux)   test -s lib/libcripser.so ;;
+            macOS)   test -s lib/libcripser.dylib ;;
+            Windows)
+              test -s bin/cripser.dll
+              test -s lib/cripser.lib
+              ;;
+          esac
+          # Diagonal minima merge at 1 in V and are connected from birth in T.
+          printf '0,1\n1,0\n' > diagonal.csv
+          bin/cubicalripser --maxdim 0 --threshold 2 --location none --output v.csv diagonal.csv
+          bin/tcubicalripser --maxdim 0 --threshold 2 --location none --output t.csv diagonal.csv
+          test "$(tr -d '\r' < v.csv)" = $'0,0,1\n0,0,2'
+          test "$(tr -d '\r' < t.csv)" = '0,0,2'
+
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          path: dist/*
+          archive: false
+          if-no-files-found: error

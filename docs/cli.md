@@ -4,8 +4,32 @@
 
 ## Basic usage
 
-[Build the executables](installation.md#build-the-command-line-programs) and
-create example inputs with [`cripser.datasets`](python-api.md#synthetic-arrays):
+[Build the executables](installation.md#build-the-command-line-programs) or
+[unpack a workflow build](installation.md#download-a-workflow-build).
+The examples use `./build/` from the repository root. Use `./bin/` from an
+unpacked archive, or omit the prefix if the programs are on your `PATH`.
+
+To compare the two constructions without Python, save the following image as
+`diagonal.csv`.
+
+```csv
+0,1
+1,0
+```
+
+```bash
+./build/cubicalripser --maxdim 0 --threshold 2 --location none --output v.csv diagonal.csv
+./build/tcubicalripser --maxdim 0 --threshold 2 --location none --output t.csv diagonal.csv
+```
+
+In V, the two minima merge at 1, giving a row `0,0,1` in `v.csv`. In T, the
+two squares touch at a corner, so they are connected at birth. Both files
+contain `0,0,2` for the component still alive at the threshold.
+
+### NumPy volumes
+
+With the Python package installed, create larger inputs with
+[`cripser.datasets`](python-api.md#synthetic-arrays).
 
 ```python
 import numpy as np

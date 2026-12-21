@@ -2,7 +2,7 @@
 
 CubicalRipser computes persistent homology of scalar arrays in one to four
 spatial dimensions, with coefficients in F₂ or F_p. This manual describes the Python
-package, command-line programs, and tools shipped in this repository.
+package, command-line programs, C interface, and tools shipped in this repository.
 
 ## Start here
 
@@ -16,6 +16,10 @@ The examples use synthetic arrays, built inline or with
 `build/` assume the repository root as the working directory; these
 directories are not provided by a normal wheel installation.
 
+## Workflow overview
+
+![CubicalRipser workflows from scalar arrays to persistence tables, plots, features and PyTorch gradients.](images/overview.svg)
+
 ## Chapters
 
 | Chapter | What you will find |
@@ -23,12 +27,14 @@ directories are not provided by a normal wheel installation.
 | [Installation](installation.md) | Python requirements, optional dependencies, source and CLI builds |
 | [Python API](python-api.md) | Computation parameters, output tables, array layouts, threading, example data |
 | [Command-line usage](cli.md) | V/T binaries, options, output files, `demo/cr.py` |
+| [C API](c-api.md) | Building and calling the shared library, buffer layout, ownership, error handling |
 | [Input and output](io.md) | NumPy, CSV, Perseus, DIPHA, images, slice stacks, preprocessing |
 | [Constructions and output semantics](concepts.md) | V/T connectivity, sublevel filtrations, duality, periodic boundaries, creator/destroyer locations |
 | [Representative cycles](cycles.md) | Cycle encoding, selection, plotting, computational cost |
 | [Zigzag persistence](zigzag.md) | Time-varying masks, interval ends, relation to ordinary persistence |
 | [Plotting and vectorization](analysis.md) | Persistence diagrams, GUDHI conversion, persistence images, spatial histograms |
 | [PyTorch and diagram distances](torch.md) | Gradients, losses, Wasserstein distance, limitations |
+| [Benchmarks](benchmarks.md) | Time, peak memory and barcode checks for a 2D image and a 3D CT scan |
 | [Related software](related-software.md) | Other cubical persistent homology implementations |
 | [Release notes](release-notes.md) | Changes and compatibility history |
 

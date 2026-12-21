@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{description}">
+  <meta name="theme-color" content="#fcfcf9">
+  <title>{title}</title>
+  <link rel="icon" type="image/svg+xml" href="mark.svg">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body data-page="{page}">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast">
+    <div class="layout mast-inner">
+      <a class="brand" href="index.html"><img src="mark.svg" width="34" height="36" alt="">CubicalRipser</a>
+      <button class="search-button" type="button" aria-label="Search the manual" aria-haspopup="dialog">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+        <span>Search</span><kbd>/</kbd>
+      </button>
+      <button class="menu" type="button" aria-label="Navigation" aria-controls="top-links" aria-expanded="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h20M2 17h20"/></svg>
+      </button>
+      <nav id="top-links" aria-label="Main">
+        <a href="index.html#example">Example</a>
+        <a href="manual.html">Manual</a>
+        <a href="benchmarks.html">Benchmarks</a>
+        <a class="external" href="{repo}">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  {content}
+  <footer class="footer">
+    <div class="layout footer-inner">
+      <a href="index.html" class="brand"><img src="mark.svg" alt="" width="26" height="28">CubicalRipser</a>
+      <a href="{repo}/blob/main/LICENSE">LGPL v3.0 or later</a>
+      <nav aria-label="Project">
+        <a href="release-notes.html">Release notes</a>
+        <a href="https://pypi.org/project/cripser/">PyPI</a>
+        <a href="{repo}/issues">Issues</a>
+        <a href="{repo}">GitHub</a>
+      </nav>
+    </div>
+  </footer>
+  <dialog class="search-panel" aria-labelledby="search-label">
+    <form method="dialog">
+      <label for="query" id="search-label">Search the manual</label>
+      <button>Close</button>
+    </form>
+    <input id="query" type="search" placeholder="Try “periodic” or “compute_ph”" autocomplete="off" autofocus>
+    <div class="results"></div>
+  </dialog>
+</body>
+</html>

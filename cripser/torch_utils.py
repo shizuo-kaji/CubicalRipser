@@ -15,6 +15,20 @@ import torch
 from .utils import _INF_CUTOFF, compute_ph
 
 
+def _check_mps_shape(shape: Sequence[int]) -> None:
+    # Input coordinates are zero-based. Beyond 2**24 some consecutive
+    # integers cannot be represented in the float32 result on Metal.
+    if any(n > (1 << 24) + 1 for n in shape):
+        raise ValueError("MPS cannot represent all coordinates of this shape in float32")
+
+
+def _to_device(tensor: torch.Tensor, device: torch.device) -> torch.Tensor:
+    # Metal cannot stage a double tensor, even for a combined dtype+device cast.
+    if device.type == "mps":
+        tensor = tensor.float()
+    return tensor.to(device=device)
+
+
 def _endpoint_indices(
     values: np.ndarray, coords: np.ndarray, shape: Sequence[int]
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -46,7 +60,14 @@ class _ComputePHTorch(torch.autograd.Function):
         if not arr.is_floating_point():
             raise TypeError(f"Expected floating point tensor, got dtype {arr.dtype}")
 
-        arr_np = arr.detach().to(device="cpu", dtype=torch.float64).numpy()
+        if arr.device.type == "mps":
+            _check_mps_shape(arr.shape)
+        if arr.dtype == torch.float32:
+            arr_np = arr.detach().cpu().numpy()
+        elif arr.device.type == "mps":
+            arr_np = arr.detach().cpu().float().numpy()
+        else:
+            arr_np = arr.detach().to(device="cpu", dtype=torch.float64).numpy()
         ph_np = compute_ph(
             arr_np,
             filtration=filtration,
@@ -74,9 +95,12 @@ class _ComputePHTorch(torch.autograd.Function):
             death_mask = torch.from_numpy(death_mask_np).to(device=arr.device)
             ctx.save_for_backward(birth_lin, death_lin, birth_mask, death_mask)
 
+        # Embedded input enters at -arr. The dual top-dimension path
+        # already swaps the endpoints and maps them back to this filtration.
+        ctx.endpoint_sign = -1 if embedded else 1
         ctx.input_shape = tuple(arr.shape)
         ctx.input_dtype = arr.dtype
-        return torch.from_numpy(ph_np).to(device=arr.device)
+        return _to_device(torch.from_numpy(ph_np), arr.device)
 
     @staticmethod
     def backward(  # type: ignore[override]
@@ -96,10 +120,15 @@ class _ComputePHTorch(torch.autograd.Function):
         if grad_output.numel() > 0:
             grad_birth = grad_output[:, 1].to(dtype=ctx.input_dtype)
             grad_death = grad_output[:, 2].to(dtype=ctx.input_dtype)
-            if bool(torch.any(birth_mask)):
-                grad_input_flat.index_add_(0, birth_lin[birth_mask], grad_birth[birth_mask])
-            if bool(torch.any(death_mask)):
-                grad_input_flat.index_add_(0, death_lin[death_mask], grad_death[death_mask])
+            # Invalid endpoints already index voxel zero. Mask their values
+            # before accumulation, without synchronizing on a device scalar
+            # or materializing variable-length arrays of valid indices.
+            grad_input_flat.index_add_(
+                0, birth_lin, torch.where(birth_mask, grad_birth, 0.0), alpha=ctx.endpoint_sign
+            )
+            grad_input_flat.index_add_(
+                0, death_lin, torch.where(death_mask, grad_death, 0.0), alpha=ctx.endpoint_sign
+            )
 
         grad_input = grad_input_flat.reshape(ctx.input_shape)
         return grad_input, None, None, None, None, None, None, None, None, None
@@ -126,13 +155,20 @@ def compute_ph_torch(
     :func:`cripser.compute_ph`.
 
     Notes
-    - Forward uses the CPU NumPy backend internally.
+    - Forward uses the CPU NumPy backend internally. The table uses float64
+      except on MPS, where the device supports float32 and the embedded
+      boundary value -DBL_MAX becomes negative infinity.
     - Backward propagates gradients only through birth/death columns.
+    - Embedded endpoints use the derivative of the negated input.
     - Pairing changes are discrete; gradients are piecewise defined.
     """
     filt = filtration.upper()
     if filt not in {"V", "T"}:
         raise ValueError(f"filtration must be 'V' or 'T', got {filtration!r}")
+    # Function.forward runs with grad disabled even during training. Check
+    # here so no_grad/inference avoid building and copying endpoint indices.
+    if not torch.is_grad_enabled():
+        arr = arr.detach()
     return _ComputePHTorch.apply(
         arr, filt, int(maxdim), bool(top_dim), bool(embedded), location, periodic,
         int(n_threads), bool(critical), operator.index(coeff),

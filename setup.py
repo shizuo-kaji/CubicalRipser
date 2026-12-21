@@ -23,10 +23,10 @@ from setuptools.command.build_ext import build_ext
 def pypi_readme() -> str:
     readme = Path(__file__).with_name("README.md").read_text(encoding="utf-8")
     base = "https://github.com/shizuo-kaji/CubicalRipser/blob/main/README.md"
-    # Images need the file itself, not its GitHub page.
+    # Resolve both Markdown images and the responsive <picture> sources.
     raw = "https://raw.githubusercontent.com/shizuo-kaji/CubicalRipser/main/README.md"
     readme = re.sub(
-        r"(?<=!\[)([^\]]*\]\()([^\s)]+)(?=\))",
+        r'((?<=!\[)[^\]]*\]\(|\bsrc(?:set)?=")([^\s)"]+)(?=[)"])',
         lambda match: match.group(1) + urljoin(raw, match.group(2)),
         readme,
     )

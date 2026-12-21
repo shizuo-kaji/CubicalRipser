@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 42" fill="none">
+  <path fill="#183e9e" d="M1 11v20l18 10V21Z"/>
+  <path fill="#2b60ec" d="M39 11v20L21 41V21Z"/>
+  <path fill="#478dff" d="m2 9 18-9 18 9-18 10Z"/>
+  <path fill="#ffffff" d="m20 8 5 2.6-5 2.7-5-2.7Z"/>
+  <path fill="#fff" d="m1 20 9 5v-4l4 2v4l5 3v2L1 22zm38 0-18 10v2l18-10Z"/>
+  <path fill="#ff6727" d="m21 32 8-4.45v9L21 41Z"/>
+</svg>

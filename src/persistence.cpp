@@ -164,7 +164,8 @@ std::vector<Cube> winding_rank_jumps(const DenseCubicalGrids &grid,
 // of H_1 of the torus (winding_rank_jumps).
 // The dual is computed without the threshold; truncating at it keeps the
 // classes born below it and ends the others' lives there.
-Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
+template <typename Input>
+Persistence top_dimension(const DenseCubicalGrids &dcg, const Input *values,
                           bool fortran_order, const Config &config) {
   Config dual = config;
   dual.tconstruction = !config.tconstruction;
@@ -230,8 +231,9 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const double *values,
 // top_dimension, at DBL_MAX or +inf, never does: the dual is computed without
 // a threshold, so its cells at DBL_MAX and above never enter.  The scan runs
 // in blocks without an early exit inside them, so that it vectorizes.
+template <typename Input>
 bool enters_at_or_below_minus_dbl_max(const DenseCubicalGrids &dcg,
-                                      const double *values, bool embedded) {
+                                      const Input *values, bool embedded) {
   const size_t n =
       static_cast<size_t>(dcg.img_x) * dcg.img_y * dcg.img_z * dcg.img_w;
   constexpr size_t block = 4096;
@@ -250,7 +252,8 @@ bool enters_at_or_below_minus_dbl_max(const DenseCubicalGrids &dcg,
 
 } // namespace
 
-Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
+template <typename Input>
+Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
                                 bool fortran_order, Config &config) {
   if (config.maxdim < 0) {
     throw std::invalid_argument("maxdim must not be negative");
@@ -323,6 +326,9 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const double *values,
   }
   return result;
 }
+
+template Persistence compute_persistence(DenseCubicalGrids &, const double *, bool, Config &);
+template Persistence compute_persistence(DenseCubicalGrids &, const float *, bool, Config &);
 
 double checked_threshold(double threshold) {
   if (std::isnan(threshold)) {

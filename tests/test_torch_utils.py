@@ -81,3 +81,32 @@ def test_vietoris_rips_complex_torch_backward_finite_lifetimes():
     assert points.grad.dtype == points.dtype
     assert torch.isfinite(points.grad).all()
     assert torch.linalg.vector_norm(points.grad).item() > 0.0
+
+
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("top_dim", [False, True])
+@pytest.mark.parametrize("periodic", [False, True])
+def test_embedded_endpoint_gradients(filtration, top_dim, periodic):
+    # Distinct input values keep pairings fixed under finite differences.
+    # Compare individual endpoints so a sign error cannot cancel in a sum.
+    x = torch.rand((3, 4), dtype=torch.double, requires_grad=True,
+                   generator=torch.Generator().manual_seed(125))
+
+    def endpoints(image):
+        ph = compute_ph_torch(image, filtration=filtration, embedded=True,
+                              top_dim=top_dim, periodic=periodic)
+        values = ph[:, 1:3]
+        return values[values.abs() < 2]  # exclude boundary -DBL_MAX and infinity
+
+    assert endpoints(x).numel() > 0
+    assert torch.autograd.gradcheck(endpoints, (x,))
+
+
+def test_invalid_endpoint_with_nan_gradient_does_not_reach_first_voxel():
+    x = torch.tensor([0., 2., 1.], dtype=torch.double, requires_grad=True)
+    ph = compute_ph_torch(x, maxdim=0)
+    upstream = torch.zeros_like(ph)
+    upstream[:, 1] = 1
+    upstream[torch.isinf(ph[:, 2]), 2] = float("nan")
+    ph.backward(upstream)
+    torch.testing.assert_close(x.grad, x.new_tensor([1., 0., 1.]))
