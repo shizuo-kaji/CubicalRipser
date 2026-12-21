@@ -147,7 +147,7 @@ def build():
             raise SystemExit(f"{filename} is stale. Run python pages/figure.py.")
     for filename in ("overview.svg", "loop.svg", "loop-mobile.svg"):
         copyfile(DOCS / "images" / filename, OUT / "images" / filename)
-    for filename in ("site.css", "site.js", "explorer.js", "diagram.js", "mark.svg"):
+    for filename in ("site.css", "site.js", "explorer.js", "dice.js", "diagram.js", "mark.svg"):
         copyfile(HERE / filename, OUT / filename)
     shell = (HERE / "shell.html").read_text(encoding="utf-8")
     readme = MD.parse((ROOT / "README.md").read_text(encoding="utf-8"))
@@ -156,6 +156,7 @@ def build():
     home = (HERE / "index.html").read_text(encoding="utf-8").format(
         image=json.dumps(IMAGE, separators=(",", ":")),
         pairs=(HERE / "bonsai.json").read_text(encoding="utf-8").strip(),
+        dice=code_block((ROOT / "demo/dice.py").read_text(encoding="utf-8"), "python"),
         example=code_block(example, "python"), citation=code_block(citation, "bibtex"))
     search, pages = [], {}
     for name in ("index", *CHAPTERS):

@@ -44,6 +44,8 @@ directories are not provided by a normal wheel installation.
 
 ## Common tasks
 
+- [Migrate from `computePH` or `computePH_T` to `compute_ph`](python-api.md#migrating-from-computeph-to-compute_ph).
+- [Compare hole lifetimes in segmentations with the same Dice score](analysis.md#same-dice-different-hole-lifetimes).
 - **Analyze dark or bright structures:** read [filtration direction](concepts.md#filtration-direction).
 - **Choose pixel connectivity:** compare [V and T constructions](concepts.md#v-and-t-constructions).
 - **Analyze data on a torus, such as periodic simulations:** use [periodic boundaries](concepts.md#periodic-boundaries).

@@ -120,6 +120,33 @@
     </div>
   </section>
 
+  <section class="dice layout" id="dice" aria-labelledby="dice-title">
+    <div class="explanation">
+      <h2 id="dice-title">Same Dice, different hole lifetimes.</h2>
+      <p>Each prediction misses one pixel of a 5 × 5 square at a cutoff of 0.50.
+        All score <strong>0.9796</strong> on Dice. The edge error leaves a notch.
+        The two center errors give identical masks, but their holes last for
+        <strong>0.46</strong> and <strong>0.90</strong>.</p>
+      <p>Pixels enter when <i>p</i> ≥ 1 − <i>t</i>, where <i>p</i> is the foreground
+        probability. At <i>t</i> = 0.51, only one hole remains.</p>
+      <a class="arrow" href="analysis.html#same-dice-different-hole-lifetimes">How the lifetimes are computed</a>
+    </div>
+    <div class="dice-demo">
+      <figure hidden>
+        <div class="dice-cases" aria-live="polite" aria-atomic="true"></div>
+        <div class="dice-controls">
+          <label for="dice-t">Filtration <i>t</i> <output for="dice-t">0.50</output></label>
+          <button type="button" data-level="50">Reset to 0.50</button>
+          <button type="button" data-level="51">Try 0.51</button>
+          <input type="range" id="dice-t" min="0" max="100" value="50" aria-describedby="dice-key">
+        </div>
+        <figcaption id="dice-key">Blue pixels meet the cutoff. Orange marks the changed pixel.
+          Each bar shows the hole’s lifetime on the same 0–1 scale.</figcaption>
+      </figure>
+      <details><summary>Run in Python</summary>{dice}</details>
+    </div>
+  </section>
+
   <section class="routes layout">
     <div>
       <h2>Work with your data</h2>
@@ -130,6 +157,7 @@
       <nav aria-label="Interfaces">
         <h3>Interfaces</h3>
         <a href="python-api.html">Python API</a>
+        <a href="python-api.html#migrating-from-computeph-to-compute_ph">Migrating from computePH</a>
         <a href="cli.html">Command line</a>
         <a href="torch.html">PyTorch</a>
         <a href="c-api.html">C API <small>Development</small></a>
@@ -196,10 +224,12 @@
     <h2>Cite CubicalRipser</h2>
     <div>
       <p>Shizuo Kaji, Takeki Sudo and Kazushi Ahara. <a href="https://arxiv.org/abs/2005.12692">Cubical Ripser: Software for computing persistent homology of image and volume data</a> (2020).</p>
+      <a class="arrow" href="https://github.com/shizuo-kaji/CubicalRipser/blob/main/CITATION.cff">CITATION.cff</a>
       <details><summary>BibTeX</summary>{citation}</details>
     </div>
   </section>
 </main>
 <script defer src="explorer.js"></script>
+<script defer src="dice.js"></script>
 <script id="bonsai-pairs" type="application/json">{pairs}</script>
 <script defer src="diagram.js"></script>

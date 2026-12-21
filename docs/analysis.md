@@ -119,3 +119,28 @@ For `N = channels * product(image_shape)` histogram entries, the default
 `float32` result takes `4 * N` bytes. During conversion it coexists with the
 `int64` counts, so allow `12 * N` bytes for these two arrays, plus the
 input and per-interval work arrays.
+
+## Same Dice, different hole lifetimes
+
+In the [interactive example](https://shizuo-kaji.github.io/CubicalRipser/#dice),
+the target is a 5 × 5 square on a 7 × 7 grid. The predicted foreground
+probability `p` is 0.95 inside and 0.05 outside. Lower one pixel's probability
+in each prediction. At a cutoff of 0.50, all three masks miss one target
+pixel and have no false positives, so Dice is 48/49 (about 0.9796).
+
+| Changed pixel | New probability | H₁ interval for `1 - p` | Lifetime |
+| --- | ---: | --- | ---: |
+| Edge (1, 3) | 0.05 | None | — |
+| Center (3, 3) | 0.49 | [0.05, 0.51) | 0.46 |
+| Center (3, 3) | 0.05 | [0.05, 0.95) | 0.90 |
+
+The edge pixel leaves a notch connected to the outside. The two center
+errors produce identical binary masks at 0.50. To distinguish them, run
+`compute_ph(1 - p, filtration="T", maxdim=1)` before thresholding. In the
+[T-construction](concepts.md#v-and-t-constructions), a square enters when
+`1 - p <= t`. At *t* = 0.51 the first center pixel fills its hole, while
+the second hole remains open until *t* = 0.95.
+
+[Run the complete Python example](../demo/dice.py) with NumPy and
+CubicalRipser. Both holes have destroyer (3, 3). In other images a
+destroyer marks the pixel that fills a hole and need not be its center.

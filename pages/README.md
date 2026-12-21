@@ -18,7 +18,7 @@ python -m http.server 8000 --bind 127.0.0.1 --directory dist/pages
 ```
 
 Visit [the preview](http://127.0.0.1:8000/) or open `dist/pages/index.html`
-directly. Search and both interactive figures work offline. The build checks
+directly. Search and all three interactive figures work offline. The build checks
 local links, heading anchors and both layouts of each README figure.
 Only `dist/pages/` belongs in a Pages deployment.
 
@@ -39,6 +39,16 @@ Run `python pages/figure.py` to regenerate the wide and narrow SVGs in
   and their multiplicities. The CT scan comes from volvis.org and
   S. Roettger, University of Stuttgart, via [Open SciVis Datasets](../docs/python-api.md#downloaded-volumes).
   Timings for H₀ through H₂ come from [the benchmarks](../docs/benchmarks.md).
+
+### Segmentation example
+
+With NumPy and CubicalRipser installed, run `python -I demo/dice.py`.
+The build embeds [this script](../demo/dice.py) in the
+[Dice demo](https://shizuo-kaji.github.io/CubicalRipser/#dice).
+At *t* = 0.50 the three scores should be 0.9796. The edge error creates no
+hole. The two center errors give H₁ intervals [0.05, 0.51) and [0.05, 0.95).
+At *t* = 0.51 only the last hole is open. The slider in
+[dice.js](dice.js) uses integer hundredths to match the interval endpoints.
 
 ### Pipeline example
 
@@ -113,7 +123,8 @@ deploys only on a manual run from that branch. Pull requests affecting
 the site run the build checks. The Pages workflow has no PyPI publishing step.
 
 After deployment, visit the public URL and move the threshold slider,
-switch the bonsai diagram between V and T, and search for `compute_ph`.
+try 0.51 in the Dice example, switch the bonsai diagram between V and T,
+and search for `compute_ph`.
 
 See GitHub's instructions for [choosing a publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 and [deploying with Actions](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).

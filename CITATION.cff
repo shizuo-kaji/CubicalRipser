@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use CubicalRipser in research, please cite the paper below."
+type: software
+title: CubicalRipser
+authors:
+  - family-names: Sudo
+    given-names: Takeki
+  - family-names: Ahara
+    given-names: Kazushi
+  - family-names: Kaji
+    given-names: Shizuo
+license: LGPL-3.0-or-later
+repository-code: https://github.com/shizuo-kaji/CubicalRipser
+url: https://shizuo-kaji.github.io/CubicalRipser/
+preferred-citation:
+  type: generic
+  title: "Cubical Ripser: Software for computing persistent homology of image and volume data"
+  authors:
+    - family-names: Kaji
+      given-names: Shizuo
+    - family-names: Sudo
+      given-names: Takeki
+    - family-names: Ahara
+      given-names: Kazushi
+  year: 2020
+  doi: 10.48550/arXiv.2005.12692
+  url: https://arxiv.org/abs/2005.12692

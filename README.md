@@ -64,6 +64,13 @@ See the [Python API](docs/python-api.md) and [output semantics](docs/concepts.md
 [Move the threshold](https://shizuo-kaji.github.io/CubicalRipser/) to see the loop appear and disappear,
 or [explore the loops in a 3D CT scan](https://shizuo-kaji.github.io/CubicalRipser/#bonsai).
 
+For segmentation, [compare three predictions with the same Dice score](https://shizuo-kaji.github.io/CubicalRipser/#dice).
+Two give identical binary masks at 0.50, yet their holes persist for
+different ranges of thresholds. [Run the example in Python](demo/dice.py).
+
+Already using `computePH` or `computePH_T`?
+[Switch to `compute_ph` while preserving the output table](docs/python-api.md#migrating-from-computeph-to-compute_ph).
+
 ### Command line
 
 [Build both programs](docs/installation.md#build-the-command-line-programs)
@@ -160,6 +167,7 @@ CubicalRipser was developed by Takeki Sudo, Kazushi Ahara (Meiji University),
 and Shizuo Kaji (Kyoto University).
 
 If you use this software in research, please cite the [software paper](https://arxiv.org/abs/2005.12692).
+Citation metadata is available in [CITATION.cff](CITATION.cff).
 
 ```bibtex
 @misc{2005.12692,

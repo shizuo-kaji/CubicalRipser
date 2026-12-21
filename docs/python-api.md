@@ -118,16 +118,41 @@ Use aligned CPU arrays for the low-level bindings. The high-level
 `compute_ph` copies unaligned NumPy views into aligned storage.
 For PyTorch tensors on a GPU, use [`cripser.torch`](torch.md).
 
-The two native functions compute different constructions on the same array.
+### Migrating from computePH to compute_ph
+
+Both native functions remain supported. When switching to `cripser.compute_ph`,
+use `filtration="V"` for `cripser.computePH` and `filtration="T"` for
+`cripser.computePH_T` (also available as `cripser.tcripser.computePH`).
+Pass options such as `maxdim` by keyword.
+
+If your code expects `DBL_MAX` (the largest finite `float64`) for essential
+deaths, set `inf_cutoff=False`. These checks compare the entire output,
+including row order and pixel coordinates.
 
 ```python
+import numpy as np
+import cripser
+
+image = np.array([[1, 0, 1, 1],
+                  [0, 1, 0, 1],
+                  [1, 0, 1, 1]], dtype=np.float64)
+
 raw_v = cripser.computePH(image, maxdim=1)
+v = cripser.compute_ph(image, filtration="V", maxdim=1, inf_cutoff=False)
+np.testing.assert_array_equal(v, raw_v)
+
 raw_t = cripser.computePH_T(image, maxdim=1)
+t = cripser.compute_ph(image, filtration="T", maxdim=1, inf_cutoff=False)
+np.testing.assert_array_equal(t, raw_t)
+
+ph = cripser.compute_ph(image, filtration="T", maxdim=1)
+finite = ph[np.isfinite(ph[:, 2])]
+print(finite[:, :3])  # [[1. 0. 1.]]
 ```
 
-`computePH_T` is also available as `cripser.tcripser.computePH`.
-Raw essential deaths use `DBL_MAX` (the largest finite `float64`) rather than
-`np.inf`. Prefer `compute_ph` for downstream analysis.
+By default, `compute_ph` reports the essential component's death as `np.inf`,
+so the last filter keeps only the loop. Applying `np.isfinite` to the raw
+death column would also keep the essential component.
 
 ## Parallelism
 
