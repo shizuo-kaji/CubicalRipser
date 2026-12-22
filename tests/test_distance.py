@@ -1,3 +1,6 @@
+import itertools
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -295,3 +298,112 @@ def test_empty_diagram_gradient_under_torch_func():
     x = torch.tensor([[0., 1.], [1., 2.]], dtype=torch.float64)
     gradient = torch.func.grad(lambda a: wasserstein_distance(a, a[:0]))(x)
     torch.testing.assert_close(gradient, x.new_tensor([[-0.5, 0.5]]).expand_as(x))
+
+
+def _brute_force_squared(x, y):
+    """Twice the squared 2-Wasserstein distance, over every matching, without rounding."""
+    x, y = ([[Fraction(v) for v in point] for point in points] for points in (x, y))
+    x_diagonal, y_diagonal = ([(d - b) ** 2 for b, d in points] for points in (x, y))
+    best = None
+    for columns in itertools.permutations(range(len(y) + len(x)), len(x)):
+        cost = sum(c for j, c in enumerate(y_diagonal) if j not in columns)
+        for (b, d), diagonal, j in zip(x, x_diagonal, columns):
+            cost += 2 * ((b - y[j][0]) ** 2 + (d - y[j][1]) ** 2) if j < len(y) else diagonal
+        best = cost if best is None else min(best, cost)
+    return best
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("unit", [1.0, 2.0 ** -20, 2.0 ** -30, 2.0 ** -40, 2.0 ** 40])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_distance_follows_the_unit(dtype, unit, reverse):
+    x = (torch.tensor([[0., 2.]], dtype=dtype) * unit).requires_grad_()
+    y = (torch.tensor([[0., 1.]], dtype=dtype) * unit).requires_grad_()
+    distance = wasserstein_distance(y, x) if reverse else wasserstein_distance(x, y)
+    torch.testing.assert_close(distance, x.new_tensor(unit), atol=0, rtol=1e-6)
+    distance.backward()
+    torch.testing.assert_close(x.grad, x.new_tensor([[0., 1.]]))
+    torch.testing.assert_close(y.grad, y.new_tensor([[0., -1.]]))
+
+
+@pytest.mark.parametrize("length", [2.0 ** -10, 2.0 ** -27, 2.0 ** -40])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_short_intervals_far_apart(length, reverse):
+    births = torch.arange(4, dtype=torch.float64)
+    x = torch.stack((births, births + 2 * length), dim=1)
+    y = torch.stack((births, births + length), dim=1).flip(0)
+    distance = wasserstein_distance(y, x) if reverse else wasserstein_distance(x, y)
+    # Each interval matches the one with the same birth, at distance `length`.
+    torch.testing.assert_close(distance, x.new_tensor(2 * length), atol=0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("noise", [2.0 ** -10, 2.0 ** -27, 2.0 ** -40])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_long_intervals_repeated_up_to_noise(noise, reverse):
+    x = torch.tensor([[3., 2.], [1., 3.]], dtype=torch.float64) * noise
+    y = torch.tensor([[2., 2.], [3., 0.]], dtype=torch.float64) * noise
+    x, y = ((t + t.new_tensor([0., 1.])).requires_grad_() for t in (x, y))
+    distance = wasserstein_distance(y, x) if reverse else wasserstein_distance(x, y)
+    # Matching in reverse order costs 2 + 4. The given order costs 1 + 13.
+    root = 6.0 ** 0.5
+    torch.testing.assert_close(distance, x.new_tensor(root * noise), atol=0, rtol=1e-12)
+    distance.backward()
+    torch.testing.assert_close(x.grad, x.new_tensor([[0., 2.], [-1., 1.]]) / root)
+    torch.testing.assert_close(y.grad, y.new_tensor([[1., -1.], [0., -2.]]) / root)
+
+
+@pytest.mark.parametrize("length", [2.0 ** -10, 2.0 ** -27, 2.0 ** -40])
+def test_long_interval_does_not_match_a_distant_short_one(length):
+    x = torch.tensor([[0., 2 * length]], dtype=torch.float64)
+    y = x.new_tensor([[5., 6.], [0., length]])
+    expected = x.new_tensor(0.5 + length ** 2).sqrt()
+    for a, b in ((x, y), (y, x)):
+        torch.testing.assert_close(wasserstein_distance(a, b), expected, atol=0, rtol=1e-12)
+
+
+def test_zero_lifetimes_stay_on_the_diagonal():
+    x = torch.tensor([[1., 1.], [3., 3.]], requires_grad=True)
+    y = torch.tensor([[5., 5.], [7., 7.], [9., 9.]])
+    distance = wasserstein_distance(x, y)
+    distance.backward()
+    assert distance.item() == 0
+    torch.testing.assert_close(x.grad, torch.zeros_like(x))
+    # A zero lifetime costs nothing beside other intervals either.
+    x = torch.tensor([[1., 1.], [0., 2.]], dtype=torch.float64) * 2.0 ** -30
+    torch.testing.assert_close(wasserstein_distance(x, x[1:]), x.new_zeros(()))
+
+
+@pytest.mark.parametrize("small", [1e-3, 1e-6, 1e-8, 1e-10, 1e-13])
+@pytest.mark.parametrize("long", [False, True])
+def test_distance_matches_every_enumerated_matching(small, long):
+    rng = np.random.default_rng(int(-np.log10(small)))
+    for _ in range(12):
+        # Points in two groups. Their offsets are small, and so are the lifetimes unless `long`.
+        centers = np.repeat(rng.random((2, 1)), 2, axis=1)
+        centers[:, 1] += 0.5 + rng.random(2) if long else 0.0
+        groups = rng.integers(0, 2, 4)
+        x = centers[groups] + small * rng.random((4, 2))
+        # An unmatched long interval would hide the small distances.
+        y = centers[rng.permutation(groups)][:4 if long else 3]
+        y += small * rng.random(y.shape)
+        expected = Fraction(_brute_force_squared(x.tolist(), y.tolist()), 2)
+        for a, b in ((x, y), (y, x)):
+            value = wasserstein_distance(a, b).item()
+            assert abs(Fraction(value) ** 2 / expected - 1) < 1e-10
+
+
+def test_repeated_points_use_the_exact_solver_only_when_needed(monkeypatch):
+    from cripser import _distance_assignment as assignment
+
+    solved = []
+    solve = assignment._component_matching
+    monkeypatch.setattr(assignment, "_component_matching",
+                        lambda costs: solved.append(len(costs)) or solve(costs))
+    x = np.random.default_rng(0).random((64, 2)).cumsum(axis=1)
+    for noise in (0.0, 1e-9, 1e-3, 1e-1):
+        wasserstein_distance(x, x[::-1] + noise)
+    assert not solved
+    # Nearly equal long intervals need it.
+    group = np.array([0.0, 1.0]) + 1e-9 * x
+    wasserstein_distance(group, group[::-1] + 1e-9 * x)
+    assert solved

@@ -291,14 +291,18 @@ empty diagram. The result and gradients are returned on the input device.
 A powered result may round to zero or infinity even when its coordinate
 gradients are representable.
 
-For two nonempty diagrams with comparable scales, the solver can change
-units by a power of two before calling POT. It can also verify a matching directly
-when very large and very small bars occur together. Some mixed-scale
+For two nonempty diagrams, POT finds the matching in units chosen by a power of
+two. POT ignores cost differences below a tolerance. If this could change the
+transport cost by more than one part in a million, the matching is computed again
+with SciPy's `linear_sum_assignment`. This happens for diagrams with many nearly
+equal long bars, for example, and takes a few times longer than POT.
+
+At extreme scales, the function can also verify a matching directly when very
+large and very small bars occur together. Some mixed-scale
 assignments remain ambiguous at working precision. If a positive cost has
 underflowed to zero or a cost has overflowed, and the matching could not
-be verified, the function raises `FloatingPointError`. When it uses POT
-with a wide range of finite costs, it warns that the matching and gradients
-may be inaccurate.
+be verified, the function raises `FloatingPointError`. With a wide range of finite
+costs, it warns that the matching and gradients may be inaccurate.
 
 Applications: [Homology-enhanced CNNs](https://github.com/shizuo-kaji/HomologyCNN)
 and [Pretraining CNNs without Data](https://github.com/shizuo-kaji/PretrainCNNwithNoData).

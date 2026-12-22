@@ -1,11 +1,89 @@
-"""Select real-to-real Wasserstein matches at extreme coordinate scales."""
+"""Select optimal Wasserstein matches between two diagrams."""
 
 import math
 
 import numpy as np
 import ot
 from scipy.optimize import linear_sum_assignment
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
+
+
+def _component_matching(costs):
+    """Return an optimal matching. The last row and column hold the diagonal costs."""
+    n, m = costs.shape[0] - 1, costs.shape[1] - 1
+    # Points can match only where this is cheaper than sending both to the
+    # diagonal. Solving the components of these pairs separately keeps the
+    # rounding of long intervals away from short ones.
+    rows, cols = np.nonzero(costs[:n, :m] < costs[:n, m:] + costs[n:, :m])
+    pairs = coo_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols + n)), shape=(n + m, n + m))
+    labels = connected_components(pairs, directed=False)[1]
+    order = np.argsort(labels, kind="stable")
+    ix, iy = [], []
+    for group in np.split(order, np.flatnonzero(np.diff(labels[order])) + 1):
+        k = np.searchsorted(group, n)
+        i, j = group[:k], group[k:] - n
+        if not (len(i) and len(j)):
+            continue
+        # One diagonal copy per point keeps every cost as it is. Subtracting
+        # the diagonal costs instead would round away small point costs.
+        square = np.zeros((len(group), len(group)))
+        square[:k, :len(j)] = costs[np.ix_(i, j)]
+        square[:k, len(j):] = costs[i, m:]
+        square[k:, :len(j)] = costs[n, j]
+        r, c = linear_sum_assignment(square)
+        real = (r < k) & (c < len(j))
+        ix.append(i[r[real]])
+        iy.append(j[c[real]])
+    empty = [np.empty(0, dtype=np.intp)]
+    return np.concatenate(ix + empty), np.concatenate(iy + empty)
+
+
+def _with_diagonal(ix, iy, n, m):
+    """Complete a matching with the points that go to the diagonal."""
+    rows = np.r_[ix, np.setdiff1d(np.arange(n), ix), np.full(m - len(iy), n)]
+    cols = np.r_[iy, np.full(n - len(ix), m), np.setdiff1d(np.arange(m), iy)]
+    return rows, cols, np.ones(len(rows))
+
+
+def transport_plan(costs, num_iter_max):
+    """Return the rows, columns and masses of an optimal plan.
+
+    ``costs`` is a finite (n + 1, m + 1) array whose last row and column stand
+    for the diagonal, with cost zero in the corner.
+    """
+    n, m = costs.shape[0] - 1, costs.shape[1] - 1
+    supply, demand = np.r_[np.ones(n), m], np.r_[np.ones(m), n]
+    # Sending both points to the diagonal costs at most half of this limit, so no
+    # optimal plan uses a larger cost. The solver's tolerance grows with the
+    # largest cost, which can be much larger for intervals that are far apart.
+    limit = 2.0 * (float(costs[:n, m].max()) + float(costs[n, :m].max()))
+    if limit == 0:
+        none = np.empty(0, dtype=np.intp)
+        return _with_diagonal(none, none, n, m)
+    scaled = np.minimum(costs, limit, dtype=np.float64)
+    # The solver adds 1 to the largest cost. A power of two makes this negligible.
+    largest = float(scaled.max())
+    factor = 2.0 ** min(20 - math.frexp(largest)[1], 1000)
+    scaled *= factor
+    largest *= factor
+    plan, log = ot.emd(supply, demand, scaled, numItermax=num_iter_max, log=True)
+    rows, cols = np.nonzero(plan > 0)
+    mass = plan[rows, cols]
+    total = mass @ scaled[rows, cols]
+    # Pivots stop at about 1e-15 of potentials as large as (n + m) times the
+    # largest cost. Only n + m times this can be missing from the total.
+    if total and log["warning"] is None and 1e-14 * (n + m) ** 2 * (largest + 1) > 1e-6 * total:
+        # Potentials with u[i] + v[j] <= cost[i, j] bound the optimal total from
+        # below. Allow for rounding, since large potentials can cancel.
+        u = log["u"]
+        v = np.subtract(scaled, u[:, None], out=plan).min(axis=0)
+        gap = total - (u @ supply + v @ demand)
+        gap += 1e-15 * (np.abs(u) @ supply + np.abs(v) @ demand)
+        if gap > 1e-6 * total:
+            return _with_diagonal(*_component_matching(scaled), n, m)
+    return rows, cols, mass
 
 
 def _scaled_matching(x, y, p, q, num_iter_max):
@@ -37,11 +115,9 @@ def _scaled_matching(x, y, p, q, num_iter_max):
     smallest = np.min(costs, where=costs > 0, initial=np.inf)
     if not np.isfinite(largest) or smallest < largest * 2.0 ** -28:
         return None
-    if largest:
-        costs /= largest
-    plan, log = ot.emd(np.r_[np.ones(n), m], np.r_[np.ones(m), n], costs,
-                       numItermax=num_iter_max, log=True)
-    return None if log["warning"] else np.nonzero(plan[:n, :m])
+    rows, cols, _ = transport_plan(costs, num_iter_max)
+    real = (rows < n) & (cols < m)
+    return rows[real], cols[real]
 
 
 def _binary_points(x, y):

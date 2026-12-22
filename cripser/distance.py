@@ -7,8 +7,9 @@ import warnings
 from typing import Sequence, Union
 
 import numpy as np
-import ot
 import torch
+
+from ._distance_assignment import transport_plan, wide_matching
 
 
 TensorLike2D = Union[torch.Tensor, Sequence[float], Sequence[Sequence[float]]]
@@ -176,7 +177,9 @@ def wasserstein_distance(
     - If `dim` is set for CubicalRipser inputs, only that homology dimension
       is used.
     - Non-finite birth/death pairs are dropped.
-    - Uses POT's `ot.emd2` when both filtered diagrams contain points.
+    - Uses POT's `ot.emd` when both filtered diagrams contain points. When the
+      tolerance of that solver could affect the result, the matching is found
+      with SciPy's `linear_sum_assignment` instead.
     - Ground metric is Minkowski-`q`, and cost is `||x_i - y_j||_q^p`.
     - Returns `W_p` by default (i.e. `(OT_cost)^(1/p)`).
     """
@@ -215,7 +218,6 @@ def wasserstein_distance(
 
     wide = x_points.shape[1] == 2 and _needs_wide_costs(x_points, y_points, p, q)
     if wide:
-        from ._distance_assignment import wide_matching
         from ._distance_matching import matched_distance
 
         plan = wide_matching(
@@ -247,7 +249,7 @@ def wasserstein_distance(
     cost_matrix = _cost_power(cost_matrix, p)
     if wide:
         # A zero cost is valid only at identical endpoints or on the diagonal.
-        # Sending a nonfinite matrix to POT can produce a spurious zero result.
+        # Solving with a nonfinite matrix can produce a spurious zero result.
         zero = cost_matrix[:n, :m] == 0
         lost = ((zero & (x_points[:, None, 0] != y_points[:, 0])).any()
                 | (zero & (x_points[:, None, 1] != y_points[:, 1])).any()
@@ -259,27 +261,18 @@ def wasserstein_distance(
                 "matching could not be verified at these coordinate scales."
             )
         warnings.warn(
-            "Transport costs span a wide range. The POT matching and its gradients "
+            "Transport costs span a wide range. The matching and its gradients "
             "may be inaccurate.", RuntimeWarning, stacklevel=2,
         )
 
-    a = cost_matrix.new_ones(n + 1)
-    a[-1] = m
-    b = cost_matrix.new_ones(m + 1)
-    b[-1] = n
-
-    distance_p = ot.emd2(
-        a,
-        b,
-        cost_matrix,
-        numItermax=int(num_iter_max),
+    rows, cols, mass = transport_plan(
+        cost_matrix.detach().cpu().resolve_neg().numpy(), int(num_iter_max)
     )
-    if not isinstance(distance_p, torch.Tensor):
-        raise RuntimeError(
-            "POT did not return a torch.Tensor. Ensure POT torch backend is available."
-        )
-
-    distance_p = torch.clamp_min(distance_p, 0.0)
+    # The plan is constant near the input, so gradients pass through its costs.
+    # Sum in float64 on the CPU, which also serves devices without float64.
+    rows, cols = (torch.as_tensor(idx, device=cost_matrix.device) for idx in (rows, cols))
+    used = cost_matrix[rows, cols].to(device="cpu", dtype=torch.float64)
+    distance_p = (used @ torch.as_tensor(mass)).to(cost_matrix)
     return distance_p if return_pth_power else _cost_power(distance_p, 1.0 / p)
 
 
