@@ -219,7 +219,8 @@ def _work_precision(values: "torch.Tensor") -> "torch.Tensor":
 
 def _lifetime_weights(lifetimes: "torch.Tensor", power: float) -> "torch.Tensor":
     """`lifetimes ** power`, without the infinite derivative at 0 for powers below 1."""
-    lifetimes = lifetimes.clamp(min=0.0)
+    # Not clamp: since PyTorch 2.14 it gives 0 itself no gradient.
+    lifetimes = lifetimes.masked_fill(lifetimes < 0, 0.0)
     if not 0 < power < 1:
         return lifetimes.pow(power)
     zero = lifetimes == 0

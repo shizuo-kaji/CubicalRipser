@@ -190,8 +190,9 @@ def test_landscape_loss_counts_a_missing_interval_once():
         assert value.item() == pytest.approx(1, abs=0.01)
 
 
-def test_landscape_loss_fills_a_hole_at_the_end_of_the_range():
-    # The hole has the last value of the range, 0.1 or, taking high values first, 0.
+def test_landscape_loss_has_gradients_at_the_ends_of_the_range():
+    # The ring has the first value of the range and its hole the last. PyTorch 2.14
+    # and later give such values no gradient in clamp.
     for dtype in (torch.float16, torch.float32, torch.float64):
         for superlevel in (False, True):
             ring = torch.zeros(3, 3, dtype=dtype)
@@ -199,7 +200,8 @@ def test_landscape_loss_fills_a_hole_at_the_end_of_the_range():
             x = (0.1 - ring if superlevel else ring).requires_grad_()
             loss = LandscapeLoss((0, 0.1), "T", superlevel=superlevel)
             loss(x, x.detach()[0, 0].expand(3, 3)).backward()
-            assert x.grad[1, 1] * (-1 if superlevel else 1) > 1
+            gradient = x.grad * (-1 if superlevel else 1)
+            assert gradient[1, 1] > 1 and gradient.min() < -1, (dtype, superlevel)
 
 
 def test_landscape_loss_clips_infinite_values():

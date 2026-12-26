@@ -453,9 +453,12 @@ class _TargetLoss(_MapLoss):
         end = max(high, torch.tensor(high, dtype=x.dtype).item())
         differentiable = x.requires_grad and torch.is_grad_enabled()
         threshold = math.nextafter(end, math.inf) if differentiable else end
-        ph = compute_ph(x.clamp(min=low), filtration=self.filtration,
+        # Not clamp: since PyTorch 2.14 it gives values equal to a bound, such as
+        # probabilities of exactly 0 or 1, no gradient.
+        ph = compute_ph(torch.where(x < low, low, x), filtration=self.filtration,
                         maxdim=max(self.homology_dims), threshold=threshold, n_threads=n_threads)
-        return torch.stack((ph[:, 0], ph[:, 1], ph[:, 2].clamp(max=end)), dim=1)
+        deaths = torch.where(ph[:, 2] > end, end, ph[:, 2])
+        return torch.stack((ph[:, 0], ph[:, 1], deaths), dim=1)
 
     def forward(
         self,

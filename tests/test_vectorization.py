@@ -137,6 +137,9 @@ def test_persistence_image_has_a_gradient():
         assert torch.equal(persistence_image(ph, **settings), image)
     (image ** 2).sum().backward()
     assert torch.isfinite(ph.grad).all() and ph.grad[:3, 1:].any()
+    empty = torch.tensor([[0, 0.5, 0.5]], requires_grad=True)
+    persistence_image(empty, **settings).sum().backward()
+    assert empty.grad[0, 2] > 0  # as if it began to grow, with every version of PyTorch
 
     pairs = torch.tensor(table[:3, 1:], requires_grad=True)
     dims = torch.tensor(table[:3, :1])
