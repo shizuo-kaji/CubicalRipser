@@ -2,9 +2,6 @@
 
 [Manual](README.md) · [Installation](installation.md) · [Public header](../include/cripser.h)
 
-The C API is part of the development version. Build it from a source
-checkout using the commands below. The 0.1.0 wheels omit this library.
-
 The shared library computes ordinary persistence of one 1D–4D array per call.
 It uses the same C++ implementation as the CLI and Python. The C interface
 has no Python runtime dependency. For representative cycles or zigzag
@@ -25,7 +22,7 @@ cmake --install build-native --config Release --prefix "$PWD/package"
 
 Alternatively, unpack a [native archive](installation.md#download-a-workflow-build)
 into `package/`. Use the header and library from the same build. The Python
-wheel does not install this library.
+wheels do not contain this library.
 
 ## Example
 
@@ -72,7 +69,7 @@ On Windows, use a Visual Studio x64 developer command prompt.
 ```bat
 cl /std:c11 /Ipackage\include example.c package\lib\cripser.lib
 set "PATH=%CD%\package\bin;%PATH%"
-example.exe
+.\example.exe
 ```
 
 ## Input and options
@@ -169,11 +166,6 @@ target platform, including field order, field types and the 256-byte error
 buffer. Use native alignment and the platform's `size_t` width. New functions
 or flag bits can be added without repurposing existing flags or status codes.
 An incompatible layout requires a new ABI version and separate entry points.
-
-The addition of `cripser_compute_ph_f32` keeps ABI version 1. Wrappers that
-load an arbitrary version 1 library should check for this symbol before
-using float32 input, for example with `dlsym`, `GetProcAddress` or
-`hasattr(lib, "cripser_compute_ph_f32")` in Python's `ctypes`.
 
 The [C smoke test](../tests/c_api_smoke.c) runs under CTest. To compare
 the complete rows against a Python build of the same checkout, run

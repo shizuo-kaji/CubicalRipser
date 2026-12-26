@@ -25,9 +25,12 @@ image = np.ones((7, 7), dtype=np.float64)
 image[1:6, 1:6] = 0.0
 image[2:5, 2:5] = 1.0
 pairs, cycles = cripser.compute_ph(image, maxdim=1, representatives=True)
-selected = np.flatnonzero((pairs[:, 0] == 1) & np.isfinite(pairs[:, 2]))
+h1_pairs, selected = cripser.select_pairs(pairs, dim=1, finite=True, return_index=True)
 h1_cycles = [cycles[i] for i in selected]
 ```
+
+[`select_pairs`](analysis.md#select-intervals) can also select by lifetime, by a
+region of the image, or the longest intervals.
 
 ## Cell encoding
 
@@ -46,7 +49,9 @@ index of a periodic axis that spans the axis reaches index 0: an x-edge at
 
 Convert a chain to an array with `np.asarray(cycles[i], dtype=np.uint32)` if
 convenient. A representative is a homology cycle, not a unique or necessarily
-shortest geometric outline.
+shortest geometric outline. Where a new edge splits a hole in two, both loops
+through that edge represent the new interval. The one returned can go around the
+part that fills in later, and then does not contain the destroyer of the interval.
 
 ## Plot planar loops
 
@@ -64,39 +69,46 @@ plt.show()
 ```
 
 `plot_cycle` and `plot_cycles` draw planar H₁ representatives and return a
-Matplotlib axis. The `image=` overlay places the center of pixel `image[x, y]`
-at vertex `(x, y)`, as in the ordinary V-construction above.
+Matplotlib axis. The image appears as with Matplotlib's `imshow`: `x`, the first
+axis of the array, runs down, and `y` to the right. Without `image=`, pass an
+`ax=` that already shows it.
 
-In the T-construction a pixel occupies a square, so its lower corner is
-`(x, y)` and its center is `(x + 0.5, y + 0.5)`. To draw the image behind
-a T-construction cycle, set the pixel boundaries explicitly:
+In the V-construction the cells join the centers of pixels. In the
+T-construction they run along the borders between pixels, and with
+`embedded=True` they use the padded grid. Give the plot the same options as
+`compute_ph`, and it puts the cells in their places:
 
 ```python
-t_pairs, t_cycles = cripser.compute_ph(image, filtration="T", representatives=True)
-nx, ny = image.shape
-fig, ax = plt.subplots()
-ax.imshow(image.T, origin="lower", extent=(0, nx, 0, ny), cmap="gray")
-cripser.plot_cycles([t_cycles[i] for i in np.flatnonzero(t_pairs[:, 0] == 1)], ax=ax)
+options = dict(filtration="T")
+t_pairs, t_cycles = cripser.compute_ph(image, representatives=True, **options)
+_, selected = cripser.select_pairs(t_pairs, dim=1, return_index=True)
+cripser.plot_cycles([t_cycles[i] for i in selected], image=image, **options)
 plt.show()
 ```
 
-With `embedded=True`, the cycle cells use the padded grid. To overlay the
-original 2D image, add one to both ends of its plotting extent along each
-nonperiodic axis, for either construction. Cycles in the padding can extend
-beyond the original image. On periodic axes the plot shows one copy of the
-grid, with opposite edges identified.
+`embedded` and `periodic` work the same way. Cycles in the padding of `embedded`
+lie outside the image, and the plot extends to them. With `periodic` and `image=`,
+an edge at a seam appears at both borders.
+
+[`plot_features`](analysis.md#features-on-the-image) numbers the longest intervals
+on the image and in the diagram, and outlines their loops with `cycles=cycles`.
 
 The [main notebook](../demo/cubicalripser.ipynb#representative-cycles) includes
 an example with two figure-eight peaks.
 
 ## Cost and restrictions
 
-Representative computation uses direct boundary reduction over F₂, adding
-bookkeeping and memory for chains; it is not available with another
-[coefficient field](concepts.md#coefficient-fields) (`coeff`). It is intended for inspection and
-visualization; start with small arrays before using it on a large volume.
+The cycles are computed over F₂ after the pairs; they are not available with
+another [coefficient field](concepts.md#coefficient-fields) (`coeff`). H₁
+cycles are paths in a minimum spanning tree of the grid's edges, closed by the
+edge that creates the class. Those of the top dimension surround the top cells
+on one side of an edge of the dual spanning tree. Only H₂ of 4D input needs a
+matrix reduction.
 
-The option is disabled by default. With it disabled, the optimized
-cohomology/coboundary path allocates and tracks no representative chains.
+Building the returned Python lists often takes most of the time. The cycles
+of a noisy input can contain many times more cells than the input has voxels
+([benchmarks](benchmarks.md#representative-cycles)).
+
+The option is disabled by default, and then costs nothing.
 `representatives=True` cannot be combined with `top_dim=True`, which uses a
 separate Alexander-duality shortcut. The C++ CLI does not expose this option.

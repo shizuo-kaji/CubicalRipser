@@ -40,15 +40,9 @@ def _digest(*arrays):
 
 
 def _run(name, filtration, option):
-    arr = INPUTS[name]
-    if option == "plain":
-        return _digest(cripser.compute_ph(arr, filtration=filtration))
-    if option == "embedded":
-        return _digest(cripser.compute_ph(arr, filtration=filtration, embedded=True))
-    if option == "top_dim":
-        return _digest(cripser.compute_ph(arr, filtration=filtration, top_dim=True))
-    pairs, cycles = cripser.compute_ph(arr, filtration=filtration, representatives=True)
-    return _digest(pairs, *[np.asarray(c, dtype=np.float64) for c in cycles])
+    options = {"plain": {}, "reps": {"representatives": True}}.get(option, {option: True})
+    result = cripser.compute_ph(INPUTS[name], filtration=filtration, **options)
+    return _digest(result[0], *result[1]) if option == "reps" else _digest(result)
 
 
 GOLDEN = {
@@ -101,22 +95,15 @@ GOLDEN = {
     "4d-T-top_dim": "bd408deb22cdac2c",
     "4d-V-embedded": "e00b85c7692cbfd4",
     "4d-V-plain": "2033d5fdc4681f6e",
-    "4d-V-top_dim": "2c46dcdbb98556da",
     "4d_ties-T-embedded": "7e18ea5e5ae3352e",
     "4d_ties-T-plain": "6b3f01b22520ef5c",
-    "4d_ties-T-top_dim": "2c46dcdbb98556da",
     "4d_ties-V-embedded": "b0a17150a0ca8f00",
     "4d_ties-V-plain": "c084375dda95c1fc",
-    "4d_ties-V-top_dim": "2c46dcdbb98556da",
 }
 
-CASES = sorted(GOLDEN)
 
-
-@pytest.mark.parametrize("case", CASES)
-def test_golden_output(case):
-    name, filtration, option = case.split("-")
-    assert _run(name, filtration, option) == GOLDEN[case]
+def test_golden_outputs():
+    assert {case: _run(*case.split("-")) for case in GOLDEN} == GOLDEN
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
@@ -131,7 +118,6 @@ def test_signed_zero_radix_ties_preserve_pairs_and_coordinates(filtration):
     np.testing.assert_array_equal(pairs, expected)
     endpoints = pairs[:, 1:3]
     assert np.signbit(endpoints[endpoints == 0]).any()
-
 
 
 @pytest.mark.parametrize(

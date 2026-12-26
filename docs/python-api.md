@@ -38,7 +38,7 @@ cripser.compute_ph(
 
 | Parameter | Meaning |
 | --- | --- |
-| `arr` | Numeric NumPy array with 1–4 axes. The computation uses double precision. |
+| `arr` | Numeric or boolean NumPy array with 1–4 axes. The computation uses double precision. |
 | `filtration` | `"V"` (default) or `"T"`; see [constructions](concepts.md#v-and-t-constructions). |
 | `maxdim` | Highest homology dimension to compute; bounded by the number of axes minus one, or by the number of axes when every axis is periodic. |
 | `top_dim` | Compute only the top dimension, by Alexander duality; see the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
@@ -49,7 +49,7 @@ cripser.compute_ph(
 | `n_threads` | Worker count: 0 (default) uses every core, 1 one thread. See [parallelism](#parallelism). |
 | `threshold` | Compute only the subcomplex of cells with filtration value below `threshold`, as the CLI [`--threshold`](cli.md#options) does. Classes still alive at `threshold` have death `threshold` and no destroyer. `None` (default) or `np.inf` means no threshold. |
 | `inf_cutoff` | Boolean switch: convert deaths ≥ `np.finfo(np.float64).max / 2` to `np.inf`. Set false to keep raw values. |
-| `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells); if false, reduce every cell on one thread, as earlier versions did. The output is the same. |
+| `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells); if false, reduce every cell, with the matrix reduction on one thread. The output is the same. |
 | `coeff` | Compute with coefficients in F_p for this prime p below 2³¹; default 2. Only 3D/4D input can depend on it. Not with `representatives=True`. See [coefficient fields](concepts.md#coefficient-fields). |
 
 ### Input shape and memory layout
@@ -59,9 +59,12 @@ cripser.compute_ph(
   missing values with `np.inf` (`-np.inf` with `embedded=True`) to leave them
   out of the filtration; see [missing values](concepts.md#missing-values).
 - Both C- and Fortran-contiguous arrays are supported. Aligned, native-endian
-  `float32` and `float64` inputs go directly into the grid copy. Other dtypes
-  and noncontiguous views may require an extra array. Keep the input unchanged
-  while the calculation is running, including from other threads.
+  arrays of `float64`, `float32`, `uint8`, `int16`, `uint16` and `int32` go
+  directly into the grid copy. Other dtypes and noncontiguous views are first
+  converted to `float64`, which takes 8 bytes per value more; booleans take 1.
+  The computation and the output use `float64` for every dtype, so integers
+  beyond ±2⁵³ are rounded. Keep the input unchanged while the calculation is
+  running, including from other threads.
 - For 3D/4D input, 2D input with `top_dim=True` or `representatives=True`, and
   1D input with a periodic axis, each axis must be at most **32760**. These
   paths use packed 15-bit coordinates and reject larger axes with `ValueError`.
@@ -101,6 +104,36 @@ With `representatives=True`, `cycles[i]` in the returned `(pairs, cycles)`
 is matched to `pairs[i]` by dimension, birth and death. Repeated intervals
 can have different spatial locations. See [representative cycles](cycles.md).
 
+## Several arrays
+
+```python
+rng = np.random.default_rng(0)
+images = [rng.random((64, 64)) for _ in range(100)]
+tables = cripser.compute_ph_batch(images, maxdim=1)
+```
+
+`compute_ph_batch` returns the list `[compute_ph(a, maxdim=1) for a in images]`, and
+computes several arrays at the same time. `images` can be any iterable, of arrays
+with different shapes, or one array with the images along its first axis.
+
+This takes [less time than a loop](benchmarks.md#several-arrays).
+
+`n_jobs` is the number of arrays to compute at a time, by default the number of
+cores (at most `CRIPSER_NUM_THREADS`). Each needs memory for its own grid, so set a
+smaller number for large volumes; they then get several threads each. For tensors
+with gradients, use [`cripser.torch.compute_ph_batch`](torch.md#independent-batches).
+
+## Betti numbers of a mask
+
+```python
+ring = np.pad(np.pad(np.zeros((3, 3)), 1, constant_values=1), 1)
+print(cripser.betti_numbers(ring))  # [1 1]: one component, one hole
+```
+
+`betti_numbers` counts the components and holes of a binary image, or the components,
+tunnels and voids of a volume. Pixels that touch diagonally are connected;
+with `filtration="V"` they are not.
+
 ## Low-level bindings
 
 The Python entry points share the following options.
@@ -111,7 +144,7 @@ The Python entry points share the following options.
 | `maxdim`, `top_dim`, `embedded`, `periodic`, `location` | Supported | Supported | Supported |
 | `representatives` | Supported | Supported | Unavailable |
 | `n_threads`, `critical`, `coeff` | Supported | Supported | Supported |
-| `threshold` | Numeric cutoff, `None` or `np.inf` | Numeric cutoff. Omit it or pass `np.inf` for no cutoff | Unavailable |
+| `threshold` | Numeric cutoff, `None` or `np.inf` | Numeric cutoff. Omit it or pass `np.inf` for no cutoff | Numeric cutoff, `None` or `np.inf` |
 | Essential deaths | `np.inf` by default, raw with `inf_cutoff=False` | Raw `DBL_MAX` | `np.inf` |
 
 Use aligned CPU arrays for the low-level bindings. The high-level
@@ -162,7 +195,8 @@ the default; it is read once per process, so set it before the first
 computation. The result does not depend on the worker count.
 
 The native computation releases the Python GIL, so independent images can
-also be processed concurrently. Then give each call `n_threads=1`, so that the
+also be processed concurrently. In the main thread, Ctrl-C stops it with
+`KeyboardInterrupt`. For concurrent calls, give each call `n_threads=1`, so that the
 workers do not outnumber the cores:
 
 ```python
@@ -180,15 +214,15 @@ What runs in parallel:
 
 | Computation | On `n_threads` workers | On one thread |
 | --- | --- | --- |
-| 1D and 2D input (not periodic 1D) | Grid scans and edge sort | Union-find sweeps; 2D H₀ and H₁ run on two threads even with `n_threads=1` |
-| 3D and 4D input, [from critical cells](cli.md#computation-from-critical-cells) | Scans, sorts and the matrix reduction | H₀ and top-dimension union-finds |
-| Reduction of every cell: `critical=False`, periodic 1D/3D/4D input, `representatives=True` in 3D/4D | — | All |
-| `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut), where it applies | — | All |
+| 1D and 2D input (not periodic 1D) | Copy into the grid, scans, sorts and, for large input with much detail, the union-find sweeps | Other union-find sweeps; 2D H₀ and H₁ run on two threads even with `n_threads=1` |
+| 3D and 4D input, [from critical cells](cli.md#computation-from-critical-cells) | Copy into the grid, scans, sorts and the matrix reduction | H₀ and top-dimension union-finds |
+| Reduction of every cell: `critical=False`, periodic 1D input | Copy into the grid, scan and sort of the edges for H₀ | Union-find and matrix reduction |
+| `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut) | Copy into the grid, scans and sorts | Union-find |
+| [`euler_curve`](analysis.md#euler-characteristic-curves) | All | Nothing |
+| Cycles of `representatives=True` | One cycle at a time | Spanning trees, their sorts, and in 4D the reduction for H₂ |
 
-| Input, 24 cores | Time with `n_threads=0`, relative to `n_threads=1` |
-| --- | --- |
-| 512³ volumes | 0.14–0.16 |
-| 4096 × 4096 image | about 0.9 |
+More threads help 3D and 4D input most
+([benchmarks](benchmarks.md#images-and-volumes)).
 
 Each image processed at the same time needs its own grid and reduction state.
 
@@ -239,7 +273,7 @@ print([int(np.sum((ph[:, 0] == k) & (ph[:, 1] == 0))) for k in range(3)])  # [1,
 | `fmri_haxby` | 40×64×64×121 | BOLD fMRI time series | Haxby et al. 2001, OpenNeuro ds000105 |
 
 The 3D volumes come from the
-[Open SciVis Datasets](https://klacansky.com/open-scivis-datasets/) collection
+[Open SciVis Datasets](http://klacansky.com/open-scivis-datasets/) collection
 and are indexed `[z, y, x]`. `fmri_haxby` is indexed `[x, y, z, t]`, as in
 nibabel. `datasets.VOLUMES[name]` holds the shape, description, and full
 credit; acknowledge the source when publishing results.
@@ -262,6 +296,12 @@ download is checked against a SHA-512 digest stored in the package.
 
 [Zigzag persistence](zigzag.md) covers `compute_zigzag` for sequences of
 binary masks. [Plotting and vectorization](analysis.md) covers `plot_diagrams`,
-`to_gudhi_diagrams`, `to_gudhi_persistence`, `group_by_dim`, `persistence_image`,
-and `create_PH_histogram_volume`. [I/O](io.md) covers loaders and transforms;
-[PyTorch](torch.md) covers differentiable computation.
+`plot_features`, `plot_barcode`, `plot_curves`, `plot_persistence_image`,
+`select_pairs`, `to_gudhi_diagrams`, `to_gudhi_persistence`, `group_by_dim`, and the
+[vectorizations](analysis.md#which-vectorization): `persistence_statistics`,
+`betti_curve`, `persistence_landscape`, `euler_curve`, `euler_transform`,
+`persistence_image` and `create_PH_histogram_volume`, with `fit_curves` and
+`fit_persistence_image` for the settings of a dataset.
+[Representative cycles](cycles.md) covers `plot_cycle` and `plot_cycles`.
+[I/O](io.md) covers loaders and transforms, and [PyTorch](torch.md) differentiable
+computation, losses and distances.

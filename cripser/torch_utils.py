@@ -12,7 +12,8 @@ from typing import Sequence, Tuple
 import numpy as np
 import torch
 
-from .utils import _INF_CUTOFF, compute_ph
+from ._cripser import eulerCurve, eulerGradient  # type: ignore
+from .utils import _INF_CUTOFF, compute_ph, finite_lifetimes as finite_lifetimes
 
 
 def _check_mps_shape(shape: Sequence[int]) -> None:
@@ -52,6 +53,7 @@ class _ComputePHTorch(torch.autograd.Function):
         location: str,
         periodic: bool | Sequence[bool],
         n_threads: int,
+        threshold: float | None,
         critical: bool,
         coeff: int,
     ) -> torch.Tensor:
@@ -77,6 +79,7 @@ class _ComputePHTorch(torch.autograd.Function):
             location=location,
             periodic=periodic,
             n_threads=n_threads,
+            threshold=threshold,
             critical=critical,
             coeff=coeff,
         )
@@ -105,9 +108,10 @@ class _ComputePHTorch(torch.autograd.Function):
     @staticmethod
     def backward(  # type: ignore[override]
         ctx: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
-    ) -> Tuple[torch.Tensor | None, None, None, None, None, None, None, None, None, None]:
+    ) -> Tuple[torch.Tensor | None, ...]:
+        others = (None,) * (len(ctx.needs_input_grad) - 1)
         if not ctx.needs_input_grad[0]:
-            return None, None, None, None, None, None, None, None, None, None
+            return (None, *others)
 
         birth_lin, death_lin, birth_mask, death_mask = ctx.saved_tensors
         total_size = int(np.prod(ctx.input_shape))
@@ -131,7 +135,34 @@ class _ComputePHTorch(torch.autograd.Function):
             )
 
         grad_input = grad_input_flat.reshape(ctx.input_shape)
-        return grad_input, None, None, None, None, None, None, None, None, None
+        return (grad_input, *others)
+
+
+def _image_on_cpu(arr: torch.Tensor) -> np.ndarray:
+    # float32 holds every value of the narrower types.
+    image = arr.detach().cpu()
+    return (image if image.dtype == torch.float64 else image.float()).numpy()
+
+
+class _EulerCurveTorch(torch.autograd.Function):
+    """The curve of `image`, the values of `arr` on the CPU, as a function of `arr`."""
+
+    @staticmethod
+    def forward(ctx, arr, image, grid, average, options, dtype):  # type: ignore[override]
+        curve = torch.from_numpy(eulerCurve(image, grid, average=average, **options))
+        # The image can share its memory with `arr`: saving `arr` detects a later change.
+        ctx.save_for_backward(arr)
+        ctx.grid, ctx.options = grid, options
+        return curve.to(dtype=dtype).to(device=arr.device)
+
+    @staticmethod
+    @torch.autograd.function.once_differentiable
+    def backward(ctx, grad_output):  # type: ignore[override]
+        arr, = ctx.saved_tensors
+        weight = grad_output.cpu().double().numpy()
+        gradient = torch.from_numpy(
+            eulerGradient(_image_on_cpu(arr), ctx.grid, weight, **ctx.options))
+        return (gradient.to(dtype=arr.dtype).to(device=arr.device), *(None,) * 5)
 
 
 def compute_ph_torch(
@@ -144,6 +175,7 @@ def compute_ph_torch(
     location: str = "yes",
     periodic: bool | Sequence[bool] = False,
     n_threads: int = 0,
+    threshold: float | None = None,
     critical: bool = True,
     coeff: int = 2,
 ) -> torch.Tensor:
@@ -151,8 +183,8 @@ def compute_ph_torch(
 
     ``periodic`` computes on a torus along all (``True``) or the selected axes,
     ``n_threads`` and ``critical`` choose the workers and the computation of
-    3D/4D input, and ``coeff`` the prime p of the coefficients F_p, as in
-    :func:`cripser.compute_ph`.
+    3D/4D input, ``threshold`` the filtration value to stop at, and ``coeff``
+    the prime p of the coefficients F_p, as in :func:`cripser.compute_ph`.
 
     Notes
     - Forward uses the CPU NumPy backend internally. The table uses float64
@@ -160,6 +192,7 @@ def compute_ph_torch(
       boundary value -DBL_MAX becomes negative infinity.
     - Backward propagates gradients only through birth/death columns.
     - Embedded endpoints use the derivative of the negated input.
+    - A death at ``threshold`` is a constant and gets no gradient.
     - Pairing changes are discrete; gradients are piecewise defined.
     """
     filt = filtration.upper()
@@ -171,16 +204,5 @@ def compute_ph_torch(
         arr = arr.detach()
     return _ComputePHTorch.apply(
         arr, filt, int(maxdim), bool(top_dim), bool(embedded), location, periodic,
-        int(n_threads), bool(critical), operator.index(coeff),
+        int(n_threads), threshold, bool(critical), operator.index(coeff),
     )
-
-
-def finite_lifetimes(ph: torch.Tensor, dim: int | None = None) -> torch.Tensor:
-    """Return differentiable finite lifetimes from a PH tensor."""
-    if ph.ndim != 2 or ph.shape[1] < 3:
-        raise ValueError("Expected PH tensor of shape (n, >=3)")
-
-    mask = torch.isfinite(ph[:, 2])
-    if dim is not None:
-        mask = mask & (ph[:, 0].to(torch.int64) == int(dim))
-    return ph[mask, 2] - ph[mask, 1]

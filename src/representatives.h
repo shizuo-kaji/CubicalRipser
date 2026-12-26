@@ -1,10 +1,9 @@
 /*
- * Optional direct-homology reduction used to recover representative cycles.
+ * Homology cycles over F_2 for the classes of a grid, on request.
  *
- * The normal CubicalRipser path reduces implicit coboundaries.  It is much
- * faster, but produces cohomology information only.  This module is kept
- * entirely off that path: it explicitly reduces boundaries over F_2 and
- * tracks the column operations needed to obtain homology cycles.
+ * The computation of the pairs reduces coboundaries, which gives no homology
+ * cycles.  This module is separate from it, so that it costs nothing unless
+ * cycles are requested.
  */
 
 #pragma once
@@ -24,9 +23,10 @@ struct CycleRepresentative {
   std::vector<Cube> cells;
 };
 
-// Compute all finite and essential representative homology cycles through
-// config.maxdim.  This intentionally uses a separate, explicit reduction so
-// callers that do not request representatives retain the optimized PH path.
+// A cycle for every class through config.maxdim: first those that die, by the
+// cell that ends them, then the others by the cell that creates them, in the
+// order of the filtration.  The cells of a cycle are in that order too, so
+// the last one creates the class.
 std::vector<CycleRepresentative>
 compute_homology_representatives(DenseCubicalGrids *dcg,
                                  const Config &config);

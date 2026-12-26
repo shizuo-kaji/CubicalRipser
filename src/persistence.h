@@ -54,7 +54,8 @@ struct Persistence {
 // builds the grid of the dual construction instead.  A config.maxdim above
 // dcg.max_homology_dim() is lowered to it; a negative one is rejected
 // (std::invalid_argument).
-// Input is float or double. The grid and all computations stay in double.
+// Input is double, float, uint8_t, int16_t, uint16_t or int32_t.  The grid and
+// all computations stay in double.
 template <typename Input>
 Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
                                 bool fortran_order, Config &config);

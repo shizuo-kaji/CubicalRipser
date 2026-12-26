@@ -13,13 +13,18 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
 #include <algorithm>
-#include <vector>
+#include <array>
+#include <cfloat>
 #include <cstdint>
+#include <limits>
+#include <vector>
 #include "cube.h"
 #include "dense_cubical_grids.h"
 #include "cubical_cells.h"
 #include "union_find.h"
 #include "radix_sort.h"
+#include "interrupt.h"
+#include "parallel.h"
 #include "write_pairs.h"
 #include "joint_pairs.h"
 
@@ -41,17 +46,115 @@ void JointPairs::enum_edges(vector<Cube>& ctr) {
         static_cast<size_t>(dcg->ay) *
         static_cast<size_t>(dcg->az) *
         static_cast<size_t>(dcg->aw);
-    // Cap reserve to avoid huge upfront allocations on large grids.
-    const size_t reserve_target = std::min(max_edges, static_cast<size_t>(8000000));
-    ctr.reserve(reserve_target);
-    // Type first, then w,z,y,x: the packed index is increasing.
-    for (uint8_t m = 0; m < type_count; ++m) {
-        dcg->for_each_cell(1, m, [&](double birth, uint32_t x, uint32_t y,
-                                     uint32_t z, uint32_t w) {
-            ctr.emplace_back(birth, x, y, z, w, m);
-        });
+    const size_t total_rows =
+        static_cast<size_t>(dcg->ay) * dcg->az * dcg->aw;
+    const unsigned workers =
+        cubicalripser::worker_count(config->num_threads, max_edges, size_t{1} << 16);
+    if (workers <= 1 || total_rows < 2) {
+        // Cap reserve to avoid huge upfront allocations on large grids.
+        const size_t reserve_target = std::min(max_edges, static_cast<size_t>(8000000));
+        ctr.reserve(reserve_target);
+        // Type first, then w,z,y,x: the packed index is increasing.
+        for (uint8_t m = 0; m < type_count; ++m) {
+            dcg->for_each_cell(1, m, [&](double birth, uint32_t x, uint32_t y,
+                                         uint32_t z, uint32_t w) {
+                ctr.emplace_back(birth, x, y, z, w, m);
+            });
+        }
+        cubicalripser::sort_cubes_from_index_order(ctr);
+        return;
     }
-    cubicalripser::sort_cubes_from_index_order(ctr);
+
+    const uint32_t ax = dcg->ax, ay = dcg->ay, az = dcg->az;
+    const int64_t sx = dcg->stride(0);
+    const double threshold = dcg->threshold;
+    const bool skip_anchor = !dcg->tconstruction() && threshold < DBL_MAX;
+    const auto scan = [dcg = this->dcg, type_count, ax, ay, az, sx, threshold, skip_anchor,
+                       interrupt = config->interrupt](size_t r_begin, size_t r_end, auto&& emit) {
+        for (size_t r = r_begin; r < r_end; ++r) {
+            if ((r & 63) == 0) cubicalripser::check_interrupt(interrupt);
+            const uint32_t y = static_cast<uint32_t>(r % ay);
+            const size_t rz = r / ay;
+            const uint32_t z = static_cast<uint32_t>(rz % az);
+            const uint32_t w = static_cast<uint32_t>(rz / az);
+            const double *const row = dcg->cell_ptr(0, y, z, w);
+            for (uint32_t x = 0; x < ax; ++x) {
+                const double *const p = row + x * sx;
+                if (skip_anchor && *p >= threshold) continue;
+                for (uint8_t m = 0; m < type_count; ++m) {
+                    const double birth = dcg->birth_at(p, 1, m);
+                    if (birth < threshold) emit(birth, x, y, z, w, m);
+                }
+            }
+        }
+    };
+    // Count the edges of each type on each worker, then write them in place,
+    // in the order above.
+    std::vector<size_t> next(static_cast<size_t>(type_count) * workers, 0);
+    cubicalripser::parallel_blocks(
+        total_rows, workers,
+        [&scan, &next, type_count, workers](unsigned worker, size_t r_begin, size_t r_end) {
+            std::array<size_t, 4> count{};
+            scan(r_begin, r_end, [&count](double, uint32_t, uint32_t, uint32_t, uint32_t,
+                                          uint8_t m) { ++count[m]; });
+            for (uint8_t m = 0; m < type_count; ++m) {
+                next[static_cast<size_t>(m) * workers + worker] = count[m];
+            }
+        },
+        config->interrupt);
+    size_t total = 0;
+    for (size_t &n : next) {
+        const size_t count = n;
+        n = total;
+        total += count;
+    }
+    ctr.resize(total);
+    cubicalripser::parallel_blocks(
+        total_rows, workers,
+        [&scan, &next, type_count, workers, out = ctr.data()](unsigned worker, size_t r_begin,
+                                                              size_t r_end) {
+            std::array<Cube *, 4> to{};
+            for (uint8_t m = 0; m < type_count; ++m) {
+                to[m] = out + next[static_cast<size_t>(m) * workers + worker];
+            }
+            scan(r_begin, r_end, [&to](double birth, uint32_t x, uint32_t y, uint32_t z,
+                                       uint32_t w, uint8_t m) {
+                *to[m]++ = Cube(birth, x, y, z, w, m);
+            });
+        },
+        config->interrupt);
+
+    // A threshold can leave too few edges to sort on several threads.
+    const unsigned sort_workers =
+        cubicalripser::worker_count(config->num_threads, total, size_t{1} << 16);
+    if (sort_workers <= 1 || total > std::numeric_limits<uint32_t>::max()) {
+        cubicalripser::sort_cubes_from_index_order(ctr);
+        return;
+    }
+    constexpr unsigned RADIX_BITS = 11;
+    constexpr unsigned N_PASSES = 6;
+    constexpr unsigned BUCKETS = 1u << RADIX_BITS;
+    constexpr uint64_t MASK = BUCKETS - 1;
+    std::vector<Cube> tmp(total);
+    std::vector<uint32_t> histogram;
+    Cube *a = ctr.data();
+    Cube *b = tmp.data();
+    for (unsigned pass = 0; pass < N_PASSES; ++pass) {
+        const unsigned shift = pass * RADIX_BITS;
+        const Cube *src = a;
+        Cube *dst = b;
+        if (cubicalripser::radix_pass(
+                total, BUCKETS, sort_workers, histogram,
+                [src, shift, MASK](size_t i) {
+                    return static_cast<unsigned>(
+                        (~cubicalripser::double_to_monotone_uint(src[i].birth) >> shift) & MASK);
+                },
+                [src, dst](size_t i, uint32_t pos) { dst[pos] = src[i]; },
+                config->interrupt)) {
+            std::swap(a, b);
+        }
+    }
+    if (a != ctr.data()) ctr.swap(tmp);
 }
 
 // Compute H_0 by union-find
@@ -74,6 +177,7 @@ void JointPairs::joint_pairs_main(vector<Cube>& ctr) {
     };
     // Process cubes in reverse order (starting from the highest birth time)
     for (auto e = ctr.rbegin(); e != ctr.rend(); ++e) {
+        if (((e - ctr.rbegin()) & 0xfffff) == 0) cubicalripser::check_interrupt(config->interrupt);
         // The vertex indices of the edge's two ends (w and its offset are 0
         // below 4D).
         const uint32_t ex = e->x();

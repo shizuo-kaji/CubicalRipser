@@ -6,11 +6,25 @@ stable import path ``cripser.computePH`` and provides helpers in
 """
 
 from importlib import import_module as _import_module
+from typing import TYPE_CHECKING as _TYPE_CHECKING
+
+from . import _build_check, _cripser
+
+# Before anything else uses the extension.
+_build_check.require_current(_cripser)
 
 # Preserve attributes that the former wildcard import exposed outside __all__.
 from .utils import ArrayLike, List, Sequence, Tuple, Union, annotations, np, product
 from .utils import (
-    compute_ph, dual_embedding, group_by_dim, to_gudhi_diagrams, to_gudhi_persistence,
+    betti_numbers,
+    compute_ph,
+    compute_ph_batch,
+    dual_embedding,
+    finite_lifetimes,
+    group_by_dim,
+    select_pairs,
+    to_gudhi_diagrams,
+    to_gudhi_persistence,
 )
 from ._cripser import computePH, computePH_T, __version__  # type: ignore
 from .image_loader import (
@@ -24,23 +38,44 @@ from .image_loader import (
     save_image,
 )
 from .transform import SUPPORTED_TRANSFORMS, binarize, apply_transform, preprocess_image
-from .vectorization import create_PH_histogram_volume, persistence_image
+from .vectorization import create_PH_histogram_volume, fit_persistence_image, persistence_image
+from .curves import (
+    PERSISTENCE_STATISTICS,
+    betti_curve,
+    euler_curve,
+    euler_transform,
+    fit_curves,
+    persistence_landscape,
+    persistence_statistics,
+)
 from .zigzag import compute_zigzag
-from . import datasets
-from . import tcripser  # cripser.tcripser.computePH, the former name of computePH_T
-from .plots import plot_cycle, plot_cycles, plot_diagrams
+from . import datasets as datasets  # "as": type checkers take the name as public
+from . import tcripser as tcripser  # cripser.tcripser.computePH, the former name of computePH_T
+from .plots import (
+    plot_barcode,
+    plot_curves,
+    plot_cycle,
+    plot_cycles,
+    plot_diagrams,
+    plot_features,
+    plot_persistence_image,
+)
+
+if _TYPE_CHECKING:  # loaded on first use by __getattr__
+    from . import torch as torch
+    from .distance import wasserstein_distance
+    from .torch_utils import compute_ph_torch
 
 
 _OPTIONAL_MODULES = {
     "torch": "torch",
     "compute_ph_torch": "torch_utils",
-    "finite_lifetimes": "torch_utils",
     "wasserstein_distance": "distance",
 }
 
 
 def _torch_required(*args, **kwargs):
-    raise ImportError("PyTorch is required for `compute_ph_torch` and `finite_lifetimes`.")
+    raise ImportError("PyTorch is required for `compute_ph_torch`.")
 
 
 def _distance_deps_required(*args, **kwargs):
@@ -73,6 +108,9 @@ def __dir__():
 
 __all__ = ["computePH", "computePH_T",
     "__version__", "compute_ph",
+    "compute_ph_batch",
+    "betti_numbers",
+    "select_pairs",
     "compute_zigzag",
     "dual_embedding",
     "to_gudhi_diagrams",
@@ -91,10 +129,22 @@ __all__ = ["computePH", "computePH_T",
     "apply_transform",
     "preprocess_image",
     "create_PH_histogram_volume",
+    "fit_persistence_image",
     "persistence_image",
+    "fit_curves",
+    "betti_curve",
+    "persistence_landscape",
+    "euler_curve",
+    "euler_transform",
+    "persistence_statistics",
+    "PERSISTENCE_STATISTICS",
     "compute_ph_torch",
     "finite_lifetimes",
     "wasserstein_distance",
     "plot_cycle",
     "plot_cycles",
-    "plot_diagrams"]
+    "plot_diagrams",
+    "plot_features",
+    "plot_barcode",
+    "plot_curves",
+    "plot_persistence_image"]

@@ -53,7 +53,7 @@ At *t* = 0.51 only the last hole is open. The slider in
 ### Pipeline example
 
 To check the overview against the installed package, run this from the
-repository root with `cripser==0.1.0` and PyTorch. The heatmap uses birth
+repository root with `cripser` and PyTorch installed. The heatmap uses birth
 and lifetime. Summing each column gives one feature per birth bin. A small
 network illustrates how gradients from a differentiable loss reach the
 original pixels.
@@ -89,9 +89,9 @@ PY
 
 ### CT volume
 
-To regenerate the CT data, install `cripser==0.1.0` in a separate environment
-and run the following from the repository root. Isolated mode selects the
-installed wheel. The first fetch downloads the original 256³ scan.
+To regenerate the CT data, install `cripser` and run the following from the
+repository root. Isolated mode selects the installed package. The first fetch
+downloads the original 256³ scan.
 
 ```bash
 python -I - <<'PY'

@@ -1571,7 +1571,6 @@ def _collect_run_metadata(started_at: dt.datetime, args: argparse.Namespace) -> 
             "release": platform.release(),
             "version": platform.version(),
             "machine": platform.machine(),
-            "hostname": platform.node(),
             "cpu": _cpu_info(),
             "memory_bytes": mem_bytes,
             "memory_human": _fmt_bytes_mib(mem_bytes),

@@ -65,12 +65,12 @@ C++ CLI. Input file extensions select the loader; see [formats](io.md#cli-input-
 | `--top_dim` | Use the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
 | `--periodic` | Identify the two ends of every axis: compute on a torus; see [periodic boundaries](concepts.md#periodic-boundaries). Selected axes only are available in Python. |
 | `--threads n` | Worker count. 0 (default) uses every core, 1 one thread. See [computation from critical cells](#computation-from-critical-cells). |
-| `--no-critical` | Reduce every cell of 3D/4D input on one thread, as earlier versions did, instead of computing [from its critical cells](#computation-from-critical-cells) (the default, `--critical`). The output is the same. |
+| `--no-critical` | Reduce every cell of 3D/4D input, with the matrix reduction on one thread, instead of computing [from its critical cells](#computation-from-critical-cells) (the default, `--critical`). The output is the same. |
 | `--coeff p` | Coefficients in F_p for a prime p below 2³¹; default 2. See [coefficient fields](concepts.md#coefficient-fields). |
 | `--verbose`, `-v` | Additional computation details. |
 
 Advanced reduction settings (the cache settings apply only where every cell is
-reduced: with `--no-critical` or `--periodic`):
+reduced: with `--no-critical`, or for 1D input with `--periodic`):
 
 | Option | Meaning / default |
 | --- | --- |
@@ -102,14 +102,16 @@ and order, for both constructions and any thread count.
 | Setting | Effect |
 | --- | --- |
 | `--threads n`, Python `n_threads` | Worker count: 0 (default) uses every core, 1 one thread. |
-| `--no-critical`, Python `critical=False` | Reduce every cell, on one thread. |
+| `--no-critical`, Python `critical=False` | Reduce every cell, with the matrix reduction on one thread. |
 | `CRIPSER_CRITICAL=1` or `0` | Overrides the flag and the keyword, in both programs and in Python. |
 | `CRIPSER_NUM_THREADS=n` | Limits the worker count of `--threads 0`. |
 
-Every cell is reduced anyway with `--periodic`, when the padded grid has
-2³² − 1 points or more, and when one dimension has 2³¹ critical cells or more.
+Every cell is reduced anyway when the padded grid has 2³² − 1 points or more,
+and when one dimension has 2³¹ critical cells or more. Periodic axes make no
+difference to this, except that periodic 1D input is always reduced so.
 1D and 2D input have their own paths, and `--top_dim` its
-[shortcut](concepts.md#top-dimensional-shortcut) where it applies. The
+[shortcut](concepts.md#top-dimensional-shortcut) where it applies, which uses
+the critical cells of the dual grid with four or more workers. The
 environment variables are read once per process, the first time they are
 needed; in Python, set them before the first computation.
 

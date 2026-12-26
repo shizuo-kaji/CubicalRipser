@@ -30,8 +30,59 @@ plt.show()
 ```
 
 `plot_diagrams` accepts a PH table, a single `(n, 2)` birth/death array, or a
-list of such arrays. It returns a Matplotlib axis; pass `ax=` to reuse one.
-Use `labels=` to name each diagram or `show=True` to display directly.
+list, such as the output of `group_by_dim`. The tables can be PyTorch tensors.
+It returns a Matplotlib axis; pass `ax=` to reuse one. Use `labels=` to name each
+diagram, `value_range=(0, 1)` to give several plots the same axes, or `show=True`
+to display directly. Each homology dimension always has the same color.
+Infinite deaths are drawn on a line above the others, and births at minus
+infinity, such as that of the frame with `embedded=True`, on a line left of
+the others.
+
+## Features on the image
+
+```python
+ax_image, ax_diagram = cripser.plot_features(image, ph, top=5)
+plt.show()
+```
+
+`plot_features` numbers the longest intervals, 1 for the longest, both on the
+image (or a signal with one axis) and in the diagram beside it. A number stands at
+the creator of a component and at the destroyer of a hole, which is the extreme
+pixel inside it. With `cycles=` from
+[`representatives=True`](cycles.md#compute-and-select-cycles) it also outlines the
+numbered loops. The image need not be the array that was computed: after
+`compute_ph(-image)`, pass `image` to see it as it is.
+
+## Barcodes
+
+`cripser.plot_barcode(ph)` draws the intervals as bars, ordered by dimension and
+birth. It suits [zigzag persistence](zigzag.md), where a feature in a single
+frame has length 0: it lies on the diagonal of a diagram, and is a dot here.
+
+## Select intervals
+
+```python
+longest = cripser.select_pairs(ph, dim=1, top=5)            # the longest first
+long = cripser.select_pairs(ph, life_range=(0.2, None))     # lifetime at least 0.2
+early = cripser.select_pairs(ph, birth_range=(None, 0.5), finite=True)
+
+region = np.zeros(image.shape, dtype=bool)
+region[2:5, 2:5] = True
+inside, index = cripser.select_pairs(ph, mask=region, return_index=True)
+```
+
+`select_pairs` returns the rows that meet every condition given: `dim`,
+`birth_range`, `death_range`, `life_range`, `finite`, and `mask`, a region of the
+image that must contain the feature: the creator, or for the top dimension
+(holes of an image, voids of a volume) the destroyer. A hole that is never filled
+has only its creator, at the edge of the hole. `top` then keeps the longest.
+
+The result is a table again, for the plots and vectorizations below. The rows of a
+PyTorch tensor keep their gradient. `return_index=True` also returns their
+positions in `ph`, for example to
+[select cycles](cycles.md#compute-and-select-cycles).
+
+`cripser.finite_lifetimes(ph, dim=1)` returns the lifetimes of the finite intervals.
 
 ## GUDHI conversion and grouping
 
@@ -43,7 +94,8 @@ persistence = cripser.to_gudhi_persistence(ph)
 - `diagrams[k]` is an `(n_k, 2)` array of birth/death values for Hₖ. Empty
   dimensions are retained by default (`include_empty=True`).
 - `persistence` is a list of `(dimension, (birth, death))` tuples.
-- Both converters normalize raw essential deaths to `np.inf`.
+- Both converters turn `DBL_MAX` and `-DBL_MAX`, which stand for infinite values,
+  into `np.inf` and `-np.inf`.
 
 For GUDHI plotting, pass the tuple representation:
 
@@ -54,11 +106,142 @@ gd.plot_persistence_diagram(persistence=persistence)
 ```
 
 `cripser.group_by_dim(ph)[k]` gives the full rows for Hₖ. Each group keeps
-all 9 columns for 1D–3D input or all 11 columns for 4D input.
+all 9 columns for 1D–3D input or all 11 columns for 4D input. With `maxdim`,
+the list has a group for each dimension up to it, also without an interval:
+`h0, h1 = cripser.group_by_dim(ph, maxdim=1)`.
+
+## Which vectorization
+
+A vectorization turns a table with any number of intervals into an array of
+fixed shape, for statistics, machine learning or a loss.
+
+| Function | Result per homology dimension | To choose |
+| --- | --- | --- |
+| [`persistence_statistics`](#summary-statistics) | 40 numbers | Nothing |
+| [`betti_curve`](#betti-curves) | Number of intervals at each value | Range |
+| [`persistence_landscape`](#persistence-landscapes) | The longest intervals around each value | Range |
+| [`persistence_image`](#persistence-images) | Smooth density over birth and lifetime | Ranges, `sigma` |
+| [`create_PH_histogram_volume`](#spatial-ph-histogram-volumes) | Intervals by location, on the grid of the image | Ranges, bins |
+| [`euler_curve`](#euler-characteristic-curves) | One curve for all dimensions, from the image without its persistent homology | Range |
+
+To compare the shapes in binary images, see the
+[Euler transform](#euler-transform-of-a-shape).
+
+The statistics are a good start, since they have no parameters. Every function
+also takes PyTorch tensors and is differentiable; for a loss,
+[landscapes worked best](torch.md#losses-from-vectorizations) in our tests.
+Kernels, silhouettes and other methods are in GUDHI, which reads the output of
+[`to_gudhi_diagrams`](#gudhi-conversion-and-grouping).
+
+## Summary statistics
+
+```python
+stats = cripser.persistence_statistics(ph, homology_dims=(0, 1))
+print(stats.shape)  # (2, 40)
+print(cripser.PERSISTENCE_STATISTICS[27], stats[1, 27])  # lifetime_mean 1.0
+```
+
+For the births, deaths, midpoints and lifetimes of the finite intervals: mean,
+standard deviation, median, interquartile range, range, and the 10th, 25th, 75th
+and 90th percentiles. Then the number of intervals, the persistent entropy, and the
+longest and the total lifetime. `PERSISTENCE_STATISTICS` holds the 40 names. The
+first 38 are the persistence statistics of
+[Ali et al.](https://arxiv.org/abs/2212.09703), who compared 13
+vectorizations. Infinite intervals are left out, and a dimension without finite
+intervals gives zeros. The statistics have different scales: standardize them
+before training a model.
+
+## Betti curves
+
+```python
+settings = cripser.fit_curves(ph, homology_dims=(0, 1))
+print(settings)  # {'homology_dims': (0, 1), 'value_range': (0.0, 1.0)}
+curves = cripser.betti_curve(ph, **settings, n_bins=32)
+print(curves.shape)  # (2, 32)
+```
+
+Curves are comparable only on the same range. For a dataset, pass its training
+diagrams to `fit_curves` and use the result for every sample, as with
+[persistence images](#settings-for-a-dataset). The range goes from the smallest
+to the largest finite birth or death. Without `value_range`, each diagram gets
+its own.
+
+Bin `i` covers `np.linspace(*value_range, n_bins + 1)[i:i + 2]`. By default a
+curve holds the mean over each bin, to which every interval contributes, however
+short. `average=False` gives the number of intervals at the center of each bin.
+Infinite intervals count in both.
+
+`cripser.plot_curves(curves, **settings)` draws curves over the centers of their
+bins. It also takes [landscapes](#persistence-landscapes), with fainter lines for
+the later layers, and [Euler curves](#euler-characteristic-curves).
+
+## Persistence landscapes
+
+```python
+landscape = cripser.persistence_landscape(ph, **settings)
+print(landscape.shape)  # (2, 10, 32): homology channel, layer, value
+```
+
+Each interval gives a tent `min(t - birth, death - t)`, and layer `k` is the
+`k`-th largest tent at each value `t`. The first layers show the longest
+intervals. The entries are in the units of the filtration values, at the centers
+of the bins. GUDHI multiplies them by √2. Infinite intervals are left
+out.
+
+The defaults are `n_layers=10` and `n_bins=32`. On four small classification
+tasks, ten layers were more accurate than five (0.92 instead of 0.90 on average)
+and as accurate as twenty; 64 bins made no difference. One layer was much less
+accurate (0.74).
+
+## Euler characteristic curves
+
+```python
+euler = cripser.euler_curve(image, value_range=settings["value_range"])
+print(euler.shape)  # (32,)
+```
+
+The Euler characteristic of the sublevel sets is the alternating sum of the
+Betti curves of every dimension. `euler_curve` counts it from the image itself,
+which takes [much less time](benchmarks.md#vectorizations) than persistent homology.
+`filtration`, `periodic` and `n_threads` are those of `compute_ph`, and `average`
+that of `betti_curve`. Input in Fortran order is slower. For superlevel sets, pass
+`-image`. Without `value_range`, the curve covers the finite values of the image.
+
+## Euler transform of a shape
+
+```python
+shape = image == 0
+features = cripser.euler_transform(shape)
+print(features.shape)  # (9, 32)
+```
+
+The Betti numbers of a binary image say how many holes a shape has, and nothing
+about its form. The Euler characteristic transform sweeps a line across the shape
+in 16 directions (a plane in 32 directions for a volume) and takes the
+[Euler curve](#euler-characteristic-curves) of each sweep. Pass one shape at a
+time, with voxels of equal lengths along the axes.
+
+By default the position and the size of the shape do not matter, and its rotation
+matters little: the features combine the directions. They do not tell a shape from
+its mirror image. `radius=` keeps the size, and
+`rotation_invariant=False` returns the curve of each direction. Accuracy of a
+linear classifier on two small tasks:
+
+| | Four shapes at random angles, 20 for training | Handwritten digits 0–8 at random angles, 450 for training |
+| --- | --- | --- |
+| `euler_transform` | 0.99 | 0.89 |
+| the same with `rotation_invariant=False` | 0.58 | 0.65 |
+| Area, eccentricity and other region properties | 0.96 | 0.71 |
+| `persistence_statistics` of the signed distance | 0.92 | 0.55 |
+| Pixels | 0.46 | 0.58 |
+
+For digits that are all upright, the pixels were better (0.96), and the directions
+as good (0.96), than the features for any angle (0.92).
 
 ## Persistence images
 
-A persistence image is a smooth summary in birth/lifetime space:
+A persistence image is a smooth summary in birth/lifetime space: a Gaussian
+at each interval, weighted by its lifetime and sampled on a grid.
 
 ```python
 pi, metadata = cripser.persistence_image(
@@ -66,28 +249,68 @@ pi, metadata = cripser.persistence_image(
     homology_dims=(0, 1),
     n_birth_bins=32,
     n_life_bins=32,
-    birth_range=(0.0, 1.0),
-    life_range=(0.0, 1.0),
     return_metadata=True,
 )
 print(pi.shape)  # (2, 32, 32): homology channel, lifetime, birth
 ```
 
+### Settings for a dataset
+
+Images are comparable only when they share dimensions, ranges and `sigma`.
+`fit_persistence_image` chooses them from a list, or any iterable, of tables.
+Fit them once, on the training samples, and use them for every sample:
+
+```python
+from cripser import datasets
+
+diagrams = [
+    cripser.compute_ph(datasets.gaussian_random_field((64, 64), sigma=size, seed=seed), maxdim=1)
+    for size in (2, 4) for seed in range(20)
+]
+train = diagrams[::2]
+
+settings = cripser.fit_persistence_image(train, homology_dims=(0, 1))
+features = np.stack([cripser.persistence_image(d, **settings) for d in diagrams])
+print(features.shape)  # (40, 2, 16, 16)
+```
+
+| Key | Value |
+| --- | --- |
+| `homology_dims` | As given; otherwise the dimensions with a finite interval in some diagram. |
+| `birth_range` | From the smallest to the largest birth. If they are equal, as for binary images, centered there and as long as `life_range`. |
+| `life_range` | From 0 to the longest lifetime. |
+| `sigma` | An eighth of the longer range, so that the images do not depend on the unit of the values. |
+
+The settings are a dict of plain numbers, which can be stored as JSON. They
+cover every finite interval of these dimensions, and one range serves all of
+them. A few extreme values, such as those of defective pixels, stretch the
+ranges and leave little detail for the rest: remove them from the input, or
+set the ranges yourself.
+
+In later samples, intervals can lie outside the ranges. They still contribute
+through the tails of their Gaussians, but less. With `return_metadata=True`,
+`metadata["lifetime_outside"]` is their share of the total lifetime.
+
+### Parameters
+
 | Parameter | Meaning |
 | --- | --- |
 | `homology_dims` | Channel order; otherwise inferred from finite dimensions present. |
 | `n_birth_bins`, `n_life_bins` | Resolution; both default to 16. |
-| `birth_range`, `life_range` | Coordinate ranges; otherwise inferred using quantiles `(0.1, 0.9)`. |
-| `sigma` | Gaussian width, default 1.0. |
+| `birth_range`, `life_range` | Coordinate ranges; otherwise those that `fit_persistence_image` gives for this diagram alone. |
+| `quantile_range` | Estimate omitted ranges from two quantiles instead, such as `(0.1, 0.9)`. The longest lifetimes then lie outside. |
+| `sigma` | Gaussian width in the units of the values; by default an eighth of the longer range. |
 | `weight_power` | Weight by `max(lifetime, 0) ** weight_power`; default 1.0. |
-| `drop_nonfinite` | Drop nonfinite rows by default. |
+| `drop_nonfinite` | Infinite intervals never add to the image. With `False`, their dimensions count among those present when `homology_dims` is omitted. |
 | `normalize` | If true, L1-normalize each channel. |
 | `return_metadata` | Also return ranges, centers, and counting statistics. |
 
-For a dataset, use the same dimensions, ranges, and bin counts for every
-sample so feature coordinates remain comparable. The helper also accepts
-PyTorch tensors and supports gradients through its smooth kernel calculation;
-see [PyTorch integration](torch.md).
+`cripser.plot_persistence_image(pi, **settings)` draws one panel for each dimension,
+with every pixel centered at its birth and lifetime.
+
+Both functions also accept PyTorch tensors, and `persistence_image` supports
+gradients through its smooth kernel calculation; see
+[PyTorch integration](torch.md#losses-from-vectorizations).
 
 ## Spatial PH histogram volumes
 
@@ -110,15 +333,27 @@ print(hist.shape)  # (32, 7, 7)
 
 The shape is `(channels, *image_shape)`, with
 `channels = len(homology_dims) * n_life_bins * n_birth_bins`.
-Choose `location="death"` for destroyer locations. Supply `image_shape` or
-`reference_volume` to define the grid. Nonfinite intervals are dropped by
+Choose `location="death"` for destroyer locations, or one location for each
+dimension: `location=("birth", "death")` puts both the components and the holes of
+an image where they are, at the extreme pixel inside. Supply `image_shape` or
+`reference_volume` to define the grid. Infinite intervals are dropped by
 default; `return_metadata=True` adds bin edges, ranges, and counting statistics.
 
-This helper requires coordinate columns and returns a dense NumPy array.
-For `N = channels * product(image_shape)` histogram entries, the default
-`float32` result takes `4 * N` bytes. During conversion it coexists with the
-`int64` counts, so allow `12 * N` bytes for these two arrays, plus the
-input and per-interval work arrays.
+Omitted ranges go from the 10% to the 90% quantile over the finite intervals of
+`homology_dims`. Intervals outside a range go to its first or last bin, so none
+is lost. Give the same ranges for every sample of a dataset, for example the
+`birth_range` and the `life_range` from
+[`fit_persistence_image`](#settings-for-a-dataset).
+
+`stride=4` counts in blocks of 4 voxels along each axis, or give one length per
+axis. An axis of length `n` then has `ceil(n / stride)` entries. `weight_power=1`
+adds the lifetime of each interval instead of 1. The histogram of a PyTorch
+tensor is a tensor, and with weights it has a gradient.
+
+This helper requires the coordinate columns and returns a dense array: the
+default `float32` result takes 4 bytes for each of its
+`channels * product(grid)` entries. The 32 channels of a 128³ volume take
+256 MiB, or 4 MiB with `stride=4`.
 
 ## Same Dice, different hole lifetimes
 

@@ -4,9 +4,9 @@ CubicalRipser computes persistent homology of scalar arrays in one to four
 spatial dimensions, with coefficients in F₂ or F_p. This manual describes the Python
 package, command-line programs, C interface, and tools shipped in this repository.
 
-This manual follows the development branch. Check the
-[release notes](release-notes.md) for features that require a source build,
-or read the [manual for PyPI 0.1.0](https://github.com/shizuo-kaji/CubicalRipser/blob/v0.1.0/docs/README.md).
+This manual describes version 0.1.1. The [release notes](release-notes.md) list the
+changes. For another version, open `docs` at its
+[tag](https://github.com/shizuo-kaji/CubicalRipser/tags).
 
 ## Start here
 
@@ -36,9 +36,9 @@ directories are not provided by a normal wheel installation.
 | [Constructions and output semantics](concepts.md) | V/T connectivity, sublevel filtrations, duality, periodic boundaries, creator/destroyer locations |
 | [Representative cycles](cycles.md) | Cycle encoding, selection, plotting, computational cost |
 | [Zigzag persistence](zigzag.md) | Time-varying masks, interval ends, relation to ordinary persistence |
-| [Plotting and vectorization](analysis.md) | Persistence diagrams, GUDHI conversion, persistence images, spatial histograms |
+| [Plotting and vectorization](analysis.md) | Persistence diagrams, features on the image, selection of intervals, GUDHI conversion, vectorizations |
 | [PyTorch and diagram distances](torch.md) | Gradients, losses, Wasserstein distance, limitations |
-| [Benchmarks](benchmarks.md) | Time, peak memory and barcode checks for a 2D image and a 3D CT scan |
+| [Benchmarks](benchmarks.md) | Time and memory: comparison with GUDHI, options, batches, vectorizations, losses |
 | [Related software](related-software.md) | Other cubical persistent homology implementations |
 | [Release notes](release-notes.md) | Changes and compatibility history |
 
@@ -50,14 +50,14 @@ directories are not provided by a normal wheel installation.
 - **Choose pixel connectivity:** compare [V and T constructions](concepts.md#v-and-t-constructions).
 - **Analyze data on a torus, such as periodic simulations:** use [periodic boundaries](concepts.md#periodic-boundaries).
 - **Find a feature in the original image:** inspect [coordinates](concepts.md#creator-and-destroyer-cells), or obtain a [representative cycle](cycles.md).
-- **Process many images:** use [threaded batch computation](python-api.md#parallelism).
+- **Process many images:** use [`compute_ph_batch`](python-api.md#several-arrays).
 - **Load a medical volume or a stack of slices:** see [image loading](io.md#images-and-slice-stacks).
 - **Track features through a video or time-lapse masks:** use [zigzag persistence](zigzag.md).
 - **Train with a topology-based loss:** start with [PyTorch](torch.md).
 
 ## Tutorials and applications
 
-- [Main notebook](../demo/cubicalripser.ipynb), also available in [Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb).
+- [Main notebook](../demo/cubicalripser.ipynb): short examples by theme, each of which runs on its own after the setup cell. Also available in [Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb).
 - [Hands-on TDA tutorial](https://colab.research.google.com/github/shizuo-kaji/TutorialTopologicalDataAnalysis/blob/master/TopologicalDataAnalysisWithPython.ipynb), including a time-series frequency-regression example.
 
 [Project overview, citation, and license](../README.md)

@@ -29,6 +29,7 @@ them short when they are added again and again.
 #include <cstdint>
 #include <vector>
 
+#include "interrupt.h"
 #include "zigzag_runs.h"
 
 struct ConedPair {
@@ -44,4 +45,5 @@ struct ConedPair {
 // a lower max_dim saves the pairs and little of the time.
 std::vector<ConedPair> reduce_coned_filtration(const ZigzagRunTable &table,
                                                int max_dim, bool exhaustive,
-                                               uint32_t modulus);
+                                               uint32_t modulus,
+                                               cubicalripser::Interrupt *interrupt);

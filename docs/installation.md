@@ -23,14 +23,9 @@ below:
 python -m pip install --no-binary cripser cripser
 ```
 
-Python 3.8 is no longer supported. Wheels built for CPython 3.12 use the stable
-ABI and can serve newer compatible CPython versions; Python 3.9–3.11 use
-version-specific wheels.
-
-The [wheel workflow](../.github/workflows/build.yml) targets both x86-64 and
-ARM64 (`aarch64`) on Linux. Each Linux runner installs the wheels it builds
-and checks both constructions with C- and Fortran-ordered arrays. For a
-specific release, check the [files on PyPI](https://pypi.org/project/cripser/#files).
+There are [wheels](https://pypi.org/project/cripser/#files) for Linux and macOS
+(x86-64 and ARM64) and Windows (x86-64). The one for Python 3.12 also serves newer
+versions.
 
 ## Optional dependencies
 
@@ -45,7 +40,7 @@ Install the dependencies for the features you use:
 | Automatic thresholding and rescaling | `scikit-image` |
 | Geodesic transforms | `scikit-fmm` |
 | Differentiable PH | `torch` |
-| Wasserstein distance | `torch POT` (POT is imported as `ot`) |
+| Wasserstein distance and loss | `torch POT` (POT is imported as `ot`) |
 | GUDHI plotting and comparisons | `gudhi` |
 | Test runner | `pytest` |
 
@@ -72,6 +67,11 @@ development without build isolation, install them into the active environment:
 python -m pip install 'setuptools>=77.0.3' wheel 'cmake>=3.26' 'nanobind>=2.0' numpy
 python -m pip install -e . --no-build-isolation
 ```
+
+Repeat the last command after every change of `src/`, `include/` or `CMakeLists.txt`. The
+extension records a digest of its sources, and in a source checkout
+`import cripser` raises `ImportError` if they have changed since the build.
+The tests build a missing or outdated extension themselves.
 
 ## Build the command-line programs
 

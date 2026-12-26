@@ -8,6 +8,7 @@ import pytest
 
 import cripser
 from cripser import datasets
+from helpers import FILTRATIONS
 
 
 def _betti_of_binary(mask, filtration):
@@ -18,35 +19,24 @@ def _betti_of_binary(mask, filtration):
     return [int(np.sum(born & (ph[:, 0] == k))) for k in range(arr.ndim)]
 
 
-@pytest.mark.parametrize("shape", [7, (7,), (6, 5), (5, 4, 3), (4, 3, 3, 2)])
-@pytest.mark.parametrize(
-    "make",
-    [
-        datasets.uniform_noise,
-        lambda s, seed: datasets.uniform_noise(s, levels=3, seed=seed),
-        datasets.gaussian_random_field,
-        lambda s, seed: datasets.gaussian_random_field(s, sigma=0, seed=seed),
-        lambda s, seed: datasets.sphere(s),
-        datasets.distance_to_points,
-    ],
-)
-def test_shape_dtype_layout(make, shape):
-    arr = make(shape, seed=1)
-    expected = (shape,) if isinstance(shape, int) else shape
-    assert arr.shape == expected
-    assert arr.dtype == np.float64
-    assert arr.flags.c_contiguous
+def test_shape_dtype_and_layout():
+    for make in (
+        datasets.uniform_noise, lambda s, seed: datasets.uniform_noise(s, levels=3, seed=seed),
+        datasets.gaussian_random_field, lambda s, seed: datasets.gaussian_random_field(s, sigma=0, seed=seed),
+        lambda s, seed: datasets.sphere(s), datasets.distance_to_points,
+    ):
+        for shape in (7, (7,), (6, 5), (5, 4, 3), (4, 3, 3, 2)):
+            arr = make(shape, seed=1)
+            assert arr.shape == ((shape,) if isinstance(shape, int) else shape)
+            assert arr.dtype == np.float64 and arr.flags.c_contiguous
 
 
-@pytest.mark.parametrize(
-    "make",
-    [datasets.uniform_noise, datasets.gaussian_random_field, datasets.distance_to_points],
-)
-def test_seed_reproducible(make):
-    a = make((9, 8), seed=3)
-    assert np.array_equal(a, make((9, 8), seed=3))
-    assert not np.array_equal(a, make((9, 8), seed=4))
-    assert np.array_equal(a, make((9, 8), seed=np.random.default_rng(3)))
+def test_seed_reproducible():
+    for make in (datasets.uniform_noise, datasets.gaussian_random_field, datasets.distance_to_points):
+        a = make((9, 8), seed=3)
+        assert np.array_equal(a, make((9, 8), seed=3))
+        assert not np.array_equal(a, make((9, 8), seed=4))
+        assert np.array_equal(a, make((9, 8), seed=np.random.default_rng(3)))
 
 
 def test_uniform_noise_levels():
@@ -71,24 +61,23 @@ def test_gaussian_random_field_smoothness():
     assert abs(neighbour_corr(white)) < 0.1
 
 
-@pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("ndim,n", [(2, 9), (3, 9), (4, 9)])
-def test_sphere(filtration, ndim, n):
-    arr = datasets.sphere((n,) * ndim)
-    betti = [0] * ndim
-    betti[0] = betti[-1] = 1
-    assert _betti_of_binary(arr <= 0.85, filtration) == betti
-    # The shell's cavity is born with the shell and filled at 1.
-    shell = cripser.compute_ph(np.where(arr <= 0.85, 0.0, 1.0), filtration=filtration,
-                               maxdim=ndim - 1)
-    np.testing.assert_array_equal(shell[shell[:, 0] == ndim - 1, 1:3], [[0.0, 1.0]])
+@pytest.mark.parametrize("filtration", FILTRATIONS)
+def test_sphere(filtration):
+    n = 9
+    for ndim in (2, 3, 4):
+        arr = datasets.sphere((n,) * ndim)
+        betti = [0] * ndim
+        betti[0] = betti[-1] = 1
+        assert _betti_of_binary(arr <= 0.85, filtration) == betti
+        # The shell's cavity is born with the shell and filled at 1.
+        shell = cripser.compute_ph(np.where(arr <= 0.85, 0.0, 1.0), filtration=filtration, maxdim=ndim - 1)
+        np.testing.assert_array_equal(shell[shell[:, 0] == ndim - 1, 1:3], [[0.0, 1.0]])
 
-    ph = cripser.compute_ph(arr, filtration=filtration, maxdim=ndim - 1)
-    top = ph[ph[:, 0] == ndim - 1]
-    assert len(top) == 1
-    radius = (n - 1) / 2
-    assert top[0, 1] < 1.0
-    assert top[0, 2] == radius  # the center voxel lies on the grid
+        ph = cripser.compute_ph(arr, filtration=filtration, maxdim=ndim - 1)
+        top = ph[ph[:, 0] == ndim - 1]
+        assert len(top) == 1
+        assert top[0, 1] < 1.0
+        assert top[0, 2] == (n - 1) / 2  # the center voxel lies on the grid
 
 
 def test_sphere_center_and_radius():
@@ -98,33 +87,23 @@ def test_sphere_center_and_radius():
     assert arr[1, 5] == 0.0
 
 
-@pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("shape", [(16, 16, 8), (32, 32, 16)])
-def test_torus(filtration, shape):
-    arr = datasets.torus(shape)
-    assert _betti_of_binary(arr <= 0.85, filtration) == [1, 2, 1]
-
-
-def test_torus_requires_3d():
+@pytest.mark.parametrize("filtration", FILTRATIONS)
+def test_torus(filtration):
+    for shape in [(16, 16, 8), (32, 32, 16)]:
+        assert _betti_of_binary(datasets.torus(shape) <= 0.85, filtration) == [1, 2, 1]
     with pytest.raises(ValueError):
         datasets.torus((16, 16))
 
 
-@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("filtration", FILTRATIONS)
 def test_distance_to_points(filtration):
     points = np.array([[2, 2], [2, 10], [10, 6]])
     arr = datasets.distance_to_points((13, 13), points)
     assert arr[2, 2] == 0.0 and arr[2, 5] == 3.0
-    ph = cripser.compute_ph(arr, filtration=filtration, maxdim=1)
-    h0 = ph[ph[:, 0] == 0]
-    assert len(h0) == 3
-    assert np.all(h0[:, 1] == 0.0)
-
-
-def test_distance_to_points_random():
+    ph = cripser.compute_ph(arr, filtration=filtration, maxdim=0)
+    assert ph[:, 1].tolist() == [0.0] * 3
     arr = datasets.distance_to_points((20, 30), 5, seed=0)
-    ph = cripser.compute_ph(arr, maxdim=0)
-    assert len(ph) == 5
+    assert len(cripser.compute_ph(arr, maxdim=0)) == 5
     with pytest.raises(ValueError):
         datasets.distance_to_points((20, 30), np.zeros((3, 3)))
 
@@ -189,17 +168,15 @@ def _write_nifti_gz(path, arr, code, slope=1.0, inter=0.0):
         f.write(bytes(header) + arr.tobytes(order="F"))
 
 
-@pytest.mark.parametrize("slope,inter", [(1.0, 0.0), (0.0, 0.0), (2.0, -1.0)])
-def test_fetch_nifti(tmp_path, monkeypatch, slope, inter):
+def test_fetch_nifti(tmp_path, monkeypatch):
     arr = (np.arange(2 * 3 * 4 * 5, dtype=np.int16) - 50).reshape(2, 3, 4, 5)  # [x, y, z, t]
-    source = tmp_path / "bold.nii.gz"
-    _write_nifti_gz(source, arr, 4, slope, inter)
-    _register(monkeypatch, source, arr.shape, None)
-
-    out = datasets.fetch("test_volume", data_home=tmp_path / "cache")
-    expected = arr * slope + inter if slope != 0 else arr
-    assert out.dtype == np.float64 and out.flags.c_contiguous
-    assert np.array_equal(out, expected)
+    for slope, inter in [(1.0, 0.0), (0.0, 0.0), (2.0, -1.0)]:
+        source = tmp_path / f"bold{slope}.nii.gz"
+        _write_nifti_gz(source, arr, 4, slope, inter)
+        _register(monkeypatch, source, arr.shape, None)
+        out = datasets.fetch("test_volume", data_home=tmp_path / "cache")
+        assert out.dtype == np.float64 and out.flags.c_contiguous
+        assert np.array_equal(out, arr * slope + inter if slope != 0 else arr)
 
 
 def test_fetch_unknown_name():
@@ -222,8 +199,7 @@ def test_volume_registry():
     not os.environ.get("CRIPSER_TEST_DOWNLOADS"),
     reason="set CRIPSER_TEST_DOWNLOADS=1 to download the volumes",
 )
-@pytest.mark.parametrize("name", sorted(datasets.VOLUMES))
-def test_fetch_downloads(name):
-    arr = datasets.fetch(name)
-    assert arr.shape == datasets.VOLUMES[name].shape
-    assert arr.dtype == np.float64
+def test_fetch_downloads():
+    for name, volume in sorted(datasets.VOLUMES.items()):
+        arr = datasets.fetch(name)
+        assert arr.shape == volume.shape and arr.dtype == np.float64, name

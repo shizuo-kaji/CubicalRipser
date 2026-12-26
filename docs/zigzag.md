@@ -103,7 +103,7 @@ persistence. As in ordinary persistence, these locations localize a class but
 do not describe it completely.
 
 Rows are sorted by dimension, birth, and death. The existing helpers accept the
-table, for example `cripser.to_gudhi_diagrams(zz)` and `cripser.plot_diagrams(zz)`.
+table, for example `cripser.to_gudhi_diagrams(zz)` and `cripser.plot_barcode(zz)`.
 
 ## Relation to ordinary persistence
 
@@ -136,9 +136,7 @@ where the result can depend on p. For one or two spatial axes, and for
 `maxdim=0`, the computation is that over F₂. With three spatial axes, two of
 the three reductions carry coefficients: both give intervals of H₁, and one of
 them part of H₂ as well. The third, which gives the rest of H₂, is that over
-F₂. With three spatial axes and one thread, F₃ took 0.74 s against 0.72 s over
-F₂ on 16 smooth frames of 64³, and 3.1 s against 2.6 s (162 MiB against
-155 MiB) on 12 noisy frames of 40³; p = 2³¹ − 1 took the same as p = 3.
+F₂. The [difference in time](benchmarks.md#zigzag-persistence) is small.
 
 ## Method and cost
 

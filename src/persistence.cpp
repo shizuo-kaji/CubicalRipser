@@ -14,6 +14,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "cube.h"
 #include "dense_cubical_grids.h"
 #include "joint_pairs.h"
+#include "parallel.h"
 #include "ph_2d.h"
 #include "union_find.h"
 
@@ -70,15 +72,17 @@ bool wants_critical_cells(const Config &config) {
 
 // The computation that lists only the cells in no apparent pair (the
 // default).  False, with nothing appended to `pairs`, when it is not
-// requested or leaves the input to the reduction of every cell.
+// requested or leaves the input to the reduction of every cell.  `windings`
+// is that of CriticalPairs::dimension0.
 bool critical_cells(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs,
-                    const Config &config, StageTimer &timer) {
+                    const Config &config, StageTimer &timer,
+                    std::vector<Cube> *windings = nullptr) {
   if (!wants_critical_cells(config) || !CriticalPairs::supports(dcg))
     return false;
   static const char *const stage[] = {"", "Dimension 1", "Dimension 2",
                                       "Dimension 3", "Dimension 4"};
   CriticalPairs cp(dcg, pairs);
-  if (!cp.dimension0())
+  if (!cp.dimension0(windings))
     return false;
   timer.report("Dimension 0");
   for (uint8_t d = 1; d <= config.maxdim; ++d) {
@@ -166,7 +170,8 @@ std::vector<Cube> winding_rank_jumps(const DenseCubicalGrids &grid,
 // classes born below it and ends the others' lives there.
 template <typename Input>
 Persistence top_dimension(const DenseCubicalGrids &dcg, const Input *values,
-                          bool fortran_order, const Config &config) {
+                          bool fortran_order, const Config &config,
+                          StageTimer &timer) {
   Config dual = config;
   dual.tconstruction = !config.tconstruction;
   dual.embedded = !config.embedded;
@@ -183,7 +188,17 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const Input *values,
   Persistence result{{}, InputCoordinates(grid)};
   std::vector<WritePairs> &pairs = result.pairs; // H_0, then mapped in place
   std::vector<Cube> torus_classes;
-  {
+  // H_0 of the dual, from its critical cells where the default computation
+  // uses them (3D and 4D), with the same output.  In small input and noise,
+  // fewer than four threads sort every edge sooner than they find the
+  // apparent pairs.
+  const size_t voxels = static_cast<size_t>(grid.ax) * grid.ay * grid.az * grid.aw;
+  const bool in_parallel =
+      cubicalripser::worker_count(config.num_threads, voxels, size_t{1} << 15) >= 4;
+  const uint32_t length[4] = {grid.ax, grid.ay, grid.az, grid.aw};
+  const bool winds = open_axes == 0 && *std::min_element(length, length + grid.dim) > 2;
+  if (!(in_parallel && (open_axes != 0 || winds) &&
+        critical_cells(grid, pairs, dual, timer, winds ? &torus_classes : nullptr))) {
     std::vector<Cube> ctr;
     JointPairs jp(&grid, pairs);
     jp.enum_edges(ctr);
@@ -234,6 +249,7 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const Input *values,
 template <typename Input>
 bool enters_at_or_below_minus_dbl_max(const DenseCubicalGrids &dcg,
                                       const Input *values, bool embedded) {
+  if constexpr (std::is_integral_v<Input>) return false;
   const size_t n =
       static_cast<size_t>(dcg.img_x) * dcg.img_y * dcg.img_z * dcg.img_w;
   constexpr size_t block = 4096;
@@ -274,7 +290,7 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
         std::all_of(shape, shape + dcg.dim, [](uint32_t n) { return n > 1; }) &&
         torus_over_f2 &&
         !enters_at_or_below_minus_dbl_max(dcg, values, config.embedded)) {
-      Persistence result = top_dimension(dcg, values, fortran_order, config);
+      Persistence result = top_dimension(dcg, values, fortran_order, config, timer);
       timer.report("Top dimension");
       return result;
     }
@@ -329,6 +345,10 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
 
 template Persistence compute_persistence(DenseCubicalGrids &, const double *, bool, Config &);
 template Persistence compute_persistence(DenseCubicalGrids &, const float *, bool, Config &);
+template Persistence compute_persistence(DenseCubicalGrids &, const uint8_t *, bool, Config &);
+template Persistence compute_persistence(DenseCubicalGrids &, const int16_t *, bool, Config &);
+template Persistence compute_persistence(DenseCubicalGrids &, const uint16_t *, bool, Config &);
+template Persistence compute_persistence(DenseCubicalGrids &, const int32_t *, bool, Config &);
 
 double checked_threshold(double threshold) {
   if (std::isnan(threshold)) {

@@ -95,13 +95,28 @@ def apply_transform(
     threshold_upper_limit: float | None = None,
     origin: Sequence[int] | None = None,
     origin_mask: np.ndarray | None = None,
+    background: float | None = None,
 ) -> np.ndarray:
-    """Apply one transformation used in the legacy demo pipeline."""
+    """Transform an image before its persistent homology is computed.
+
+    The foreground of the binarized image (see `binarize`) gets its distance to the
+    background, or its height along the first axis (`"downward"`, or the negative with
+    `"upward"`), or its distance from `origin` (`"radial"`), or that within the
+    foreground (`"geodesic"`).
+
+    `background` is the value outside the foreground for the height, radial and geodesic
+    transforms. By default it is the largest value of the transform (0 for
+    `"radial_inv"`), so a loop that only closes at the last foreground pixel is lost:
+    the hole enters at the same value. `background=np.inf` keeps the background out of
+    the sublevel sets, and every loop.
+    """
     data = np.asarray(arr)
     if transform is None:
         return data
     if transform not in SUPPORTED_TRANSFORMS:
         raise ValueError(f"Unsupported transform '{transform}'.")
+    if background is not None and (transform == "binarisation" or "distance" in transform):
+        raise ValueError(f"`background` does not apply to the transform '{transform}'.")
 
     bw = binarize(
         data,
@@ -124,8 +139,8 @@ def apply_transform(
         h = _height_axis(bw.shape)
         if transform == "upward":
             h = -h
-        out = (bw * h).astype(np.int32)
-        out[null_idx] = np.max(out)
+        out = (bw * h).astype(np.int32 if background is None else np.float64)
+        out[null_idx] = np.max(out) if background is None else background
         return out
 
     if "radial" in transform:
@@ -139,8 +154,10 @@ def apply_transform(
         out = bw * radial
         if transform.endswith("_inv"):
             out *= -1
-        else:
+        elif background is None:
             out[null_idx] = np.max(radial)
+        if background is not None:
+            out[null_idx] = background
         return out
 
     # geodesic / geodesic_inv
@@ -159,7 +176,7 @@ def apply_transform(
     if transform.endswith("_inv"):
         dist *= -1
     if np.ma.isMaskedArray(dist):
-        return dist.filled(fill_value=dist.max())
+        return dist.filled(fill_value=dist.max() if background is None else background)
     return dist
 
 
@@ -175,6 +192,7 @@ def preprocess_image(
     threshold_upper_limit: float | None = None,
     origin: Sequence[int] | None = None,
     origin_mask: np.ndarray | None = None,
+    background: float | None = None,
     shift_value: float = 0.0,
     dtype: str | np.dtype[Any] | None = None,
 ) -> np.ndarray:
@@ -204,6 +222,7 @@ def preprocess_image(
             threshold_upper_limit=threshold_upper_limit,
             origin=origin,
             origin_mask=origin_mask,
+            background=background,
         )
 
     if shift_value:

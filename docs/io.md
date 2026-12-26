@@ -56,8 +56,12 @@ Format references: [Perseus](http://people.maths.ox.ac.uk/nanda/perseus/) and
 ## Images and slice stacks
 
 `load_image` reads `.npy`, `.npz`, `.csv`, Perseus `.txt`, DIPHA `.complex`,
-DICOM `.dcm`, NRRD `.nrrd`, and ordinary images. Ordinary images are converted
-to grayscale. Install [format-specific dependencies](installation.md#optional-dependencies).
+DICOM `.dcm`, NRRD `.nrrd`, and ordinary images. Grayscale images of 16-bit
+integers, 32-bit integers or floats keep their values and type; other images
+are converted to 8-bit grayscale. The pages of a multi-page TIFF are stacked
+along axis 0; if they differ in size or pixel type, the first is read, with a
+warning. Of an animated GIF, the first frame is read. Install
+[format-specific dependencies](installation.md#optional-dependencies).
 
 ```python
 import cripser
@@ -97,15 +101,28 @@ volume = cripser.load_series(
 ph = cripser.compute_ph(volume, maxdim=2)
 ```
 
-`load_series` stacks along axis 0. `sort=True` sorts by filename;
-`numeric_sort=True` uses numeric filename ordering. These options do not infer
-anatomical order from DICOM metadata: ensure that filenames or an explicitly
-ordered file list match the intended slice order. The default `squeeze=True`
-removes singleton axes; disable it when preserving dimensionality matters.
+`load_series` stacks along axis 0. The files of a directory or a glob pattern
+are ordered by the numbers in their names, compared one by one: `x1_2`,
+`x1_10`, `x2_1`. A list keeps its order, unless `numeric_sort=True` orders it
+by the numbers in its file names. `sort=True` instead sorts by file name,
+character by character (`x1_10` before `x1_2`). Both ignore the names of the
+folders, so they mix the files of a pattern such as `scan*/*.png`; without
+them, such files come folder by folder. None of these infers anatomical order from DICOM
+metadata: ensure that filenames or an explicitly ordered file list match the
+intended slice order. The default `squeeze=True` removes singleton axes;
+disable it when preserving dimensionality matters.
 
 `load_image(..., return_metadata=True)` returns `(array, metadata)`;
 `load_series` can similarly return per-file metadata. `save_image` dispatches
 by output extension; specialized helpers are available for Perseus and DIPHA.
+`cripser.detect_format(path)` tells the format that an extension stands for.
+
+Image files hold 8-bit pixels: `save_image` clips values to [0, 255], drops
+their fractions, and warns if this changes any. Scale the array first, use
+`.npy`, or convert it to `uint16`, which `.png` and `.tif` store with 16 bits.
+Boolean arrays are written as 0 and 255. `.raw` output holds 16-bit
+little-endian integers without the shape; values outside [0, 65535] raise
+`ValueError`. Read it with `np.fromfile(path, dtype="<u2").reshape(shape)`.
 
 ## Preprocessing
 
@@ -124,6 +141,12 @@ field = cripser.preprocess_image(
 )
 ph = cripser.compute_ph(field, maxdim=1)
 ```
+
+The height (`"upward"`, `"downward"`), radial and geodesic transforms give the pixels
+outside the foreground the largest value of the transform. The holes then enter
+together with the last foreground pixel, and a loop that only closes there is lost,
+such as the hole of a ring with `"downward"`. `background=np.inf` keeps the outside
+out of the filtration, and every loop.
 
 Preprocessing changes the filtration whose topology you measure. The pipeline
 applies transpose, slice range, rescaling, tiling, transform, value shift, and

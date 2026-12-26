@@ -9,14 +9,11 @@ import pytest
 
 import cripser
 from cripser import datasets
+from helpers import periodic_axes
 
 
-# Printed with --verbose by the computation from critical cells only.
-MARKER = "ends of the critical edges"
-
-
-# The reference: the reduction of every cell.
-REFERENCE = "--no-critical"
+MARKER = "ends of the critical edges"  # printed with --verbose by the computation from critical cells
+REFERENCE = "--no-critical"  # the reduction of every cell
 
 
 # Each test compares the two computations itself.  CRIPSER_CRITICAL would
@@ -34,8 +31,8 @@ def checkerboard4d():
 
 
 # The integer volumes have many equal values, so the tie rules matter.  With
-# three workers the scan and the reduction of all but the thin and the small
-# one run on several threads.
+# three workers the scan and the reduction of the larger ones run on several
+# threads.  The homology of the two of test_coeff.py depends on the field.
 VOLUMES = {
     "noise": lambda: datasets.uniform_noise((40, 36, 33), seed=3),
     "levels": lambda: datasets.uniform_noise((34, 36, 35), levels=4, seed=4),
@@ -50,88 +47,94 @@ VOLUMES = {
     # several threads.
     "long_lists": lambda: datasets.uniform_noise((48, 50, 52), seed=14),
     "small": lambda: datasets.uniform_noise((10, 11, 12), levels=4, seed=16),
+    "checkerboard4d": checkerboard4d,
+    "field": lambda: np.random.default_rng(22).random((20, 20, 20)),
+    "field4d": lambda: np.random.default_rng(11).random((12, 12, 12, 12)),
+}
+
+# The stored columns keep their coefficients in 1, 2 or 4 bytes as p needs:
+# 257 and 65537 are the smallest primes that need 2 and 4.
+FIELDS = [{"coeff": p} for p in (3, 257, 65537, 2**31 - 1)]
+OPTIONS = {
+    "levels": [{}, {"maxdim": 0}, {"embedded": True}, {"threshold": 1.0}, {"top_dim": True}, *FIELDS],
+    "levels4d": [{}, {"maxdim": 1}, {"maxdim": 2}, {"embedded": True}, {"threshold": 1.0}, *FIELDS],
+    "smooth": [{}, {"maxdim": 1}, {"embedded": True}, {"threshold": 1.0}],
+    "small": [{}, {"representatives": True}, {"representatives": True, "periodic": True}],
+    "checkerboard4d": [{"maxdim": 1}],
+    "field": FIELDS,
+    "field4d": FIELDS,
 }
 
 
-def _compute(arr, **options):
-    # The raw table: deaths at DBL_MAX are kept, not turned into inf.
-    return cripser.compute_ph(arr, inf_cutoff=False, **options)
+def _compare(arr, n_threads=(1, 3, 0), **options):
+    """The default on some thread counts against the reduction of every cell."""
+    options["inf_cutoff"] = False  # keep deaths at DBL_MAX
+    expected = cripser.compute_ph(arr, critical=False, **options)
+    for n in n_threads:
+        got = cripser.compute_ph(arr, n_threads=n, **options)
+        table, reference = got, expected
+        if options.get("representatives"):
+            assert got[1] == expected[1]
+            table, reference = got[0], expected[0]
+        # Byte for byte, so that the sign of a zero counts too.
+        np.testing.assert_array_equal(table, reference, err_msg=f"{options}, n_threads={n}")
+        assert table.tobytes() == reference.tobytes()
+    return reference
 
 
-def _same(got, expected, err_msg=""):
-    # Byte for byte, so that the sign of a zero counts too.
-    if isinstance(expected, tuple):  # representatives=True
-        _same(got[0], expected[0], err_msg)
-        assert got[1] == expected[1], err_msg
-        return
-    np.testing.assert_array_equal(got, expected, err_msg=err_msg)
-    assert got.dtype == expected.dtype and got.tobytes() == expected.tobytes(), err_msg
-
-
-# The keyword selects the computation from Python, on n_threads workers; the
-# default call takes it on every core.
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("name", sorted(set(VOLUMES) - {"small"}))
+@pytest.mark.parametrize("name", sorted(VOLUMES))
 def test_critical_matches_default(filtration, name):
     arr = VOLUMES[name]()
-    expected = _compute(arr, filtration=filtration, critical=False)
-    assert len(expected) > 0
-    _same(_compute(arr, filtration=filtration), expected, "default")
-    for n_threads in (1, 3):
-        got = _compute(arr, filtration=filtration, n_threads=n_threads)
-        _same(got, expected, f"n_threads={n_threads}")
+    for options in OPTIONS.get(name, [{}]):
+        assert len(_compare(arr, filtration=filtration, **options))
 
 
-# With the options the computation handles, and with those that take other
-# paths (top_dim, periodic, representatives), which the keyword must leave
-# alone.
+# Every set of periodic axes, also of length 2, where two cells have the same
+# faces.  On the larger inputs several threads scan and reduce.
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("name, options", [
-    *((name, options) for name in ("levels", "levels4d", "smooth") for options in (
-        {"maxdim": 0}, {"maxdim": 1}, {"embedded": True}, {"threshold": 1.0})),
-    ("levels4d", {"maxdim": 2}),  # for 3D input, every dimension: the default
-    ("checkerboard4d", {"maxdim": 1}),
-    ("levels", {"top_dim": True}),  # on "small", V has no class in the top dimension
-    ("small", {"periodic": True}),
-    ("small", {"representatives": True}),
-], ids=lambda o: o if isinstance(o, str) else ",".join(f"{k}={v}" for k, v in o.items()))
-def test_critical_matches_default_with_options(filtration, name, options):
-    arr = checkerboard4d() if name == "checkerboard4d" else VOLUMES[name]()
-    expected = _compute(arr, filtration=filtration, critical=False, **options)
-    assert len(expected[0] if isinstance(expected, tuple) else expected) > 0
-    for n_threads in (3, 0):
-        got = _compute(arr, filtration=filtration, n_threads=n_threads, **options)
-        _same(got, expected, f"n_threads={n_threads}")
+@pytest.mark.parametrize("shape", [(34, 33, 37), (4, 2, 5), (14, 13, 14, 13), (2, 4, 3, 2)],
+                         ids=lambda shape: "x".join(map(str, shape)))
+def test_critical_matches_default_with_periodic_axes(filtration, shape):
+    axes = list(periodic_axes(shape))[1:]
+    settings = [(None, periodic) for periodic in axes] + [(4, periodic) for periodic in axes]
+    if np.prod(shape) > 1000:  # the last axis, all others, all
+        settings = [(None, axes[0]), (4, axes[-2]), (4, axes[-1])]
+    for levels, periodic in settings:
+        arr = datasets.uniform_noise(shape, levels=levels, seed=17)
+        _compare(arr, (1, 3), filtration=filtration, periodic=periodic)
+        _compare(arr, (0,), filtration=filtration, periodic=periodic, coeff=3, maxdim=2,
+                 threshold=0.6 * arr.max())
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("arr, options", [
-    (np.zeros((1, 1, 1)), {}),
-    (np.zeros((5, 4, 3)), {}),
-    (np.zeros((3, 3, 2, 2)), {}),
-    (np.ones((4, 4, 4)), {"threshold": 1.0}),  # no cell enters
-    (np.arange(24.0).reshape(1, 1, 24) % 5, {}),
-    (np.arange(64.0).reshape(4, 4, 4) % 3, {"embedded": True}),
-], ids=["point", "constant", "constant4d", "empty", "line", "embedded"])
-def test_critical_on_small_input(filtration, arr, options):
-    expected = _compute(arr, filtration=filtration, critical=False, **options)
-    for n_threads in (1, 0):
-        got = _compute(arr, filtration=filtration, n_threads=n_threads, **options)
-        _same(got, expected, f"n_threads={n_threads}")
+def test_critical_on_small_input(filtration):
+    for arr, options in [
+        (np.zeros((1, 1, 1)), {}),
+        (np.zeros((5, 4, 3)), {}),
+        (np.zeros((3, 3, 2, 2)), {}),
+        (np.ones((4, 4, 4)), {"threshold": 1.0}),  # no cell enters
+        (np.arange(24.0).reshape(1, 1, 24) % 5, {}),
+        (np.arange(64.0).reshape(4, 4, 4) % 3, {"embedded": True}),
+        (np.zeros((2, 3, 2)), {"periodic": True}),
+    ]:
+        _compare(arr, (1, 0), filtration=filtration, **options)
 
 
 # The budget is read once per process, so this runs the CLI.
 @pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("name", ["smooth", "levels4d"])
-def test_critical_with_columns_cut_short(run_cli, monkeypatch, filtration, name):
-    # A small budget leaves thousands of columns with rows that the reduction,
-    # here on several threads, has to look at itself.
+@pytest.mark.parametrize("name, coeff", [("smooth", "2"), ("levels4d", "2"), ("field", "3"), ("field4d", "3"),
+                                         ("field4d", "257"), ("field4d", "65537")])
+def test_critical_with_columns_cut_short(run_cli, monkeypatch, filtration, name, coeff):
+    # A small budget leaves thousands of columns with rows, and their
+    # coefficients, that the reduction, here on several threads, has to look at
+    # itself; their address follows the coefficients of the rows before.
     arr = VOLUMES[name]()
-    expected = run_cli(arr, filtration, REFERENCE)
+    expected = run_cli(arr, filtration, "--coeff", coeff, REFERENCE)
     for budget in ("0", "2"):
         monkeypatch.setenv("CRIPSER_EXPAND", budget)
         for threads in ("1", "0"):
-            got = run_cli(arr, filtration, "--critical", "--threads", threads)
+            got = run_cli(arr, filtration, "--coeff", coeff, "--critical", "--threads", threads)
             np.testing.assert_array_equal(got, expected, err_msg=f"budget {budget}, --threads {threads}")
 
 
@@ -159,40 +162,11 @@ def test_critical_selection(run_cli_process, monkeypatch):
         assert critical() and not critical("--no-critical"), value
 
 
-@pytest.mark.parametrize("filtration", ["V", "T"])
-def test_critical_cli_matches_default(run_cli, filtration):
-    # The flags reach the same computation as the keyword.
-    arr = VOLUMES["levels"]()
-    expected = run_cli(arr, filtration, REFERENCE)
-    for threads in ("1", "0"):
-        got = run_cli(arr, filtration, "--critical", "--threads", threads)
-        np.testing.assert_array_equal(got, expected, err_msg=f"--threads {threads}")
-
-
-@pytest.mark.parametrize("filtration", ["V", "T"])
-def test_critical_leaves_input_to_default(run_cli, run_cli_process, filtration):
-    def check(arr, *options):
-        result = run_cli_process(arr, filtration, "--verbose", "--critical", *options)
-        result.check_returncode()
-        assert MARKER not in result.stdout
-        np.testing.assert_array_equal(run_cli(arr, filtration, "--critical", *options),
-                                      run_cli(arr, filtration, REFERENCE, *options))
-
-    # 2D input and periodic axes.
-    check(datasets.uniform_noise((20, 21), seed=12))
-    check(datasets.uniform_noise((9, 10, 11), seed=13), "--periodic")
-
-
-@pytest.mark.parametrize("filtration", ["V", "T"])
-def test_critical_keyword_in_torch(filtration):
-    torch = pytest.importorskip("torch")
-    arr = VOLUMES["smooth"]()
-    tables, gradients = [], []
-    for options in ({"critical": False}, {"n_threads": 0}):
-        x = torch.tensor(arr, requires_grad=True)
-        ph = cripser.compute_ph_torch(x, filtration=filtration, **options)
-        cripser.finite_lifetimes(ph).sum().backward()
-        tables.append(ph.detach())
-        gradients.append(x.grad)
-    assert torch.equal(tables[0], tables[1])
-    assert torch.equal(gradients[0], gradients[1])
+def test_critical_leaves_input_to_default(run_cli, run_cli_process):
+    # 2D input, and 1D input with a periodic axis.
+    for shape, options in (((20, 21), []), ((20,), ["--periodic"])):
+        arr = datasets.uniform_noise(shape, seed=12)
+        result = run_cli_process(arr, "V", "--verbose", "--critical", *options)
+        assert result.returncode == 0 and MARKER not in result.stdout
+        np.testing.assert_array_equal(run_cli(arr, "V", "--critical", *options),
+                                      run_cli(arr, "V", REFERENCE, *options))

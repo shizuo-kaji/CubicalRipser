@@ -37,7 +37,8 @@ void anchor_voxel(const ZigzagRunTable &table, const ZigzagMasks &masks,
 std::vector<ZigzagInterval> compute_zigzag(const ZigzagMasks &masks,
                                            bool tconstruction,
                                            bool union_connect, int maxdim,
-                                           bool exhaustive, uint32_t modulus) {
+                                           bool exhaustive, uint32_t modulus,
+                                           cubicalripser::Interrupt *interrupt) {
   const int top_dim = std::min<int>(maxdim, masks.spatial_dim - 1);
   if (top_dim < 0)
     return {};
@@ -48,7 +49,7 @@ std::vector<ZigzagInterval> compute_zigzag(const ZigzagMasks &masks,
   // p + 1.  The intervals of dimension 0 are the same over every field, so
   // alone they are computed over F_2.
   const std::vector<ConedPair> pairs = reduce_coned_filtration(
-      table, top_dim + 1, exhaustive, top_dim == 0 ? 2U : modulus);
+      table, top_dim + 1, exhaustive, top_dim == 0 ? 2U : modulus, interrupt);
 
   const uint32_t n = static_cast<uint32_t>(table.runs.size());
   auto run_of = [&](uint32_t rank) {

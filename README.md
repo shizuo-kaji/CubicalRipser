@@ -61,6 +61,10 @@ Here `"T"` treats pixels as squares. The default `"V"` treats them as
 vertices. Coordinates follow NumPy axis order, starting at zero.
 The table also contains a connected component with `death=np.inf`.
 See the [Python API](docs/python-api.md) and [output semantics](docs/concepts.md).
+
+[`cripser.plot_features(image, ph)`](docs/analysis.md#features-on-the-image) marks the
+longest intervals on the image, and [`compute_ph_batch`](docs/python-api.md#several-arrays)
+computes several arrays at once.
 [Move the threshold](https://shizuo-kaji.github.io/CubicalRipser/) to see the loop appear and disappear,
 or [explore the loops in a 3D CT scan](https://shizuo-kaji.github.io/CubicalRipser/#bonsai).
 
@@ -87,21 +91,11 @@ printf '0,1\n1,0\n' > diagonal.csv
 In V, two components appear at 0 and merge at 1. In T, the two squares
 already share a corner at 0. Only `v.csv` contains the interval `0,0,1`.
 
-### Native builds and PyTorch
+### PyTorch
 
-The development version adds a [C API](docs/c-api.md) for contiguous
-float32 and float64 arrays and a [PyTorch loss](docs/torch.md#topological-loss-for-segmentation)
-for segmentation. Build both programs and the shared library without Python
-from a source checkout with
-
-```bash
-cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF -DBUILD_C_API=ON
-cmake --build build-native --config Release --parallel
-```
-
-For training, install the [Python package from source](docs/installation.md)
-and PyTorch. This example encourages one foreground component with no holes
-in each image.
+With PyTorch installed, gradients flow from the intervals back to the pixels. This
+[segmentation loss](docs/torch.md#topological-loss-for-segmentation) encourages one
+foreground component with no holes in each image.
 
 ```python
 import torch
@@ -112,16 +106,26 @@ loss = TopologicalLoss(target_betti=(1, 0))(logits.sigmoid())
 loss.backward()
 ```
 
-Use `reduction="none"` for a loss per image and channel. To get one diagram
-per input, use [`compute_ph_batch`](docs/torch.md#independent-batches).
-For larger batches, see [choosing the number of workers](docs/torch.md#choosing-the-number-of-workers).
+If the numbers differ between images, pass the true masks:
+[`TopologicalLoss()(p, masks)`](docs/torch.md#a-target-for-each-image).
+[Other losses](docs/torch.md) take images with any values.
+
+### C API
+
+The [C API](docs/c-api.md) takes contiguous float32 and float64 arrays. Build the shared
+library and both programs, without Python, from a source checkout.
+
+```bash
+cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF -DBUILD_C_API=ON
+cmake --build build-native --config Release --parallel
+```
 
 ## Performance
 
-On the 128³ bonsai CT volume, CubicalRipser 0.1.0 computed the H₀–H₂
-diagrams in **179 ms (V)** and **142 ms (T)** on an 8-core Apple M2.
-Both barcodes matched GUDHI 3.13.0 for the corresponding construction.
-[Timings, peak memory and reproduction steps](docs/benchmarks.md)
+CubicalRipser computed H₀, H₁ and H₂ of a 128³ CT volume in **85 ms (V)** and
+**65 ms (T)** on every core, and in 0.3 seconds on one thread. GUDHI took 12 seconds on
+the same machine and gave the same intervals.
+[Time and memory of more inputs and options](docs/benchmarks.md)
 
 ## Applications
 
@@ -142,7 +146,7 @@ CubicalRipser adapts [Ripser](http://ripser.org) by Ulrich Bauer to cubical
 complexes. It provides C++ command-line programs and a Python package, with
 V- and T-constructions, coefficients in F₂ or F_p, creator/destroyer locations,
 periodic boundaries, optional representative cycles, zigzag persistence of
-time-varying binary masks, and PyTorch integration.
+time-varying binary masks, plots, vectorizations, and losses for PyTorch.
 
 | Task | Guide |
 | --- | --- |
@@ -155,7 +159,7 @@ time-varying binary masks, and PyTorch integration.
 | Track features through videos and time-lapse masks | [Zigzag persistence](docs/zigzag.md) |
 | Plot diagrams or create feature arrays | [Plotting and vectorization](docs/analysis.md) |
 | Use topology in differentiable workflows | [PyTorch and distances](docs/torch.md) |
-| Reproduce the 2D and 3D measurements | [Benchmarks](docs/benchmarks.md) |
+| Check time and memory | [Benchmarks](docs/benchmarks.md) |
 | Compare other implementations | [Related software](docs/related-software.md) |
 
 More tutorials and application examples are listed in the

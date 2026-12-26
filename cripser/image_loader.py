@@ -13,6 +13,7 @@ import glob
 import re
 import struct
 from typing import Any, Sequence, Union
+import warnings
 
 import numpy as np
 
@@ -54,9 +55,8 @@ def _require_pydicom():
     return pydicom
 
 
-def _numeric_sort_key(path: Path) -> tuple[int, str]:
-    digits = re.sub(r"\D", "", path.name)
-    return (int(digits) if digits else -1, path.name)
+def _numeric_sort_key(name: str) -> tuple[tuple[int, ...], str]:
+    return tuple(int(number) for number in re.findall(r"[0-9]+", name)), name
 
 
 def _perseus_expected_size(shape: Sequence[int]) -> int:
@@ -228,6 +228,45 @@ def _load_dicom(path: PathLike, *, force_spacing: float | None = None) -> tuple[
     return arr, ds
 
 
+def _read_pixels(img: Any) -> np.ndarray:
+    # Modes with one channel of more than 8 bits keep their values: Pillow
+    # clips them to 0-255 when converting to "L".
+    if img.mode in ("I", "F") or img.mode.startswith("I;16"):
+        arr = np.asarray(img)
+        if img.mode == "I" and img.format == "PNG":  # 16 bits, widened by older versions of Pillow
+            return arr.astype(np.uint16)
+        return arr.astype(arr.dtype.newbyteorder("="), copy=False)
+    return np.asarray(img.convert("L"))
+
+
+def _load_pil_image(path: Path) -> np.ndarray:
+    Image = _require_pil()
+    with Image.open(path) as img:
+        if img.format != "TIFF" or getattr(img, "n_frames", 1) == 1:
+            return _read_pixels(img)
+        pages = []
+        layouts = set()
+        for page in range(img.n_frames):
+            img.seek(page)
+            if img.tag_v2.get(254, 0) & 1:  # NewSubfileType: a reduced copy of another page
+                continue
+            pages.append(page)
+            layouts.add((img.size, img.mode))
+        if len(layouts) != 1:
+            warnings.warn(f"The pages of {path} differ in size or pixel type; only the first is read.",
+                          stacklevel=3)
+            pages = [0]
+        img.seek(pages[0])
+        first = _read_pixels(img)
+        if len(pages) == 1:
+            return first
+        volume = np.empty((len(pages), *first.shape), dtype=first.dtype)
+        for values, page in zip(volume, pages):
+            img.seek(page)
+            values[...] = _read_pixels(img)
+        return volume
+
+
 def load_image(
     path: PathLike,
     *,
@@ -240,6 +279,10 @@ def load_image(
     Supported input formats include:
     `.npy`, `.npz`, `.complex` (DIPHA), `.txt` (PERSEUS), image files,
     `.dcm`, and `.nrrd`.
+
+    Grayscale images of 16-bit integers, 32-bit integers or floats keep their
+    values and type; other images are converted to 8-bit grayscale. The pages
+    of a multi-page TIFF are stacked along axis 0.
     """
     p = Path(path)
     ext = p.suffix.lower()
@@ -262,23 +305,31 @@ def load_image(
     elif ext == ".dcm":
         arr, ds = _load_dicom(p, force_spacing=force_spacing)
         metadata["dicom_dataset"] = ds
+    elif ext == ".raw":
+        raise ValueError(
+            f"{p} holds no shape. Read it with np.fromfile(path, dtype='<u2').reshape(shape)."
+        )
     else:
-        Image = _require_pil()
-        arr = np.asarray(Image.open(p).convert("L"))
+        arr = _load_pil_image(p)
 
     if return_metadata:
         return np.asarray(arr), metadata
     return np.asarray(arr)
 
 
+def _in_numeric_order(files: list[Path]) -> list[Path]:
+    # The file system lists them in no particular order.
+    return sorted(files, key=lambda path: [_numeric_sort_key(part) for part in path.parts])
+
+
 def _expand_series_inputs(inputs: PathLike | Sequence[PathLike]) -> list[Path]:
     if isinstance(inputs, (str, Path)):
-        one = str(inputs)
-        if any(c in one for c in "*?[]"):
-            return [Path(p) for p in glob.glob(one)]
-        p = Path(one)
+        p = Path(inputs)
         if p.is_dir():
-            return [x for x in p.iterdir() if x.is_file()]
+            return _in_numeric_order([x for x in p.iterdir() if x.is_file()])
+        # A file can have the characters of a pattern in its name.
+        if any(c in str(inputs) for c in "*?[") and not p.exists():
+            return _in_numeric_order([Path(p) for p in glob.glob(str(inputs))])
         return [p]
 
     files: list[Path] = []
@@ -297,7 +348,14 @@ def load_series(
     squeeze: bool = True,
     return_metadata: bool = False,
 ) -> np.ndarray | tuple[np.ndarray, list[dict[str, Any]]]:
-    """Load a series of files and stack them along the first axis."""
+    """Load a series of files and stack them along the first axis.
+
+    The files of a directory or a glob pattern are taken in the order of the
+    numbers in their names (``x1_2``, ``x1_10``, ``x2_1``), and those of a list
+    in the order given. ``numeric_sort=True`` sorts any input, also a list, by
+    the numbers in the file names, and ``sort=True`` by the file names,
+    character by character. Both ignore the names of the directories.
+    """
     files = _expand_series_inputs(inputs)
     if input_extension is not None:
         ext = input_extension if input_extension.startswith(".") else f".{input_extension}"
@@ -307,7 +365,7 @@ def load_series(
         raise ValueError("No input files found.")
 
     if numeric_sort:
-        files.sort(key=_numeric_sort_key)
+        files.sort(key=lambda x: _numeric_sort_key(x.name))
     elif sort:
         files.sort(key=lambda x: x.name)
 
@@ -337,22 +395,50 @@ def load_series(
     return out
 
 
-def _to_uint8(arr: np.ndarray) -> np.ndarray:
+def _to_pixels(arr: np.ndarray, ext: str) -> tuple[np.ndarray, bool]:
+    """Pixels to write for ``arr``, and whether they hold its values."""
     if arr.dtype == np.uint8:
-        return arr
+        return arr, True
     if arr.dtype == np.bool_:
-        return arr.astype(np.uint8) * 255
-    return np.clip(arr, 0, 255).astype(np.uint8)
+        return arr.astype(np.uint8) * 255, True
+    if arr.dtype.kind == "u" and arr.dtype.itemsize == 2 and ext in {".png", ".tif", ".tiff"}:
+        return arr.astype(np.uint16, copy=False), True
+    with np.errstate(invalid="ignore"):  # NaN
+        # NumPy scalars, since int8 cannot hold a plain 255 in some versions.
+        pixels = np.clip(arr, np.uint8(0), np.uint8(255)).astype(np.uint8)
+    return pixels, np.array_equal(pixels, arr)
 
 
-def _save_image_slices(arr: np.ndarray, path: PathLike) -> None:
+def _save_pil_image(arr: np.ndarray, p: Path) -> None:
     Image = _require_pil()
-    p = Path(path)
-    out_dir = p.with_suffix("")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for i in range(arr.shape[0]):
-        slice_path = out_dir / f"{i:04d}{p.suffix.lower()}"
-        Image.fromarray(_to_uint8(arr[i])).save(slice_path)
+    ext = p.suffix.lower()
+    if arr.ndim == 2:
+        slices = [(arr, p)]
+    else:
+        out_dir = p.with_suffix("")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        slices = [(values, out_dir / f"{i:04d}{ext}") for i, values in enumerate(arr)]
+    exact = True
+    for values, destination in slices:
+        pixels, same = _to_pixels(values, ext)
+        exact &= same
+        Image.fromarray(pixels).save(str(destination))
+    if not exact:
+        warnings.warn(
+            f"{p} holds 8-bit pixels: values were clipped to [0, 255] and their fractions dropped. "
+            "Scale the array first, or save it as .npy, or as uint16 to .png or .tif.",
+            stacklevel=3,
+        )
+
+
+def _save_raw(arr: np.ndarray, p: Path) -> None:
+    # Compared as Python numbers: 65535 is infinite as a float16.  False for NaN.
+    if arr.size and not (arr.min().item() >= 0 and arr.max().item() <= 65535):
+        raise ValueError(".raw output requires values in [0, 65535].")
+    pixels = arr.astype("<u2")
+    if not np.array_equal(pixels, arr):
+        warnings.warn(f"{p} holds 16-bit integers: fractions were dropped.", stacklevel=3)
+    pixels.tofile(str(p))
 
 
 def _resolve_dicom_reference(dicom_reference: PathLike | Any | None) -> Any:
@@ -444,7 +530,13 @@ def save_image(
 
     Supported output formats include:
     `.npy`, `.npz`, `.complex`, `.txt` (PERSEUS), image files, `.dcm`, `.nrrd`,
-    and `.raw` (uint16 little-endian).
+    and `.raw` (uint16 little-endian, without the shape; values outside
+    [0, 65535] raise ``ValueError``).
+
+    Image files hold 8-bit pixels: values are clipped to [0, 255] and their
+    fractions dropped, with a warning if this changes any. ``uint16`` arrays
+    are written to `.png` and `.tif` with 16 bits, and boolean ones as 0 and
+    255. A 3D array is written as numbered slices in a directory.
     """
     data = np.asarray(arr)
     p = Path(path)
@@ -465,15 +557,11 @@ def save_image(
     elif ext == ".dcm":
         _save_dicom(data, p, dicom_reference=dicom_reference)
     elif ext == ".raw":
-        np.asarray(data, dtype=np.uint16).ravel().tofile(str(p))
+        _save_raw(data, p)
     elif ext in _IMAGE_EXTENSIONS or ext == ".pgm":
-        Image = _require_pil()
-        if data.ndim == 3:
-            _save_image_slices(data, p)
-        elif data.ndim == 2:
-            Image.fromarray(_to_uint8(data)).save(str(p))
-        else:
+        if data.ndim not in (2, 3):
             raise ValueError("Image saving expects a 2D image or 3D series.")
+        _save_pil_image(data, p)
     else:
         raise ValueError(f"Unsupported output format: {ext}")
 

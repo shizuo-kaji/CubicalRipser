@@ -25,8 +25,9 @@ except ImportError:
     def tqdm(items, **kwargs):
         return items
 
-# Utility function to extract numeric values from filenames for sorting
-num = lambda val: int(re.sub("\\D", "", val + "0"))
+# Sort key: the numbers in each part of a path (x1_2, x1_10, x2_1), then its text
+def num(path):
+    return [([int(n) for n in re.findall("[0-9]+", part)], part) for part in os.path.normpath(path).split(os.sep)]
 
 def compute_diagram(image, *, filtration="V", maxdim=3, top_dim=False, embedded=False,
                     software="cubicalripser", n_threads=0):
@@ -260,7 +261,7 @@ Examples:
 
         # Collect all image files from input directories
         for dn in args.input:
-            fns.extend(glob.glob(os.path.join(dn, "**/*.{}".format(args.imgtype)), recursive=True))
+            fns.extend(glob.glob(os.path.join(glob.escape(dn), "**/*.{}".format(args.imgtype)), recursive=True))
 
         if args.imgtype.lower() == "npy":
             fns = [path for path in fns if not path.lower().endswith(".ph.npy")]
@@ -288,11 +289,12 @@ Examples:
         # Collect files from directory
         if args.imgtype is not None:
             # Search for specific image type recursively
-            fns = glob.glob(os.path.join(args.input[0], "**/*.{}".format(args.imgtype)), recursive=True)
+            fns = glob.glob(os.path.join(glob.escape(args.input[0]), "**/*.{}".format(args.imgtype)), recursive=True)
         else:
             # Get all files in directory
             fns = os.listdir(args.input[0])
             fns = [os.path.join(args.input[0], f) for f in fns]
+        fns.sort(key=num)
     else:
         # Direct file list input
         fns = args.input

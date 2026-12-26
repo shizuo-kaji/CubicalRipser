@@ -27,6 +27,7 @@ with this program. If not, see <http://www.gnu.org/licenses/>.
 #include <limits>
 #include <map>
 
+#include "build_info.h"
 #include "cube.h"
 #include "dense_cubical_grids.h"
 #include "write_pairs.h"
@@ -69,7 +70,7 @@ void print_usage(const char* program) {
               << "                    link_find (union-find) is available\n"
               << "  --coeff <p>         coefficients in F_p for a prime p below 2^31 (default 2)\n"
               << "  --min_recursion_to_cache, -mc  minimum number of recursion for a reduced column to be cached\n"
-              << "                      (this and --cache_size: with --no-critical or --periodic only)\n"
+              << "                      (this and --cache_size: with --no-critical only)\n"
               << "  --cache_size, -c    maximum number of reduced columns to be cached\n"
               << "  --output, -o        name of the output file\n"
               << "  --print, -p         print persistence pairs on console\n"

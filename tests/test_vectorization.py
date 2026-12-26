@@ -1,210 +1,263 @@
+"""Persistence images and histogram volumes."""
+
+import json
+
 import numpy as np
 import pytest
 
+import cripser
+from cripser import datasets, fit_persistence_image, vectorization
 from cripser.vectorization import create_PH_histogram_volume, persistence_image
+from helpers import KINDS, as_input
 
 
-def test_create_ph_histogram_volume_channel_layout():
-    # Columns: [dim, birth, death, x1, y1, z1, x2, y2, z2]
-    ph = np.array(
-        [
-            [0, 0.2, 0.7, 0, 1, 0, 1, 1, 0],  # dim 0, life/bin(0), birth/bin(0), at (0,1)
-            [1, 0.6, 1.4, 0, 1, 0, 1, 1, 0],  # dim 1, life/bin(1), birth/bin(1), at (0,1)
-            [1, 0.1, 0.5, 1, 0, 0, 0, 0, 0],  # dim 1, life/bin(0), birth/bin(0), at (1,0)
-            [2, 0.1, 0.5, 0, 0, 0, 0, 0, 0],  # ignored (dim not requested)
-        ],
-        dtype=np.float64,
-    )
+# ---- Persistence images ----
 
-    vol = create_PH_histogram_volume(
-        ph,
-        image_shape=(2, 2),
-        homology_dims=(0, 1),
-        n_life_bins=2,
-        n_birth_bins=2,
-        birth_range=(0.0, 1.0),
-        life_range=(0.0, 1.0),
-        dtype=np.int64,
-    )
-
-    assert vol.shape == (8, 2, 2)  # 2 dims * 2 life bins * 2 birth bins
-    decoded = np.moveaxis(vol, 0, -1).reshape(2, 2, 2, 2, 2)  # x, y, dim, life, birth
-
-    assert decoded[0, 1, 0, 0, 0] == 1
-    assert decoded[0, 1, 1, 1, 1] == 1
-    assert decoded[1, 0, 1, 0, 0] == 1
-    assert np.sum(decoded) == 3
+def _direct_image(table, dims, birth_range, life_range, sigma, bins, power):
+    """The definition, one interval and one pixel at a time."""
+    image = np.zeros((len(dims), bins[0], bins[1]))
+    for dim, birth, death in np.asarray(table)[:, :3]:
+        if dim in dims and np.isfinite([birth, death]).all():
+            life = death - birth
+            for i, y in enumerate(np.linspace(*life_range, bins[0])):
+                for j, x in enumerate(np.linspace(*birth_range, bins[1])):
+                    kernel = np.exp(-((birth - x) ** 2 + (life - y) ** 2) / (2 * sigma ** 2))
+                    image[dims.index(dim), i, j] += life ** power * kernel
+    return image
 
 
-def test_create_ph_histogram_volume_drops_nonfinite_by_default():
-    ph = np.array(
-        [
-            [0, 0.2, 0.8, 0, 0, 0, 0, 0, 0],
-            [0, 0.1, np.inf, 0, 0, 0, 0, 0, 0],
-            [0, np.nan, 0.4, 0, 0, 0, 0, 0, 0],
-        ],
-        dtype=np.float64,
-    )
-
-    vol, meta = create_PH_histogram_volume(
-        ph,
-        image_shape=(1, 1),
-        homology_dims=(0,),
-        n_life_bins=2,
-        n_birth_bins=2,
-        birth_range=(0.0, 1.0),
-        life_range=(0.0, 1.0),
-        return_metadata=True,
-        dtype=np.int64,
-    )
-
-    assert vol.shape == (4, 1, 1)
-    assert int(np.sum(vol)) == 1
-    assert meta["n_input_pairs"] == 3
-    assert meta["n_finite_pairs"] == 1
-    assert meta["n_counted_pairs"] == 1
+@KINDS
+def test_persistence_image_follows_its_definition(kind, monkeypatch):
+    monkeypatch.setattr(vectorization, "_PI_CHUNK", 7)  # several blocks
+    table = cripser.compute_ph(datasets.gaussian_random_field((14, 15), sigma=1, seed=3), maxdim=1)
+    options = dict(birth_range=(-2.0, 1.5), life_range=(0.1, 2.0), sigma=0.3)
+    expected = _direct_image(table, (1, 0), bins=(5, 6), power=1.5, **options)
+    options.update(homology_dims=(1, 0), n_life_bins=5, n_birth_bins=6, weight_power=1.5, dtype=np.float64)
+    image = persistence_image(as_input(table, kind), **options)
+    assert expected.min(axis=(1, 2)).max() > 0
+    np.testing.assert_allclose(np.asarray(image), expected, rtol=1e-12)
+    normalized = persistence_image(as_input(table, kind), normalize=True, **options)
+    np.testing.assert_allclose(np.asarray(normalized), expected / expected.sum((1, 2), keepdims=True), rtol=1e-12)
 
 
-def test_create_ph_histogram_volume_death_location_and_bounds_filter():
-    ph = np.array(
-        [
-            [0, 0.1, 0.7, 0, 0, 0, 1, 1, 0],  # death location in bounds
-            [0, 0.2, 0.8, 0, 0, 0, 2, 2, 0],  # death location out of bounds
-        ],
-        dtype=np.float64,
-    )
-
-    ref = np.zeros((2, 2), dtype=np.float64)
-    vol = create_PH_histogram_volume(
-        ph,
-        reference_volume=ref,
-        homology_dims=(0,),
-        n_life_bins=1,
-        n_birth_bins=1,
-        birth_range=(0.0, 1.0),
-        life_range=(0.0, 1.0),
-        location="death",
-        dtype=np.int64,
-    )
-
-    assert vol.shape == (1, 2, 2)
-    assert vol[0, 1, 1] == 1
-    assert int(np.sum(vol)) == 1
+TABLES = [
+    [[0, -1.0, 3.0], [0, 0.5, 0.75], [1, 2.0, 2.5], [0, -1.0, np.inf], [2, -9.0, 9.0]],
+    [[1, 0.0, 1.0], [0, -np.inf, 0.0], [2, 0.0, 50.0]],
+    np.empty((0, 3)),
+]
 
 
-def test_create_ph_histogram_volume_all_nonfinite_with_explicit_ranges():
-    ph = np.array(
-        [
-            [0, 0.1, np.inf, 0, 0, 0, 0, 0, 0],
-            [0, np.nan, 0.5, 0, 0, 0, 0, 0, 0],
-        ],
-        dtype=np.float64,
-    )
+@KINDS
+def test_fit_covers_every_finite_interval_of_the_dimensions(kind):
+    tables = [as_input(table, kind) for table in TABLES]
+    settings = fit_persistence_image(tables, homology_dims=(1, 0))
+    assert settings == {"homology_dims": (1, 0), "birth_range": (-1.0, 2.0),
+                        "life_range": (0.0, 4.0), "sigma": 0.5}
+    assert fit_persistence_image(iter(tables), homology_dims=(1, 0)) == settings
+    assert fit_persistence_image(tables)["homology_dims"] == (0, 1, 2)
 
-    vol, meta = create_PH_histogram_volume(
-        ph,
-        image_shape=(1, 1),
-        homology_dims=(0,),
-        n_life_bins=2,
-        n_birth_bins=2,
-        birth_range=(0.0, 1.0),
-        life_range=(0.0, 1.0),
-        drop_nonfinite=True,
-        return_metadata=True,
-        dtype=np.int64,
-    )
-
-    assert vol.shape == (4, 1, 1)
-    assert int(np.sum(vol)) == 0
-    assert meta["n_finite_pairs"] == 0
-    assert meta["n_counted_pairs"] == 0
+    # The settings can be stored as JSON, and give images of one shape.
+    loaded = json.loads(json.dumps(settings))
+    for table in tables:
+        image, metadata = persistence_image(table, return_metadata=True, **settings)
+        assert image.shape == (2, 16, 16)
+        assert metadata["lifetime_outside"] == 0.0
+        assert np.array_equal(np.asarray(image), np.asarray(persistence_image(table, **loaded)))
+    table = as_input([[0, 0.0, 1.0], [0, 0.0, 6.0], [0, 9.0, 10.0], [1, 0.0, 100.0]], kind)
+    _, metadata = persistence_image(table, homology_dims=(0,), birth_range=(0, 1), life_range=(0, 2),
+                                    return_metadata=True)
+    assert metadata["lifetime_outside"] == 7 / 8
 
 
-def test_persistence_image_matches_persim_on_fixed_pairs(tmp_path, monkeypatch):
-    mplconfig = tmp_path / "mplconfig"
-    mplconfig.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("MPLCONFIGDIR", str(mplconfig))
-
-    persim = pytest.importorskip("persim")
-    PersistenceImager = persim.PersistenceImager
-
-    ph = np.array(
-        [
-            [0, 0.10, 0.45],
-            [0, 0.22, 0.62],
-            [0, 0.34, 0.70],
-            [1, 0.18, 0.58],
-            [1, 0.40, 0.92],
-            [1, 0.55, 0.95],
-        ],
-        dtype=np.float64,
-    )
-
-    homology_dims = (0, 1)
-    n_bins = 48
-    birth_range = (0.0, 1.2)
-    life_range = (0.0, 1.2)
-    sigma = 0.09
-    weight_power = 1.0
-
-    ours = persistence_image(
-        ph,
-        homology_dims=homology_dims,
-        n_birth_bins=n_bins,
-        n_life_bins=n_bins,
-        birth_range=birth_range,
-        life_range=life_range,
-        sigma=sigma,
-        weight_power=weight_power,
-        dtype=np.float64,
-    )
-
-    pixel_size = (birth_range[1] - birth_range[0]) / n_bins
-    pimgr = PersistenceImager(
-        birth_range=birth_range,
-        pers_range=life_range,
-        pixel_size=pixel_size,
-        weight_params={"n": weight_power},
-        # persim scalar sigma is covariance; our sigma is standard deviation.
-        kernel_params={"sigma": float(sigma**2)},
-    )
-
-    for channel, dim in enumerate(homology_dims):
-        diagram_bd = ph[ph[:, 0].astype(np.int64) == dim][:, 1:3]
-        persim_img = np.asarray(pimgr.transform(diagram_bd, skew=True), dtype=np.float64).T
-
-        ours_img = ours[channel]
-        ours_norm = ours_img / float(np.sum(ours_img))
-        persim_norm = persim_img / float(np.sum(persim_img))
-
-        assert ours_norm.shape == persim_norm.shape
-
-        diff = ours_norm - persim_norm
-        mean_abs = float(np.mean(np.abs(diff)))
-        rmse = float(np.sqrt(np.mean(diff**2)))
-        corr = float(np.corrcoef(ours_norm.ravel(), persim_norm.ravel())[0, 1])
-
-        assert mean_abs < 5e-4
-        assert rmse < 1e-3
-        assert corr > 0.99
+@KINDS
+def test_default_settings_are_those_fitted_to_the_diagram(kind):
+    table = as_input(cripser.compute_ph(
+        datasets.gaussian_random_field((40, 40), sigma=2, seed=1), maxdim=1), kind)
+    for dims in (None, (0,), (1,)):
+        image, metadata = persistence_image(table, homology_dims=dims, return_metadata=True)
+        settings = fit_persistence_image(table, homology_dims=dims)
+        assert {key: metadata[key] for key in settings} == settings
+        assert np.array_equal(np.asarray(image), np.asarray(persistence_image(table, **settings)))
+    table = as_input([[0, 0.0, 1.0], [0, 0.5, 0.75], [0, 1.0, 2.5]], kind)
+    _, metadata = persistence_image(table, quantile_range=(0.1, 0.9), return_metadata=True)
+    np.testing.assert_allclose([metadata["birth_range"], metadata["life_range"]], [(0.1, 0.9), (0.4, 1.4)])
 
 
-def test_torch_persistence_image_infers_default_quantile_ranges():
+@KINDS
+def test_default_ranges_of_small_diagrams(kind):
+    for table, dims, birth_range, life_range in [
+        ([[0, 0.0, 1.0], [0, 0.0, 1.0]], None, (-0.5, 0.5), (0.0, 1.0)),  # as in a binary image
+        ([[0, 5.0, 9.0]], None, (3.0, 7.0), (0.0, 4.0)),
+        ([[0, 5.0, 9.0], [0, 6.0, 7.0]], (1,), (5.0, 6.0), (0.0, 4.0)),  # no interval in H1
+        ([[0, 2.0, 2.0], [0, 5.0, 5.0]], None, (2.0, 5.0), (0.0, 3.0)),  # no lifetime
+        (cripser.compute_zigzag(np.ones((1, 4, 4), dtype=bool)), None, (-0.5, 0.5), (0.0, 1.0)),
+    ]:
+        table = np.asarray(table)
+        image, metadata = persistence_image(as_input(table, kind), homology_dims=dims, return_metadata=True)
+        assert (metadata["birth_range"], metadata["life_range"]) == (birth_range, life_range)
+        assert bool((image > 0).all()) == (dims is None and (table[:, 2] > table[:, 1]).any())
+
+
+@KINDS
+def test_ranges_need_a_finite_interval(kind):
+    essential = as_input([[0, 0.0, np.inf]], kind)
+    for call in (lambda: persistence_image(essential), lambda: fit_persistence_image([essential]),
+                 lambda: fit_persistence_image([]),
+                 lambda: fit_persistence_image([as_input(TABLES[0], kind)], homology_dims=(3,))):
+        with pytest.raises(ValueError, match="No finite PH pairs"):
+            call()
+    image, metadata = persistence_image(essential, birth_range=(0, 1), life_range=(0, 4), return_metadata=True)
+    assert metadata["sigma"] == 0.5
+    assert not image.any()
+    with pytest.raises(ValueError, match="2D array"):  # a table given as rows
+        fit_persistence_image([[0, 0.0, 1.0], [0, 0.5, 1.0]])
+
+
+@KINDS
+def test_raw_infinite_values_do_not_stretch_the_ranges(kind):
+    field = datasets.gaussian_random_field((20, 20), sigma=2, seed=0)
+    raw = cripser.computePH(field, maxdim=1)  # essential deaths at DBL_MAX
+    assert raw[:, 2].max() > 1e308
+    embedded = cripser.compute_ph(field, maxdim=1, embedded=True)  # births at -DBL_MAX
+    assert embedded[:, 1].min() < -1e308
+    for table in (raw, embedded):
+        finite = table[(np.abs(table[:, 1]) < 1e300) & (np.abs(table[:, 2]) < 1e300)]
+        expected = persistence_image(as_input(finite, kind))
+        assert np.array_equal(np.asarray(persistence_image(as_input(table, kind))), np.asarray(expected))
+        assert fit_persistence_image(as_input(table, kind)) == fit_persistence_image(finite)
+
+
+def test_persistence_image_has_a_gradient():
     torch = pytest.importorskip("torch")
-    ph = torch.tensor([[0, 0.0, 1.0], [0, 0.5, 0.75], [0, 1.0, 2.5]], dtype=torch.float32)
-    _, metadata = persistence_image(ph, return_metadata=True)
-    np.testing.assert_allclose(metadata["birth_range"], (0.1, 0.9))
-    np.testing.assert_allclose(metadata["life_range"], (0.4, 1.4))
+    table = np.array([[0, 0.2, 0.7], [0, 0.5, 0.9], [1, 0.1, 0.6], [1, 0.3, np.inf]])
+    settings = fit_persistence_image(table)
+    ph = torch.tensor(table, requires_grad=True)
+    image = persistence_image(ph, **settings)
+    with torch.no_grad():  # reuses its buffer
+        assert torch.equal(persistence_image(ph, **settings), image)
+    (image ** 2).sum().backward()
+    assert torch.isfinite(ph.grad).all() and ph.grad[:3, 1:].any()
+
+    pairs = torch.tensor(table[:3, 1:], requires_grad=True)
+    dims = torch.tensor(table[:3, :1])
+
+    def of_pairs(x):
+        return persistence_image(torch.cat([dims, x], dim=1), n_life_bins=3, n_birth_bins=4, **settings)
+
+    assert torch.autograd.gradcheck(of_pairs, pairs)
+    assert torch.autograd.gradgradcheck(of_pairs, pairs)
 
 
-@pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_torch_persistence_image_matches_with_and_without_grad(dtype):
+def test_torch_image_keeps_its_precision():
     torch = pytest.importorskip("torch")
-    ph = torch.tensor([[0, 0.2, 0.7], [0, 0.5, 0.9], [1, 0.1, 0.6]],
-                      dtype=getattr(torch, dtype), requires_grad=True)
-    options = dict(n_birth_bins=7, n_life_bins=5, birth_range=(0, 1),
-                   life_range=(0, 1), weight_power=1.4)
-    reference = persistence_image(ph, **options)
-    with torch.no_grad():
-        image = persistence_image(ph, **options)
-    assert torch.equal(image, reference)
+    table = cripser.compute_ph(datasets.uniform_noise((40, 40), seed=0), maxdim=1)[:, :3]
+    ph = torch.tensor(table, dtype=torch.float32)
+    settings = fit_persistence_image(table)
+    reference = persistence_image(ph, **settings)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        assert torch.equal(persistence_image(ph, **settings), reference)
+    half = persistence_image(ph, dtype=torch.float16, **settings)
+    assert torch.equal(half, reference.to(torch.float16))
+    # Values beyond the range of the type, squared.
+    ph = torch.tensor([[0, -40000, 40000]] * 3, dtype=torch.float16)
+    settings = dict(birth_range=(-50000, 50000), life_range=(0, 1e5), sigma=10000, normalize=True)
+    image, metadata = persistence_image(ph, return_metadata=True, **settings)
+    assert image.dtype == torch.float16 and metadata["lifetime_outside"] == 0
+    np.testing.assert_allclose(image, persistence_image(ph.double().numpy(), **settings), atol=1e-3)
+    assert fit_persistence_image([ph])["life_range"] == (0.0, 80000.0)
+    assert torch.isfinite(persistence_image(ph, normalize=True)).all()
+
+
+# ---- Histogram volumes ----
+
+FIELD = datasets.gaussian_random_field((9, 14, 6), sigma=1, seed=2)
+
+
+def _direct_volume(table, shape, birth_range, life_range, homology_dims=(0, 1, 2), n_life_bins=4, n_birth_bins=4,
+                   location="birth", stride=1, weight_power=0, drop_nonfinite=True):
+    """The definition, one interval at a time."""
+    ndim, k = len(shape), (table.shape[1] - 3) // 2
+    stride = np.broadcast_to(stride, ndim)
+    location = [location] * len(homology_dims) if isinstance(location, str) else location
+    life_edges = np.linspace(*life_range, n_life_bins + 1)[1:-1]
+    birth_edges = np.linspace(*birth_range, n_birth_bins + 1)[1:-1]
+    volume = np.zeros((len(homology_dims), n_life_bins, n_birth_bins, *-(-np.array(shape) // stride)))
+    for dim, birth, death, *voxels in table:
+        if dim not in homology_dims or drop_nonfinite and max(abs(birth), abs(death)) > 1e300:
+            continue
+        channel = homology_dims.index(dim)
+        first = 0 if location[channel] == "birth" else k
+        at = np.array(voxels[first:first + ndim], dtype=int)
+        if np.all((at >= 0) & (at < shape)):
+            life = death - birth
+            index = (channel, np.sum(life_edges < life), np.sum(birth_edges < birth), *(at // stride))
+            volume[index] += life ** weight_power
+    return volume.reshape(-1, *volume.shape[3:])
+
+
+@KINDS
+def test_histogram_follows_its_definition(kind):
+    for options in ({}, {"embedded": True}, {"inf_cutoff": False}):
+        table = cripser.compute_ph(FIELD, **options)
+        ph = as_input(table, kind)
+        finite = (np.abs(table[:, 1:3]) < 1e300).all(axis=1)
+        assert not finite.all()
+        for settings in ({}, {"location": "death"}, {"stride": 2}, {"stride": (3, 1, 4)}, {"stride": 20},
+                         {"weight_power": 1.5}, {"drop_nonfinite": False}, {"n_life_bins": 1},
+                         {"homology_dims": (2, 0), "location": ("death", "birth"), "n_life_bins": 2,
+                          "n_birth_bins": 3, "birth_range": (-1.0, 0.5), "life_range": (0.0, 1.0)}):
+            volume, metadata = create_PH_histogram_volume(
+                ph, image_shape=FIELD.shape, dtype=np.float64, return_metadata=True, **settings)
+            expected = _direct_volume(
+                table, FIELD.shape, **{**settings, **{key: metadata[key] for key in ("birth_range", "life_range")}})
+            assert expected.any()
+            np.testing.assert_allclose(np.asarray(volume), expected, rtol=1e-12, err_msg=f"{options}, {settings}")
+            assert metadata["n_input_pairs"] == len(table)
+            assert metadata["n_finite_pairs"] == (finite.sum() if "drop_nonfinite" not in settings else len(table))
+            if "weight_power" not in settings:
+                assert metadata["n_counted_pairs"] == expected.sum()
+    # Voxels outside the shape are left out.
+    ranges = dict(birth_range=(0, 1), life_range=(0, 1))
+    volume = create_PH_histogram_volume(ph, reference_volume=np.zeros((5, 9, 6)), **ranges)
+    np.testing.assert_array_equal(np.asarray(volume), _direct_volume(table, (5, 9, 6), **ranges))
+
+
+def test_histogram_ranges():
+    table = np.array([[0, 0.0, 9.0, *[0] * 6], [1, 2.0, 3.0, *[0] * 6], [1, 4.0, 7.0, *[0] * 6]])
+    options = dict(image_shape=(2, 2), quantile_range=(0, 1), return_metadata=True)
+    _, metadata = create_PH_histogram_volume(table, homology_dims=(1,), **options)
+    assert (metadata["birth_range"], metadata["life_range"]) == ((2.0, 4.0), (1.0, 3.0))
+    # Without an interval in dimension 2, the ranges are those of the others.
+    volume, metadata = create_PH_histogram_volume(table, homology_dims=(2,), **options)
+    assert not volume.any() and metadata["life_range"] == (1.0, 9.0)
+    # As in a binary image.
+    table = np.array([[0, 0.0, 1.0, *[0] * 6], [1, 0.0, 1.0, *[1] * 6]])
+    volume, metadata = create_PH_histogram_volume(table, image_shape=(2, 2), return_metadata=True)
+    assert metadata["life_range"] == (0.0, 1.0) and metadata["birth_range"] == (-0.5, 0.5)
+    assert volume.sum() == 2
+    # With every lifetime zero.
+    one_frame = cripser.compute_zigzag(np.ones((1, 4, 4), dtype=bool))
+    assert create_PH_histogram_volume(one_frame, image_shape=(4, 4)).sum() == 1
+
+
+def test_histogram_rejects_invalid_options():
+    ph = cripser.compute_ph(FIELD)
+    for options, message in [
+        (dict(stride=0), "stride"), (dict(stride=(1, 2)), "stride"), (dict(weight_power=-1), "weight_power"),
+        (dict(location=("birth",)), "location"), (dict(location="both"), "location"),
+        (dict(location=("birth", "x", "death")), "location"),
+        (dict(weight_power=1, drop_nonfinite=False), "finite lifetime"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            create_PH_histogram_volume(ph, image_shape=FIELD.shape, **options)
+
+
+def test_histogram_of_a_tensor():
+    torch = pytest.importorskip("torch")
+    ph = as_input(cripser.compute_ph(FIELD)).requires_grad_()
+    counts = create_PH_histogram_volume(ph, image_shape=FIELD.shape)
+    assert counts.dtype == torch.float32 and not counts.requires_grad
+    volume = create_PH_histogram_volume(ph, image_shape=FIELD.shape, weight_power=1, dtype=torch.float64)
+    volume.sum().backward()
+    counted = torch.isfinite(ph[:, 2]).double()
+    np.testing.assert_array_equal(ph.grad[:, 1:3], torch.stack([-counted, counted], dim=1))

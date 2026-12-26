@@ -9,6 +9,7 @@
 #include <nanobind/ndarray.h>
 
 #include "persistence.h"
+#include "python_interrupt.h"
 #include "zigzag.h"
 
 namespace nb = nanobind;
@@ -47,12 +48,11 @@ static nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
     view.stride[a] = masks.stride(a + 1);
   }
 
-  std::vector<ZigzagInterval> intervals;
-  {
-    nb::gil_scoped_release no_gil;
-    intervals = compute_zigzag(view, tconstruction, union_connect, maxdim,
-                               exhaustive, modulus);
-  }
+  const std::vector<ZigzagInterval> intervals =
+      without_gil([&](cubicalripser::Interrupt *interrupt) {
+        return compute_zigzag(view, tconstruction, union_connect, maxdim,
+                              exhaustive, modulus, interrupt);
+      });
 
   const size_t rows = intervals.size();
   constexpr size_t cols = 9;

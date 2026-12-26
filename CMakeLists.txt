@@ -20,6 +20,28 @@ option(BUILD_C_API "Build the shared library with a C interface" OFF)
 # Include directories
 include_directories("src/")
 
+# Every binary holds a digest of the sources, by which the Python package and
+# the tests recognize one built from other sources.  The digest is computed at
+# every build, and its header changes only with the sources; every object
+# includes it, and so is compiled again, since a synced file can change and
+# still be older than the object built from its previous contents.
+set(CRIPSER_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_custom_target(source_digest
+    COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DOUTPUT=${CRIPSER_GENERATED_DIR}/source_digest.h"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/source_digest.cmake"
+    BYPRODUCTS "${CRIPSER_GENERATED_DIR}/source_digest.h"
+    VERBATIM)
+function(cripser_add_source_digest target)
+    target_include_directories(${target} PRIVATE "${CRIPSER_GENERATED_DIR}")
+    add_dependencies(${target} source_digest)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /FIsource_digest.h)
+    else()
+        target_compile_options(${target} PRIVATE "SHELL:-include source_digest.h")
+    endif()
+endfunction()
+
 # Create static libraries
 add_library(mylib STATIC
     src/compute_pairs.cpp
@@ -32,6 +54,7 @@ add_library(mylib STATIC
     src/persistence.cpp
     src/ph_2d.cpp
 )
+cripser_add_source_digest(mylib)
 
 # The computation uses std::thread (parallel.h, ph_2d.cpp).
 find_package(Threads REQUIRED)
@@ -54,19 +77,23 @@ if(BUILD_PYTHON)
     endif()
     find_package(nanobind CONFIG REQUIRED)
 
-    # Only the Python bindings expose representative cycles and zigzag persistence.
+    # Only the Python bindings expose Euler curves, representative cycles and
+    # zigzag persistence.
     add_library(python_algorithms OBJECT
+        src/euler_curve.cpp
         src/representatives.cpp
         src/zigzag.cpp
         src/zigzag_reduction.cpp
         src/zigzag_runs.cpp
     )
+    cripser_add_source_digest(python_algorithms)
 
     # Python module using nanobind, for both constructions. STABLE_ABI lets a
     # single wheel built on Python ≥3.12 cover all newer CPython versions
     # (Limited API / abi3).
     nanobind_add_module(_cripser STABLE_ABI src/cubicalripser_pybind.cpp src/zigzag_pybind.cpp)
     target_link_libraries(_cripser PRIVATE mylib python_algorithms)
+    cripser_add_source_digest(_cripser)
 
     # setup.py packages this target, including with multi-config generators.
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/_cripser-$<CONFIG>.path"
@@ -83,10 +110,12 @@ endif()
 # Command-line executables: the V-construction, and the T-construction
 add_executable(cubicalripser src/cubicalripser.cpp src/image_io.cpp)
 target_link_libraries(cubicalripser PRIVATE mylib)
+cripser_add_source_digest(cubicalripser)
 
 add_executable(tcubicalripser src/cubicalripser.cpp src/image_io.cpp)
 target_link_libraries(tcubicalripser PRIVATE mylib)
 target_compile_definitions(tcubicalripser PRIVATE CRIPSER_TCONSTRUCTION)
+cripser_add_source_digest(tcubicalripser)
 
 include(GNUInstallDirs)
 install(TARGETS cubicalripser tcubicalripser RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -95,6 +124,7 @@ install(FILES LICENSE COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/crip
 if(BUILD_C_API)
     add_library(cripser_c SHARED src/cripser_c.cpp)
     target_link_libraries(cripser_c PRIVATE mylib)
+    cripser_add_source_digest(cripser_c)
     target_include_directories(cripser_c PUBLIC include)
     target_compile_definitions(cripser_c PRIVATE CRIPSER_C_EXPORTS)
     set_target_properties(cripser_c PROPERTIES OUTPUT_NAME cripser

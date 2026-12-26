@@ -1,6 +1,7 @@
-"""Regression tests for optional homology-cycle representatives."""
+"""Cycle representatives (representatives=True)."""
 
-from collections import Counter
+import gc
+import itertools
 
 import numpy as np
 import pytest
@@ -8,201 +9,139 @@ import pytest
 import cripser
 
 
-def _annulus() -> np.ndarray:
-    """A small planar filtration with one finite H_1 interval."""
-    arr = np.ones((7, 7), dtype=np.float64)
-    arr[1:6, 1:6] = 0.0
-    arr[2:5, 2:5] = 1.0
-    return arr
+# The type of a cell by the axes it spans, bit a for axis a.
+TYPES = {3: {0: 0, 1: 0, 2: 1, 4: 2, 3: 0, 5: 1, 6: 2, 7: 0},
+         4: {0: 0, 1: 0, 2: 1, 4: 2, 8: 3, 3: 0, 5: 1, 6: 2, 9: 3, 10: 4, 12: 5,
+             7: 0, 11: 1, 13: 2, 14: 3, 15: 0}}
 
 
-def _boundary_mod_2(chain: list[list[int]]) -> Counter[tuple[int, int, int]]:
-    """Return the F_2 boundary of a planar 1-chain encoded by the API."""
-    boundary: Counter[tuple[int, int, int]] = Counter()
-    for x, y, z, cell_type in chain:
-        if cell_type == 0:  # x-edge
-            endpoints = ((x, y, z), (x + 1, y, z))
-        elif cell_type == 1:  # y-edge
-            endpoints = ((x, y, z), (x, y + 1, z))
-        else:  # A planar representative must not contain an out-of-plane edge.
-            raise AssertionError(f"unexpected cell type in planar cycle: {cell_type}")
-        for vertex in endpoints:
-            boundary[vertex] ^= 1
-            if boundary[vertex] == 0:
-                del boundary[vertex]
-    return boundary
-
-
-def test_representatives_return_closed_homology_cycles(compute_ph_raw):
-    arr = _annulus()
-
-    default_pairs = compute_ph_raw(arr, maxdim=1)
-    disabled_pairs = compute_ph_raw(arr, maxdim=1, representatives=False)
-    pairs, cycles = compute_ph_raw(arr, maxdim=1, representatives=True)
-
-    # The default (optimized cohomology) path retains its public result and
-    # return type; direct homology reduction is only entered when requested.
-    assert isinstance(disabled_pairs, np.ndarray)
-    np.testing.assert_array_equal(default_pairs, disabled_pairs)
-    np.testing.assert_array_equal(default_pairs, pairs)
-    assert len(cycles) == len(pairs)
-
-    h1 = [
-        cycle
-        for pair, cycle in zip(pairs, cycles)
-        if int(pair[0]) == 1 and pair[2] > pair[1]
-    ]
-    assert h1
-    assert _boundary_mod_2(h1[0]) == Counter()
-
-
-@pytest.mark.parametrize("shape", [(1, 9), (9, 1)])
-def test_representatives_of_an_image_one_pixel_wide(compute_ph_raw, shape):
-    values = np.random.default_rng(0).random(9)
-    arr = values.reshape(shape)  # C and F order at once
-
-    default_pairs = compute_ph_raw(arr)
-    pairs, cycles = compute_ph_raw(arr, representatives=True)
-
-    np.testing.assert_array_equal(default_pairs, pairs)
-    assert len(cycles) == len(pairs)
-
-    # The strip has the persistence of the 1D input, with the coordinates on
-    # the strip's axis.
-    expected = compute_ph_raw(values)
-    if shape[0] == 1:
-        expected[:, [3, 4, 6, 7]] = expected[:, [4, 3, 7, 6]]
-    np.testing.assert_array_equal(pairs, expected)
-
-    # Only H_0: each cycle is a single vertex (a closed 0-chain).
-    for pair, cycle in zip(pairs, cycles):
-        assert int(pair[0]) == 0
-        assert len(cycle) == 1
-        x, y, _, _ = cycle[0]
-        if compute_ph_raw is cripser.computePH:  # V-construction: the vertex is the pixel
-            assert arr[x, y] == pair[1]
-
-
-def test_representatives_reject_alexander_top_dim_shortcut():
-    with pytest.raises(ValueError, match="top_dim"):
-        cripser.computePH(_annulus(), maxdim=1, top_dim=True, representatives=True)
-
-
-def test_three_dimensional_representative_is_a_closed_h2_cycle():
-    n = 5
-    coords = np.arange(n, dtype=float)
-    x, y, z = np.meshgrid(coords, coords, coords, indexing="ij")
-    center = (n - 1) / 2.0
-    shell = np.abs(np.sqrt((x - center) ** 2 + (y - center) ** 2 + (z - center) ** 2) - center) <= 0.85
-    arr = np.where(shell, 0.0, 1.0)
-
-    pairs, cycles = cripser.computePH(arr, maxdim=2, representatives=True)
-    h2 = next(
-        cycle
-        for pair, cycle in zip(pairs, cycles)
-        if int(pair[0]) == 2 and pair[2] > pair[1]
-    )
-
-    # Cubical faces of xy, zx, and yz squares respectively. Coefficients are
-    # in F_2, so every boundary edge must occur an even number of times.
-    boundary: Counter[tuple[int, int, int, int]] = Counter()
-    for x, y, z, cell_type in h2:
-        if cell_type == 0:  # xy
-            faces = ((x, y, z, 1), (x + 1, y, z, 1), (x, y, z, 0), (x, y + 1, z, 0))
-        elif cell_type == 1:  # zx
-            faces = ((x, y, z, 2), (x + 1, y, z, 2), (x, y, z, 0), (x, y, z + 1, 0))
-        elif cell_type == 2:  # yz
-            faces = ((x, y, z, 2), (x, y + 1, z, 2), (x, y, z, 1), (x, y, z + 1, 1))
-        else:
-            raise AssertionError(f"unexpected square type: {cell_type}")
-        for edge in faces:
-            boundary[edge] ^= 1
-            if boundary[edge] == 0:
-                del boundary[edge]
-
-    assert boundary == Counter()
-
-
-def _bits(table: np.ndarray) -> np.ndarray:
-    """The bit patterns of a table, so that -0.0 and 0.0 differ."""
-    return np.ascontiguousarray(table).view(np.uint64)
-
-
-def _check_against_default(compute_ph_raw, arr, **kwargs):
-    """Representatives leave the table unchanged and give one cycle per row."""
-    default_pairs = compute_ph_raw(arr, **kwargs)
-    pairs, cycles = compute_ph_raw(arr, representatives=True, **kwargs)
-    np.testing.assert_array_equal(_bits(pairs), _bits(default_pairs))
-    assert len(cycles) == len(pairs)
-    return pairs, cycles
-
-
-# Embedded, a zero pixel becomes -0.0, at a threshold of 0.0.  The planar path
-# reported a class that never dies with death -0.0, the value of the cell at
-# the threshold, where the direct reduction has the threshold, 0.0; matching
-# the two by bit pattern raised "did not reproduce a persistence interval".
-@pytest.mark.parametrize("periodic", [False, [False, True], [True, False], True])
-@pytest.mark.parametrize("threshold", [0.0, -0.0])
-def test_representatives_of_an_embedded_image_at_a_zero_threshold(
-    compute_ph_raw, periodic, threshold
-):
-    _check_against_default(
-        compute_ph_raw, np.zeros((2, 2)), maxdim=1, embedded=True,
-        periodic=periodic, threshold=threshold,
-    )
-
-
-# Ties of -0.0 and 0.0: the two reductions can take a cell's birth from
-# different vertices (V) or top cells (T), with different signs of zero.
-# The layout matters only to the copy of the input, which is tested elsewhere.
-@pytest.mark.parametrize("shape, order", [((13, 30), "F"), ((31,), "C"), ((5, 6, 4), "C")])
-@pytest.mark.parametrize("embedded", [False, True])
-@pytest.mark.parametrize("threshold", [None, 0.0, -0.0, 1.0])
-def test_representatives_with_signed_zeros(compute_ph_raw, shape, order, embedded, threshold):
-    rng = np.random.default_rng(5)
-    arr = np.asarray(rng.choice([-1.0, -0.0, 0.0, 1.0], shape), order=order)
-    kwargs = {"maxdim": len(shape) - 1, "embedded": embedded}
-    if threshold is not None:
-        kwargs["threshold"] = threshold
-    pairs, cycles = _check_against_default(compute_ph_raw, arr, **kwargs)
-    if len(shape) == 2:
-        for pair, cycle in zip(pairs, cycles):
-            if int(pair[0]) == 1:
-                assert _boundary_mod_2(cycle) == Counter()
-
-
-# A 1D input has cells on y as well: a second row of vertices under the
-# T-construction.  The reduction took faces along x only, so the rows stayed
-# apart and it found more components than the persistence computation.
-# Embedded, the input is padded on x only, at both ends (or not at all on the
-# circle).
-@pytest.mark.parametrize("periodic", [False, True])
-@pytest.mark.parametrize("embedded", [False, True])
-@pytest.mark.parametrize("threshold", [None, -0.5, 0.5])
-def test_representatives_of_a_1d_input(compute_ph_raw, periodic, embedded, threshold):
-    arr = np.random.default_rng(8).random(17)
-    kwargs = {"maxdim": 1, "embedded": embedded, "periodic": periodic}
-    if threshold is not None:
-        kwargs["threshold"] = threshold
-    pairs, cycles = _check_against_default(compute_ph_raw, arr, **kwargs)
-    for pair, cycle in zip(pairs, cycles):
-        if int(pair[0]) == 0:
-            assert len(cycle) == 1
+def _reference_cycles(arr, filtration, periodic, threshold, maxdim):
+    """The classes and cycles from reducing the whole boundary matrix, with
+    the cells ordered by birth, dimension, type and coordinates."""
+    ndim, slots = arr.ndim, max(3, arr.ndim)
+    shape = arr.shape + (1,) * (slots - ndim)
+    wraps = tuple(periodic) + (False,) * (slots - ndim)
+    dual = filtration == "T"  # the voxels are the top cells
+    length = [n + (dual and a < ndim and not wraps[a]) for a, n in enumerate(shape)]
+    births = {}
+    for axes in range(1 << slots):
+        spanned = [a for a in range(slots) if axes >> a & 1]
+        if any(a >= ndim for a in spanned):
             continue
-        # The class around the circle: a closed chain, x wrapping at 17.
-        boundary: Counter[tuple[int, int]] = Counter()
-        for x, y, _, cell_type in cycle:
-            for vertex in ((x, y), ((x + 1) % 17, y) if cell_type == 0 else (x, y + 1)):
-                boundary[vertex] ^= 1
-        assert all(v == 0 for v in boundary.values())
+        for at in np.ndindex(*(n - (a in spanned and not wraps[a]) for a, n in enumerate(length))):
+            free = [a for a in range(ndim) if (axes >> a & 1) != dual]
+            values = []
+            for steps in itertools.product((0, 1), repeat=len(free)):
+                voxel = list(at)
+                for a, step in zip(free, steps):
+                    voxel[a] += -step if dual else step
+                    if wraps[a]:
+                        voxel[a] %= shape[a]
+                if all(0 <= v < n for v, n in zip(voxel, shape)):
+                    values.append(arr[tuple(voxel[:ndim])])
+            birth = min(values) if dual else max(values)
+            if birth < threshold:
+                births[axes, at] = birth
+
+    def key(cell):
+        axes, at = cell
+        return births[cell], bin(axes).count("1"), TYPES[slots][axes], at[::-1]
+
+    order = sorted(births, key=key)
+    number = {cell: i for i, cell in enumerate(order)}
+    owner, classes, creators = {}, [], {}
+    for i, (axes, at) in enumerate(order):
+        column, chain = set(), {i}
+        for a in range(slots):
+            if axes >> a & 1:
+                far = list(at)
+                far[a] = (at[a] + 1) % length[a] if wraps[a] else at[a] + 1
+                column ^= {number[axes ^ 1 << a, at]}
+                column ^= {number[axes ^ 1 << a, tuple(far)]}
+        while column and max(column) in owner:
+            other, chain_of_other = owner[max(column)]
+            column = column ^ other
+            chain = chain ^ chain_of_other
+        if column:
+            owner[max(column)] = column, chain
+            classes.append((creators.pop(max(column)), births[axes, at]))
+        else:
+            creators[i] = chain
+    classes += [(chain, threshold) for chain in creators.values()]
+    found = []
+    for chain, death in classes:
+        axes, at = order[max(chain)]
+        dim, birth = bin(axes).count("1"), births[axes, at]
+        if dim <= maxdim and birth != death:
+            found.append((dim, birth, death, [[*at, TYPES[slots][axes]] for axes, at in
+                                              (order[i] for i in sorted(chain))]))
+    return found
 
 
-@pytest.mark.parametrize("periodic", [False, True])
-@pytest.mark.parametrize("embedded", [False, True])
-def test_representatives_of_a_1d_input_agree_for_v_and_t(periodic, embedded):
-    arr = np.random.default_rng(8).random(17)
-    kwargs = {"maxdim": 1, "embedded": embedded, "periodic": periodic, "representatives": True}
-    v_pairs, _ = cripser.computePH(arr, **kwargs)
-    t_pairs, _ = cripser.computePH_T(arr, **kwargs)
-    order = lambda t: t[np.lexsort(t.T[::-1])]
-    np.testing.assert_array_equal(order(v_pairs), order(t_pairs))
+# One pixel wide, an image has the cycles of the 1D input on its own axis.
+@pytest.mark.parametrize("filtration", ["V", "T"])
+@pytest.mark.parametrize("shape", [(17,), (1, 9), (9, 1), (5, 6), (2, 3), (4, 3, 5), (2, 3, 2), (2, 2, 24),
+                                   (3, 2, 3, 3)], ids=lambda shape: "x".join(map(str, shape)))
+def test_representatives_are_those_of_the_full_reduction(filtration, shape):
+    rng = np.random.default_rng(sum(shape))
+    d = len(shape)
+    settings = {tuple(p and n > 1 for p, n in zip(periodic, shape)) for periodic in
+                [(False,) * d, (True,) * d, (True,) + (False,) * (d - 1), (False,) + (True,) * (d - 1)]}
+    for levels in (None, 3):
+        for infinite in (False, True):
+            arr = rng.random(shape) if levels is None else rng.integers(levels, size=shape).astype(float)
+            if infinite:  # otherwise every cell enters, and a torus has its top class
+                arr[tuple(rng.integers(n) for n in shape)] = np.inf
+            for periodic in settings:
+                for threshold in (np.inf, 0.7 * arr[arr < np.inf].max()):
+                    table, cycles = cripser.compute_ph(arr, filtration=filtration, periodic=periodic,
+                                                       threshold=threshold, representatives=True, maxdim=d)
+                    assert len(cycles) == len(table)
+                    got = [(*row[:3], cycle) for row, cycle in zip(table.tolist(), cycles)]
+                    assert sorted(got) == sorted(_reference_cycles(arr, filtration, periodic, threshold, d))
+
+
+# The table is computed first, and its rows are found again by their values:
+# ties of -0.0 and 0.0, which can come from different voxels, and a threshold
+# at one of them used to fail here, and so did 1D input.
+def test_the_table_is_that_without_representatives(compute_ph_raw):
+    rng = np.random.default_rng(5)
+    for shape, order in [((2, 2), "C"), ((13, 30), "F"), ((31,), "C"), ((5, 6, 4), "C"), ((3, 4, 3, 2), "F")]:
+        for arr in (np.zeros(shape), np.asarray(rng.choice([-1.0, -0.0, 0.0, 1.0], shape), order=order)):
+            for periodic in (False, True, (False, True) * 2):
+                for embedded in (False, True):
+                    for threshold in (np.inf, 0.0, -0.0, 0.5, -np.inf):
+                        options = dict(maxdim=4, embedded=embedded, threshold=threshold,
+                                       periodic=periodic if isinstance(periodic, bool) else periodic[:len(shape)])
+                        expected = compute_ph_raw(arr, representatives=False, **options)
+                        table, cycles = compute_ph_raw(arr, representatives=True, **options)
+                        assert table.shape == expected.shape and table.tobytes() == expected.tobytes()
+                        assert len(cycles) == len(table)
+
+
+def test_representatives_do_not_depend_on_threads(compute_ph_raw):
+    for shape in ((150, 160), (22, 21, 23), (8, 8, 7, 8)):
+        arr = np.random.default_rng(6).random(shape)
+        for periodic in (False, True):
+            table, cycles = compute_ph_raw(arr, representatives=True, periodic=periodic, n_threads=1)
+            assert len(cycles) > 768  # enough for three threads
+            for n_threads in (0, 3):
+                got = compute_ph_raw(arr, representatives=True, periodic=periodic, n_threads=n_threads)
+                np.testing.assert_array_equal(got[0], table)
+                assert got[1] == cycles
+
+
+def test_top_dim_is_rejected():
+    with pytest.raises(ValueError, match="top_dim"):
+        cripser.computePH(np.eye(7), maxdim=1, top_dim=True, representatives=True)
+
+
+def test_garbage_collector_is_left_as_it_was():
+    before = gc.isenabled()
+    try:
+        for enabled in (True, False):
+            gc.enable() if enabled else gc.disable()
+            cripser.compute_ph(np.eye(5), representatives=True)
+            assert gc.isenabled() == enabled
+    finally:
+        gc.enable() if before else gc.disable()

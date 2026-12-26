@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from ._distance_assignment import transport_plan, wide_matching
+from .utils import _INF_CUTOFF
 
 
 TensorLike2D = Union[torch.Tensor, Sequence[float], Sequence[Sequence[float]]]
@@ -51,7 +52,9 @@ def _extract_ot_points(
         if dim is not None:
             keep = keep & (points[:, 0].to(torch.int64) == int(dim))
         pairs = points[:, 1:3]
-        finite = torch.isfinite(pairs).all(dim=1)
+        # The core writes infinite values as DBL_MAX and -DBL_MAX.
+        infinite = _INF_CUTOFF if pairs.dtype == torch.float64 else math.inf
+        finite = (pairs.detach().abs() < infinite).all(dim=1)
         keep = keep & finite
         return pairs[keep]
 

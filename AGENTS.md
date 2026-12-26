@@ -30,15 +30,19 @@ ties.
 
 | Input | Path | Files |
 | --- | --- | --- |
-| 1D and 2D (not periodic 1D) | Local pairing, then union-find sweeps, H₀ and H₁ on two threads; scans and sorts on `n_threads` workers | `ph_2d.cpp` |
+| 1D and 2D (not periodic 1D) | Local pairing, then union-find sweeps, H₀ and H₁ on two threads, or both in tiles on `n_threads` workers where that is faster (`tiled_sweeps_pay`); scans and sorts on `n_threads` workers | `ph_2d.cpp` |
 | 3D and 4D, default (`critical=True`) | From critical cells: parallel apparent-pair scan, union-find for H₀ and the top dimension, lock-free reduction of the dimensions between, over F₂ or F_p (`coeff`) | `critical_pairs.cpp`, `lazy_column.h` |
-| `critical=False`, periodic 3D/4D and 1D, `representatives=True` in 3D/4D, past the 32-bit cell limits | Union-find for H₀, then a cohomology reduction of every cell, one thread; the loop is one template over the field (`reduce_columns.h`), compiled for F₂ and for F_p (`coeff`) in separate files | `joint_pairs.cpp`, `compute_pairs.cpp`, `compute_pairs_modp.cpp`, `reduce_columns.h`, `coboundary_enumerator*.cpp` |
-| `top_dim=True` on 2D–4D input, every axis longer than 1, no value at `-inf` or `-DBL_MAX` after the embedding's sign | Union-find on the dual grid (Alexander duality); otherwise the full computation, top dimension kept | `persistence.cpp` (`top_dimension`), `joint_pairs.cpp` |
-| `representatives=True` | Extra reduction for the cycles, after the pairs | `representatives.cpp` |
+| `critical=False`, periodic 1D, past the 32-bit cell limits | Union-find for H₀, its edges listed and sorted on `n_threads` workers, then a cohomology reduction of every cell on one thread; the loop is one template over the field (`reduce_columns.h`), compiled for F₂ and for F_p (`coeff`) in separate files | `joint_pairs.cpp`, `compute_pairs.cpp`, `compute_pairs_modp.cpp`, `reduce_columns.h`, `coboundary_enumerator*.cpp` |
+| `top_dim=True` on 2D–4D input, every axis longer than 1, no value at `-inf` or `-DBL_MAX` after the embedding's sign | Union-find on the dual grid (Alexander duality), for 3D/4D from its critical cells with four or more workers; otherwise the full computation, top dimension kept | `persistence.cpp` (`top_dimension`), `critical_pairs.cpp`, `joint_pairs.cpp` |
+| `representatives=True` | After the pairs: cycles from the minimum spanning tree (H₁) and the dual spanning tree (top dimension), by a reduction only for H₂ in 4D; their pairs in between from `critical_pairs.cpp` with ties in the opposite order | `representatives.cpp` |
 
-The input is copied once into the grid (`fillValues` in `dense_cubical_grids.h`), which
-also rejects NaN. Worker threads come from `parallel.h` (`worker_count`,
-`parallel_blocks`). Zigzag persistence (`zigzag*.cpp`, `cripser/zigzag.py`) is separate;
+The input is copied once into the grid (`fillValues` in `dense_cubical_grids.h`, on
+`n_threads` workers), which also rejects NaN. Worker threads come from
+`parallel.h` (`worker_count`, `parallel_blocks`). Long loops call `check_interrupt`
+(`interrupt.h`), so that Ctrl-C in Python stops them; add it to a new one, and give the
+interrupt to its `parallel_blocks` too. The Euler characteristic curve of
+an image (`euler_curve.cpp`, `cripser/curves.py`) needs neither the grid nor the pairs.
+Zigzag persistence (`zigzag*.cpp`, `cripser/zigzag.py`) is separate;
 its reduction (`zigzag_reduction.cpp`) is one template over F₂ and F_p (`coeff`), with
 the arithmetic of `prime_field.h`, which `lazy_column.h` shares.
 
@@ -114,6 +118,12 @@ Rebuild the Python extension after any change under `src/`:
 pip install -e . --no-build-isolation
 ```
 
+Every binary holds a digest of `src/`, `include/` and `CMakeLists.txt` (`cmake/source_digest.cmake`,
+`src/build_info.h`). `import cripser` in a checkout refuses an extension built from other
+sources, and the tests rebuild it and refuse such CLI programs and C libraries
+(`cripser/_build_check.py`, `tests/conftest.py`). Do not work around the error: rebuild. In a
+checkout synced between machines, build outside it (`cmake -S . -B <dir elsewhere>`).
+
 (Legacy path: `cd src && make all` — keep in sync with CMake if you touch build config, but
 CMake is the canonical build.)
 
@@ -126,16 +136,27 @@ pytest
 `tests/` covers correctness (dimension-by-dimension checks against known topology in
 `test_datasets.py`, and the duality in `test_alexander.py`), the computation from critical
 cells against the reduction of every cell (`test_critical_cells.py`), `top_dim` against the
-full computation (`test_top_dim.py`, `test_periodic.py`), Fortran/C layout handling, memory
-behavior (`test_cripser_memory.py`), representative cycles, vectorization, and comparison
-against GUDHI (`test_compare_gudhi.py`). **Run the full suite after any change to `src/` or
+full computation (`test_top_dim.py`), Fortran/C layout handling, memory
+behavior (`test_cripser_memory.py`), representative cycles against a reduction of the whole
+boundary matrix (`test_representatives.py`), Ctrl-C (`test_interrupt.py`), vectorization, and
+comparison against GUDHI (`test_compare_gudhi.py`). **Run the full suite after any change to `src/` or
 `cripser/`, not just tests that look related** — the C++ core is shared across every binding
 and CLI entry point, so a change can break something non-obviously.
 
 Run it twice, since most tests take the default path: `pytest`, then
 `CRIPSER_CRITICAL=0 pytest` for the reduction of every cell. The variable is read once per
 process, so set it before Python starts. The CLI tests use the programs in `build/`, or in
-`CRIPSER_CLI_DIR`.
+`CRIPSER_CLI_DIR`. The tests always import this checkout, also when another cripser is
+installed. `.github/workflows/tests.yml` runs both on Linux and Windows for every push to
+`main`, pull request and release, and runs the CLI programs under ThreadSanitizer
+(`test_data_races.py`). That job does not reach `representatives.cpp` and
+`euler_curve.cpp`, which only Python calls: after a change to their threads, run them
+under ThreadSanitizer yourself.
+
+Keep the suite small. Extend the test that already covers the behavior before adding
+another, compare with a definition or an independent computation instead of listing
+examples, and loop over inputs inside a test (name them in the assertion message):
+parametrize only what helps to locate a failure. Shared helpers are in `tests/helpers.py`.
 
 Run experiments with new kinds of input (NaN, extreme values, large volumes, many ties)
 under a memory limit (`ulimit -v`, or a job object on Windows): a NaN input once made a 3D
@@ -199,6 +220,14 @@ before/after numbers to the user.
 - In the PR/commit description, state explicitly: what correctness property was preserved
   (which tests confirm it), and what the performance impact is (numbers, or "no
   performance-sensitive path touched" if genuinely true).
+- Keep `docs/release-notes.md` simple: one short item for each change a user notices,
+  under New, Changed, Fixed or Faster, with a link to the manual instead of details.
+  Measurements belong only in `docs/benchmarks.md`: the release notes and the other
+  chapters link to it.
+- Never publish personal information: no machine configuration (CPU, number of cores,
+  memory, operating system, host name), user names or local paths in the documents,
+  outputs of the notebook, commits, pull requests or releases. For timings write "one
+  thread" and "every core".
 - Never commit build artifacts (`build/`, `*.so`, `*.egg-info`, sample data you generated for
   local testing) — check `git status` before staging.
 
@@ -206,7 +235,8 @@ before/after numbers to the user.
 
 Pushing a tag publishes a release: `.github/workflows/build.yml` builds the sdist and the
 wheels (cibuildwheel on Linux, macOS, Windows) and uploads them to PyPI (`cripser`) through
-the `pypi` environment, which has no approval step. Pull requests and manual runs
+the `pypi` environment, which has no approval step, once the wheels, the sdist and the full
+test suite (`tests.yml`) have passed. Pull requests and manual runs
 (`workflow_dispatch`) build without uploading. PyPI never accepts a version number twice.
 
 **Do not bump the version, tag, or push without the user's explicit go-ahead for that
@@ -221,8 +251,11 @@ commit and the planned tag, and wait.
 3. Bump `version` in `pyproject.toml` — the only place it is set (`setup.py` passes it to
    CMake, which compiles it into `cripser.__version__`). Use the next patch version
    (`0.0.N` → `0.0.N+1`) unless the user says otherwise; check the latest with
-   `pip index versions cripser`. In `docs/release-notes.md`, rename the `**Unreleased**`
-   entry to `**vX.Y.Z**`.
+   `pip index versions cripser`. Rename `Unreleased` to `vX.Y.Z` in
+   `docs/release-notes.md`, update the version in `docs/README.md`, and measure
+   `docs/benchmarks.md` again if the times have changed: it shows the released version
+   only. The README and the web page repeat two of its times.
+   Run the notebook again, since its output shows the version.
 4. Commit as `release: vX.Y.Z - <summary>`, with the correctness and performance statement
    required above.
 5. After the go-ahead, push `main` (`git push origin main`), then check the wheel build

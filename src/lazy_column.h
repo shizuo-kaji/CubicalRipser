@@ -207,8 +207,16 @@ public:
     spans.push_back(Span{begin, end, factor});
   }
   void append(std::vector<Term> &out, const Span &span) const {
-    for (const Term *t = span.first; t != span.second; ++t)
-      out.push_back(Term{t->cube, f.mul(t->coef, span.factor)});
+    if (span.factor == 1u) {
+      out.insert(out.end(), span.first, span.second);
+    } else if (span.factor == f.minus_one()) {
+      for (const Term *t = span.first; t != span.second; ++t)
+        out.push_back(Term{t->cube, f.neg(t->coef)});
+    } else {
+      const PrimeMultiplier mul_by(span.factor, f.modulus());
+      for (const Term *t = span.first; t != span.second; ++t)
+        out.push_back(Term{t->cube, mul_by(t->coef)});
+    }
   }
   void note_apparent_pivot(uint32_t i, const Cube &cell, const Cube &coface) {
     pivot_coef[i] = signs.negative(cell, coface) ? f.minus_one() : 1u;

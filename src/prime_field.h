@@ -51,9 +51,30 @@ public:
     return static_cast<uint32_t>(s0 < 0 ? s0 + p_ : s0);
   }
   uint32_t minus_one() const { return p_ - 1; }
+  uint32_t modulus() const { return p_; }
 
 private:
   uint32_t p_;
+};
+
+// Multiplies values in [0, p) by a fixed factor in [0, p), for p < 2^31,
+// without division in the inner loop (Shoup's precomputed quotient).
+class PrimeMultiplier {
+public:
+  PrimeMultiplier(uint32_t factor, uint32_t p)
+      : w_(factor), p_(p),
+        wp_((static_cast<uint64_t>(factor) << 32) / p) {}
+
+  uint32_t operator()(uint32_t a) const {
+    const uint64_t q = (wp_ * a) >> 32;
+    const uint64_t r = static_cast<uint64_t>(a) * w_ - q * p_;
+    return static_cast<uint32_t>(r >= p_ ? r - p_ : r);
+  }
+
+private:
+  uint32_t w_;
+  uint32_t p_;
+  uint64_t wp_;
 };
 
 } // namespace

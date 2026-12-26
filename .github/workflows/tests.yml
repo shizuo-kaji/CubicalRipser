@@ -1,0 +1,87 @@
+name: Tests
+
+# Called by build.yml for pull requests and releases.
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Full suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Every optional dependency: tests that need a missing one are skipped.
+      - name: Install dependencies
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "nanobind>=2.0" numpy pytest gudhi matplotlib Pillow \
+            POT pydicom pynrrd scikit-fmm scikit-image scipy
+
+      - name: Build the extension, both programs and the C API
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_C_API=ON -DBUILD_TESTING=OFF \
+            "-DPython_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')"
+          cmake --build build --config Release --parallel
+          extension=$(cat build/CMakeFiles/_cripser-Release.path)
+          cp "$extension" cripser/
+          # Set, these make a missing program or library an error, not a skip.
+          bin=$PWD/build library=$PWD/build/libcripser.so
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bin=$(cygpath -m "$PWD/build/Release") library=$bin/cripser.dll
+          fi
+          echo "CRIPSER_CLI_DIR=$bin" >> "$GITHUB_ENV"
+          echo "CRIPSER_C_API_LIB=$library" >> "$GITHUB_ENV"
+
+      - name: Test the default computation
+        run: python -m pytest -q -rs
+
+      - name: Test the reduction of every cell
+        env:
+          CRIPSER_CRITICAL: "0"
+        run: python -m pytest -q -rs
+
+  data-races:
+    name: Data races (ThreadSanitizer)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "nanobind>=2.0" numpy pytest setuptools
+
+      - name: Build the programs with ThreadSanitizer
+        run: |
+          cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
+            -DBUILD_PYTHON=OFF -DCMAKE_CXX_FLAGS=-fsanitize=thread
+          cmake --build build-tsan --parallel --target cubicalripser tcubicalripser
+
+      - name: Run them on several threads
+        env:
+          CRIPSER_CLI_DIR: ${{ github.workspace }}/build-tsan
+          TSAN_OPTIONS: exitcode=66
+        run: |
+          # ThreadSanitizer cannot map its memory under the kernel's default.
+          sudo sysctl vm.mmap_rnd_bits=28
+          python -m pytest -q -rs tests/test_data_races.py

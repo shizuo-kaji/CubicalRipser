@@ -24,20 +24,35 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 class DenseCubicalGrids;
 
+// The creator, of dimension dim, and the destroyer of a class as cells; the
+// destroyer's index is NONE when the class never dies.
+struct CellPair {
+  uint8_t dim;
+  Cube creator;
+  Cube destroyer;
+};
+
 class CriticalPairs {
 public:
-  // True when this computation may handle the grid: 3D or 4D input without
-  // periodic axes or representatives, of fewer than 2^32 padded positions.
+  // True when this computation may handle the grid: 3D or 4D input of fewer
+  // than 2^32 padded positions.
   static bool supports(const DenseCubicalGrids &dcg);
 
   // The grid must be built (gridFromArray).
   CriticalPairs(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs);
+  // The same computation with equal births ordered by increasing packed
+  // index, the order of representatives.cpp.  Gives the pairs of dimension 1
+  // to maxdim whose two births differ.
+  CriticalPairs(DenseCubicalGrids &dcg, std::vector<CellPair> &pairs, int maxdim);
   ~CriticalPairs();
 
   // H_0.  Scans the grid for the dimensions up to config.maxdim.  False,
   // with nothing appended, when the input is left to the reduction of every
   // cell because one dimension has 2^31 or more critical cells.
-  bool dimension0();
+  // With `windings`, for a grid of the torus with every axis of length 3 or
+  // more, also gives the edges at which the cycles of the edges so far first
+  // span one more dimension of H_1 of the torus over F_2.
+  bool dimension0(std::vector<Cube> *windings = nullptr);
   // H_dim, for dim = 1, 2, ... in turn up to config.maxdim.  The pairs are
   // appended in the order of joint_pairs.cpp and compute_pairs.cpp, whatever
   // config.num_threads is.

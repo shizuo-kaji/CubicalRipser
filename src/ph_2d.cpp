@@ -20,17 +20,32 @@
  *     the pixels.  Besides the image, the memory is a union-find parent per
  *     vertex and per square, one byte per cell during the scan, and the
  *     sort records of the critical edges.
+ *   - With many critical edges and components (tiled_sweeps_pay), the H_0 and
+ *     H_1 sweeps run in parallel on multiple workers by compressing the
+ *     apparent-pair forest and partitioning critical roots into spatial tiles
+ *     (up to 64 tiles).  Each tile filters guaranteed local cycles with a
+ *     scratch union-find and performs untainted elder-rule merges (and
+ *     one-sided untainted absorptions of a strictly younger root into a
+ *     tainted tile root) using per-root first-cut timestamps.  Cut edges,
+ *     torus edges with nonzero winding parity, edges incident to the outside,
+ *     and deferred edges are stitched sequentially in step order.  To keep
+ *     peak memory bounded, the H_0 and H_1 parallel phases reuse one scratch
+ *     parent array and one first-cut array, release H_0's arrays before H_1,
+ *     and reserve `writepairs` once to its exact final size before emitting
+ *     pairs in parallel.
  */
 
 #include "ph_2d.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <type_traits>
@@ -40,6 +55,7 @@
 #include "config.h"
 #include "cube.h"
 #include "dense_cubical_grids.h"
+#include "interrupt.h"
 #include "parallel.h"
 #include "union_find.h"
 #include "write_pairs.h"
@@ -47,6 +63,198 @@
 namespace {
 
 constexpr uint32_t INVALID_ID = std::numeric_limits<uint32_t>::max();
+// Edges a sweep passes between two looks at Config::interrupt.
+constexpr size_t kInterruptEdges = size_t{1} << 20;
+
+struct FastDivU32 {
+    uint32_t d;
+    uint64_t inv;
+    explicit FastDivU32(uint32_t divisor = 1u)
+        : d(divisor), inv((uint64_t{1} << 32) / divisor) {}
+    inline void divmod(uint32_t n, uint32_t& q, uint32_t& r) const {
+        q = static_cast<uint32_t>((static_cast<uint64_t>(n) * inv) >> 32);
+        r = n - q * d;
+        if (r >= d) { ++q; r -= d; }
+    }
+    inline uint32_t div(uint32_t n) const {
+        uint32_t q, r;
+        divmod(n, q, r);
+        return q;
+    }
+};
+
+struct TileLayout {
+    uint32_t gw, gh, tx, ty, tw, th, nt;
+    FastDivU32 div_gw, div_tw, div_th;
+
+    TileLayout(uint32_t gw_, uint32_t gh_)
+        : gw(gw_ ? gw_ : 1u), gh(gh_ ? gh_ : 1u),
+          tx(1u), ty(1u), tw(1u), th(1u), nt(1u),
+          div_gw(gw_ ? gw_ : 1u), div_tw(1u), div_th(1u) {
+        while (static_cast<uint64_t>(tx) * ty < 64u) {
+            const uint32_t sx = (gw + tx - 1u) / tx;
+            const uint32_t sy = (gh + ty - 1u) / ty;
+            if (sx >= sy && sx >= 32u) tx *= 2u;
+            else if (sy >= 32u) ty *= 2u;
+            else if (sx >= 32u) tx *= 2u;
+            else break;
+        }
+        tw = (gw + tx - 1u) / tx;
+        th = (gh + ty - 1u) / ty;
+        nt = tx * ty;
+        div_tw = FastDivU32(tw);
+        div_th = FastDivU32(th);
+    }
+
+    inline uint32_t tile_of(uint32_t r) const {
+        uint32_t ry, rx;
+        div_gw.divmod(r, ry, rx);
+        return div_tw.div(rx) + tx * div_th.div(ry);
+    }
+};
+
+inline void atomic_min_u32(std::atomic<uint32_t>& a, uint32_t val) {
+    uint32_t cur = a.load(std::memory_order_relaxed);
+    while (val < cur &&
+           !a.compare_exchange_weak(cur, val, std::memory_order_relaxed)) {}
+}
+
+// Compresses the static apparent-pair forest using caller-owned `scratch`
+// (sized to parent.size()), leaving `scratch` allocated for immediate reuse
+// as the tile-local union-find.  On the 2-torus, XOR winding parities to the
+// root are accumulated in `parity`.
+void compress_forest_reuse(std::vector<uint32_t>& parent,
+                           std::vector<uint32_t>& scratch,
+                           std::vector<uint8_t>* parity,
+                           size_t n,
+                           unsigned workers,
+                           cubicalripser::Interrupt* interrupt) {
+    if (n == 0) return;
+    if (scratch.size() != parent.size()) scratch.resize(parent.size());
+    std::vector<uint8_t> out_pty(parity ? n : 0);
+    std::atomic<bool> need_jump{false};
+
+    const uint32_t* p0 = parent.data();
+    uint32_t* p1 = scratch.data();
+    const uint8_t* w0 = parity ? parity->data() : nullptr;
+    uint8_t* w1 = parity ? out_pty.data() : nullptr;
+
+    cubicalripser::parallel_blocks(
+        n, workers,
+        [&](unsigned, size_t b, size_t e) {
+            bool local_need = false;
+            if (!w0) {
+                for (size_t i = b; i < e; ++i) {
+                    if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(interrupt);
+                    uint32_t r = p0[i];
+                    unsigned steps = 0;
+                    while (p0[r] != r && steps < 32u) { r = p0[r]; ++steps; }
+                    p1[i] = r;
+                    if (p0[r] != r) local_need = true;
+                }
+            } else {
+                for (size_t i = b; i < e; ++i) {
+                    if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(interrupt);
+                    uint32_t r = static_cast<uint32_t>(i);
+                    uint8_t acc = 0;
+                    unsigned steps = 0;
+                    while (p0[r] != r && steps < 32u) {
+                        acc ^= w0[r];
+                        r = p0[r];
+                        ++steps;
+                    }
+                    p1[i] = r;
+                    w1[i] = acc;
+                    if (p0[r] != r) local_need = true;
+                }
+            }
+            if (local_need) need_jump.store(true, std::memory_order_relaxed);
+        },
+        interrupt);
+
+    parent.swap(scratch);
+    if (parity) parity->swap(out_pty);
+
+    while (need_jump.load(std::memory_order_relaxed)) {
+        need_jump.store(false, std::memory_order_relaxed);
+        const uint32_t* sp = parent.data();
+        uint32_t* dp = scratch.data();
+        const uint8_t* sw = parity ? parity->data() : nullptr;
+        uint8_t* dw = parity ? out_pty.data() : nullptr;
+        cubicalripser::parallel_blocks(
+            n, workers,
+            [&](unsigned, size_t b, size_t e) {
+                bool local_need = false;
+                if (!sw) {
+                    for (size_t i = b; i < e; ++i) {
+                        if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(interrupt);
+                        uint32_t r = sp[i];
+                        r = sp[r]; r = sp[r]; r = sp[r];
+                        dp[i] = r;
+                        if (sp[r] != r) local_need = true;
+                    }
+                } else {
+                    for (size_t i = b; i < e; ++i) {
+                        if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(interrupt);
+                        uint32_t r = sp[i];
+                        uint8_t acc = sw[i];
+                        acc ^= sw[r]; r = sp[r];
+                        acc ^= sw[r]; r = sp[r];
+                        acc ^= sw[r]; r = sp[r];
+                        dp[i] = r;
+                        dw[i] = acc;
+                        if (sp[r] != r) local_need = true;
+                    }
+                }
+                if (local_need) need_jump.store(true, std::memory_order_relaxed);
+            },
+            interrupt);
+        parent.swap(scratch);
+        if (parity) parity->swap(out_pty);
+    }
+}
+
+struct TileEdge {
+    uint32_t step;
+    uint32_t ru;
+    uint32_t rv;
+};
+
+struct PairRec {
+    uint32_t step;
+    uint32_t younger;
+};
+
+template <typename Item, typename KeyFn>
+void radix_sort_u32(std::vector<Item>& items, unsigned workers, KeyFn key_of,
+                    cubicalripser::Interrupt* interrupt) {
+    const size_t n = items.size();
+    if (n <= 1) return;
+    if (workers <= 1 || n < 16384) {
+        std::sort(items.begin(), items.end(),
+                  [&](const Item& a, const Item& b) { return key_of(a) < key_of(b); });
+        return;
+    }
+    std::vector<Item> tmp(n);
+    std::vector<uint32_t> hist;
+    Item* a = items.data();
+    Item* b = tmp.data();
+    for (unsigned pass = 0; pass < 3u; ++pass) {
+        const unsigned shift = pass * 11u;
+        const Item* src = a;
+        Item* dst = b;
+        if (cubicalripser::radix_pass(
+                n, 2048u, workers, hist,
+                [src, shift, key_of](size_t i) {
+                    return static_cast<unsigned>((key_of(src[i]) >> shift) & 2047u);
+                },
+                [src, dst](size_t i, uint32_t pos) { dst[pos] = src[i]; }, interrupt)) {
+            std::swap(a, b);
+        }
+    }
+    if (a != items.data()) items.swap(tmp);
+}
+
 
 // 16-byte sort record of a critical edge: its birth and its packed coordinate
 // (type, ex, ey).  The records are made in the order of the edge scan (all
@@ -73,6 +281,12 @@ inline bool try_uint_bucket(double d, uint32_t max_value, uint32_t& out) {
     return true;
 }
 
+inline bool try_int32(double d, int32_t& out) {
+    if (!(d >= INT32_MIN && d <= INT32_MAX)) return false;
+    out = static_cast<int32_t>(d);
+    return static_cast<double>(out) == d;
+}
+
 bool detect_counting_sort_limit(const std::vector<SortKey>& keys, uint32_t& max_value) {
     uint32_t observed_max = 0u;
     for (const auto& key : keys) {
@@ -84,52 +298,42 @@ bool detect_counting_sort_limit(const std::vector<SortKey>& keys, uint32_t& max_
     return true;
 }
 
-void counting_sort_by_t(std::vector<SortKey>& keys, uint32_t max_value,
-                        unsigned workers) {
+// Stable counting sort of `keys` ascending by `.t`, integers from `least` to
+// `greatest`, at most 65535 apart.  -0.0 and +0.0 are equal.
+void counting_sort_by_t(std::vector<SortKey>& keys, int32_t least,
+                        int32_t greatest, unsigned workers) {
     const size_t N = keys.size();
     if (N <= 1) return;
 
-    const unsigned bucket_count = max_value + 1u;
+    const auto bucket_of = [least](const SortKey& key) {
+        return static_cast<uint32_t>(static_cast<int32_t>(key.t) - least);
+    };
+    const unsigned bucket_count = static_cast<unsigned>(greatest - least) + 1u;
     std::vector<SortKey> tmp(N);
     const SortKey* src = keys.data();
     SortKey* dst = tmp.data();
 
     if (workers <= 1) {
         std::vector<uint32_t> counts(bucket_count, 0u);
-        for (size_t i = 0; i < N; ++i) {
-            uint32_t bucket = 0;
-            const bool ok = try_uint_bucket(src[i].t, max_value, bucket);
-            (void)ok;
-            counts[bucket]++;
-        }
+        for (size_t i = 0; i < N; ++i) counts[bucket_of(src[i])]++;
         uint32_t sum = 0;
         for (unsigned i = 0; i < bucket_count; ++i) {
             const uint32_t c = counts[i];
             counts[i] = sum;
             sum += c;
         }
-        for (size_t i = 0; i < N; ++i) {
-            uint32_t bucket = 0;
-            const bool ok = try_uint_bucket(src[i].t, max_value, bucket);
-            (void)ok;
-            dst[counts[bucket]++] = src[i];
-        }
+        for (size_t i = 0; i < N; ++i) dst[counts[bucket_of(src[i])]++] = src[i];
         keys.swap(tmp);
         return;
     }
 
     std::vector<uint32_t> histogram;
-    cubicalripser::radix_pass(
-        N, bucket_count, workers, histogram,
-        [src, max_value](size_t i) {
-            uint32_t bucket = 0;
-            const bool ok = try_uint_bucket(src[i].t, max_value, bucket);
-            (void)ok;
-            return bucket;
-        },
-        [src, dst](size_t i, uint32_t pos) { dst[pos] = src[i]; });
-
-    keys.swap(tmp);
+    if (cubicalripser::radix_pass(
+            N, bucket_count, workers, histogram,
+            [src, bucket_of](size_t i) { return bucket_of(src[i]); },
+            [src, dst](size_t i, uint32_t pos) { dst[pos] = src[i]; })) {
+        keys.swap(tmp);
+    }
 }
 
 // LSD radix sort of `keys` ascending by `.t`. Stable for ties (preserves
@@ -191,13 +395,14 @@ void radix_sort_by_t(std::vector<SortKey>& keys, unsigned workers) {
             // the compiler reload them from the stack on every element.
             const SortKey* src = a;
             SortKey* dst = b;
-            cubicalripser::radix_pass(
-                N, BUCKETS, workers, histogram,
-                [src, shift, MASK](size_t i) {
-                    return static_cast<unsigned>((double_to_radix(src[i].t) >> shift) & MASK);
-                },
-                [src, dst](size_t i, uint32_t pos) { dst[pos] = src[i]; });
-            std::swap(a, b);
+            if (cubicalripser::radix_pass(
+                    N, BUCKETS, workers, histogram,
+                    [src, shift, MASK](size_t i) {
+                        return static_cast<unsigned>((double_to_radix(src[i].t) >> shift) & MASK);
+                    },
+                    [src, dst](size_t i, uint32_t pos) { dst[pos] = src[i]; })) {
+                std::swap(a, b);
+            }
         }
     }
     if (a != keys.data()) keys.swap(tmp);
@@ -208,7 +413,7 @@ void sort_keys_by_t(std::vector<SortKey>& keys, unsigned workers) {
 
     uint32_t counting_limit = 0u;
     if (detect_counting_sort_limit(keys, counting_limit)) {
-        counting_sort_by_t(keys, counting_limit, workers);
+        counting_sort_by_t(keys, 0, static_cast<int32_t>(counting_limit), workers);
         return;
     }
     radix_sort_by_t(keys, workers);
@@ -372,7 +577,8 @@ struct PlanarGrid {
 // sort below sees (those below the threshold, and in 2D without a threshold
 // below DBL_MAX also those at it) and about the pixels.
 struct ScanFlags {
-    bool small_int = true;   // every birth is an integer in [0, 65535]
+    bool integral = true;    // every birth is an integer of 32 bits,
+    int32_t least = INT32_MAX, greatest = INT32_MIN;  // from least to greatest
     bool neg_zero = false;   // some birth is -0.0
     // Some pixel is NaN or above the threshold (gridFromArray clamps every
     // other value, the embedded frame included); the order is then not one
@@ -380,10 +586,14 @@ struct ScanFlags {
     bool irregular = false;
 
     void merge(const ScanFlags& o) {
-        small_int = small_int && o.small_int;
+        integral = integral && o.integral;
+        least = std::min(least, o.least);
+        greatest = std::max(greatest, o.greatest);
         neg_zero = neg_zero || o.neg_zero;
         irregular = irregular || o.irregular;
     }
+    // Every birth is an integer in [0, 65535].
+    bool small_int() const { return integral && least >= 0 && greatest <= 0xffff; }
 };
 
 // The computation.  Periodic is for a 2D grid with a periodic axis, along
@@ -461,6 +671,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
     const bool torus = px && py;
     const uint32_t n_outside = !Periodic ? 1u : (torus ? 0u : 2u);
     const size_t nsq = static_cast<size_t>(SH) * SW;
+    const bool scan_squares = !one_dim && nsq > 0;
     // Squares are numbered below sq_ids (see PlanarGrid).
     const size_t sq_ids = static_cast<size_t>(IH) * SW;
     const uint32_t outside_id = static_cast<uint32_t>(sq_ids);
@@ -533,9 +744,11 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
     // path from each square to its parent, kept until both classes that
     // never die are found (see compute_h1_pairs).
     std::vector<uint8_t> s_parity;
+    if (scan_squares) {
+        s_pair.resize(sq_ids);
+    }
     if (want_h1) {
         s_parent.resize(sq_ids + n_outside);
-        s_pair.resize(sq_ids);
         for (uint32_t k = 0; k < n_outside; ++k) s_parent[sq_ids + k] = outside_id + k;
         if constexpr (Periodic) {
             if (torus) s_parity.resize(sq_ids);
@@ -570,11 +783,15 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                         // at the threshold were sorted with the others, and
                         // their births, DBL_MAX or inf, are not integers in
                         // [0, 65535]; 1D input always left them out.
-                        if (!g.one_dim && !(g.threshold < DBL_MAX)) f.small_int = false;
+                        if (!g.one_dim && !(g.threshold < DBL_MAX)) f.integral = false;
                         return;
                     }
-                    uint32_t bucket;
-                    f.small_int = f.small_int && try_uint_bucket(t, 0xffffu, bucket);
+                    int32_t value;
+                    f.integral = f.integral && try_int32(t, value);
+                    if (f.integral) {
+                        f.least = std::min(f.least, value);
+                        f.greatest = std::max(f.greatest, value);
+                    }
                     uint64_t u;
                     std::memcpy(&u, &t, sizeof(u));
                     f.neg_zero = f.neg_zero || (u == (1ULL << 63));
@@ -732,9 +949,9 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 flags[w].merge(f);
             });
 
-        if (!want_h1 || nsq == 0) return merged_flags();
+        if (!scan_squares) return merged_flags();
 
-        uint32_t* const spar = s_parent.data();
+        uint32_t* const spar = want_h1 ? s_parent.data() : nullptr;
         uint8_t* const spair = s_pair.data();
         uint8_t* const sparity = s_parity.empty() ? nullptr : s_parity.data();
         const uint32_t near_id = outside_id;
@@ -775,7 +992,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                     const double c = best_other < nsq_
                         ? g.square_birth(best_other) : std::numeric_limits<double>::infinity();
                     const bool paired = b < c || (!(b > c) && self < best_other);
-                    spar[self] = paired ? best_other : self;
+                    if (spar != nullptr) spar[self] = paired ? best_other : self;
                     spair[self] = paired ? best : S_NONE;
                     if (sparity != nullptr) {
                         // The parity of the step across the edge: an x-edge in
@@ -841,7 +1058,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                         const uint32_t other = self + static_cast<uint32_t>(step[which]);
                         const double c = g.square_birth(other);
                         const bool paired = b < c || (!(b > c) && self < other);
-                        spar[self] = paired ? other : self;
+                        if (spar != nullptr) spar[self] = paired ? other : self;
                         spair[self] = paired ? which : S_NONE;
                         if (sparity != nullptr) sparity[self] = 0;
                     }
@@ -882,7 +1099,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
     const bool guess_distinct = !try_uint_bucket(pix_data[0], 0xffffu, first_bucket);
     ScanFlags flags = guess_distinct ? find_apparent_pairs(std::true_type{})
                                      : find_apparent_pairs(std::false_type{});
-    if (!flags.irregular && flags.neg_zero && guess_distinct == flags.small_int) {
+    if (!flags.irregular && flags.neg_zero && guess_distinct == flags.small_int()) {
         flags = guess_distinct ? find_apparent_pairs(std::false_type{})
                                : find_apparent_pairs(std::true_type{});
     }
@@ -909,7 +1126,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
     const bool split = !drop_at_threshold && threshold < DBL_MAX;
     const uint64_t n_xedges = static_cast<uint64_t>(EX_RANGE_X) * EX_RANGE_Y;
     const uint64_t n_edges = n_xedges + static_cast<uint64_t>(EY_RANGE_X) * EY_RANGE_Y;
-    const bool use_squares = want_h1 && nsq > 0;
+    const bool use_squares = scan_squares;
     const uint8_t* const vpair = v_pair.data();
     const uint8_t* const spair = s_pair.data();
     // Calls emit(t, coord) for the critical edges in [begin, end) of the edge
@@ -1112,14 +1329,23 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 });
             });
     }
+    const size_t critical_vertices = workers <= 1 ? 0u
+        : static_cast<size_t>(std::count(v_pair.begin(), v_pair.end(), uint8_t{V_NONE}));
     std::vector<uint8_t>().swap(v_pair);
     std::vector<uint8_t>().swap(s_pair);
 
     // The sort the full edge list would have had: counting when every birth
     // below the threshold is an integer in [0, 65535], radix otherwise (with
     // NaN, the critical edges are all the edges and decide it themselves).
-    if (all_critical || flags.small_int) {
+    // They differ only in the order of -0.0 and +0.0.  Without a birth of
+    // -0.0, count integers of either sign, unless there are so few edges for
+    // their range that the radix sort is faster.
+    const int64_t range = static_cast<int64_t>(flags.greatest) - flags.least;
+    if (all_critical || (flags.neg_zero && flags.small_int())) {
         sort_keys_by_t(edges, workers);
+    } else if (!flags.neg_zero && flags.integral && range <= 0xffff &&
+               range / 4 <= static_cast<int64_t>(edges.size())) {
+        counting_sort_by_t(edges, flags.least, flags.greatest, workers);
     } else {
         radix_sort_by_t(edges, workers);
     }
@@ -1219,6 +1445,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
         // component's.
 
         for (size_t i = 0; i < edges.size(); ++i) {
+            if (i % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
             const SortKey& e = edges[i];
             if (e.t >= threshold) break; // the rest never enter
             uint32_t etype, ex, ey;
@@ -1280,14 +1507,6 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
         std::vector<WritePairs>().swap(pairs);
     };
 
-    if (!want_h1) {
-        auto h0_pairs = compute_h0_pairs();
-        release_work();
-        if (writepairs.empty()) writepairs.swap(h0_pairs);
-        else append(h0_pairs);
-        return;
-    }
-
     // As in H_0, a root's birth is its component's; the outside's is above
     // every value.
     auto square_root_birth = [&](uint32_t r) -> double {
@@ -1309,6 +1528,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
         };
 
         for (size_t i = edges.size(); i-- > 0;) {
+            if (i % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
             const SortKey& e = edges[i];
             uint32_t etype, ex, ey;
             unpack_edge_coord(e.coord, etype, ex, ey);
@@ -1387,14 +1607,685 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
         return pairs;
     };
 
-    std::vector<WritePairs> h0_pairs;
-    std::vector<WritePairs> h1_pairs;
-    // H0 here and H1 on a second thread.  If that thread cannot be started,
-    // H1 runs here after H0; an exception in either is rethrown here.
-    cubicalripser::parallel_blocks(2, 2, [&](unsigned, size_t begin, size_t) {
-        if (begin == 0) h0_pairs = compute_h0_pairs();
-        else h1_pairs = compute_h1_pairs();
-    });
+    struct H0DeferredResult {
+        std::vector<PairRec> finite;
+        std::vector<uint32_t> essential;
+    };
+
+    const size_t max_uf_nodes = want_h1 ? std::max(nvert, sq_ids + n_outside) : nvert;
+    std::vector<uint32_t> scratch_par;
+    std::unique_ptr<std::atomic<uint32_t>[]> first_cut_buf;
+    auto init_parallel_scratch = [&]() {
+        scratch_par.reserve(max_uf_nodes);
+        first_cut_buf.reset(new std::atomic<uint32_t>[max_uf_nodes]);
+    };
+    auto release_parallel_scratch = [&]() {
+        std::vector<uint32_t>().swap(scratch_par);
+        first_cut_buf.reset();
+    };
+
+    auto run_h0_parallel = [&](size_t h0_end, const TileLayout& tiles) -> H0DeferredResult {
+        compress_forest_reuse(v_parent, scratch_par, nullptr, nvert, workers,
+                              config.interrupt);
+        if (scratch_par.size() < nvert) scratch_par.resize(nvert);
+        std::atomic<uint32_t>* const first_cut = first_cut_buf.get();
+        uint32_t* const lpar_ptr = scratch_par.data();
+        cubicalripser::parallel_blocks(
+            nvert, workers,
+            [&](unsigned, size_t b, size_t e) {
+                for (size_t i = b; i < e; ++i) {
+                    if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    first_cut[i].store(INVALID_ID, std::memory_order_relaxed);
+                    lpar_ptr[i] = static_cast<uint32_t>(i);
+                }
+            },
+            config.interrupt);
+
+        const uint32_t NT = tiles.nt;
+        const uint32_t stride = NT + 1u;
+        std::vector<uint32_t> hist(static_cast<size_t>(workers) * stride, 0u);
+        const SortKey* const ed = edges.data();
+        const uint32_t* const root_ro = v_parent.data();
+
+        // Pass 1: count exact per-(worker, tile) edges & record first_cut on cut edges.
+        cubicalripser::parallel_blocks(
+            h0_end, workers,
+            [&](unsigned w, size_t b, size_t e) {
+                uint32_t* __restrict cnt = hist.data() + static_cast<size_t>(w) * stride;
+                for (size_t i = b; i < e; ++i) {
+                    if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    uint32_t etype, ex, ey;
+                    unpack_edge_coord(ed[i].coord, etype, ex, ey);
+                    const uint32_t v1 = g.vx_lin(ex, ey);
+                    const uint32_t v2 = (etype == 0) ? g.vx_lin(g.next_x(ex), ey)
+                                                     : g.vx_lin(ex, g.next_y(ey));
+                    const uint32_t ru = root_ro[v1];
+                    const uint32_t rv = root_ro[v2];
+                    if (ru == rv) continue;
+                    const uint32_t tu = tiles.tile_of(ru);
+                    const uint32_t tv = tiles.tile_of(rv);
+                    if (tu == tv) {
+                        ++cnt[tu];
+                    } else {
+                        const uint32_t step = static_cast<uint32_t>(i);
+                        atomic_min_u32(first_cut[ru], step);
+                        atomic_min_u32(first_cut[rv], step);
+                        ++cnt[NT];
+                    }
+                }
+            },
+            config.interrupt);
+
+        std::vector<size_t> tile_off(NT + 2u, 0u);
+        size_t total_kept = 0;
+        for (uint32_t t = 0; t <= NT; ++t) {
+            tile_off[t] = total_kept;
+            for (unsigned w = 0; w < workers; ++w) {
+                uint32_t& slot = hist[static_cast<size_t>(w) * stride + t];
+                const uint32_t c = slot;
+                slot = static_cast<uint32_t>(total_kept);
+                total_kept += c;
+            }
+        }
+        tile_off[NT + 1u] = total_kept;
+
+        std::vector<TileEdge> flat_edges(total_kept);
+        TileEdge* const fe = flat_edges.data();
+        cubicalripser::parallel_blocks(
+            h0_end, workers,
+            [&](unsigned w, size_t b, size_t e) {
+                uint32_t* __restrict cur = hist.data() + static_cast<size_t>(w) * stride;
+                for (size_t i = b; i < e; ++i) {
+                    if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    uint32_t etype, ex, ey;
+                    unpack_edge_coord(ed[i].coord, etype, ex, ey);
+                    const uint32_t v1 = g.vx_lin(ex, ey);
+                    const uint32_t v2 = (etype == 0) ? g.vx_lin(g.next_x(ex), ey)
+                                                     : g.vx_lin(ex, g.next_y(ey));
+                    const uint32_t ru = root_ro[v1];
+                    const uint32_t rv = root_ro[v2];
+                    if (ru == rv) continue;
+                    const uint32_t tu = tiles.tile_of(ru);
+                    const uint32_t tv = tiles.tile_of(rv);
+                    const uint32_t bucket = (tu == tv) ? tu : NT;
+                    fe[cur[bucket]++] = {static_cast<uint32_t>(i), ru, rv};
+                }
+            },
+            config.interrupt);
+
+        auto h0_vertex_birth = [&](uint32_t r) -> double {
+            if (!tcon) return pix_data[r];
+            uint32_t ry, rx;
+            tiles.div_gw.divmod(r, ry, rx);
+            return g.t_vertex_birth(rx, ry);
+        };
+
+        std::vector<std::vector<PairRec>> tile_pairs(NT);
+        std::vector<std::vector<TileEdge>> tile_def(NT);
+        const unsigned tile_workers = std::min<unsigned>(workers, NT);
+        cubicalripser::parallel_blocks(
+            NT, tile_workers,
+            [&](unsigned, size_t tb, size_t te) {
+                for (size_t t = tb; t < te; ++t) {
+                    cubicalripser::check_interrupt(config.interrupt);
+                    auto& tp = tile_pairs[t];
+                    auto& td = tile_def[t];
+                    const size_t e_begin = tile_off[t];
+                    const size_t e_end = tile_off[t + 1u];
+                    tp.reserve((e_end - e_begin) / 2u + 16u);
+                    for (size_t idx = e_begin; idx < e_end; ++idx) {
+                        if ((idx - e_begin) % kInterruptEdges == 0) {
+                            cubicalripser::check_interrupt(config.interrupt);
+                        }
+                        const TileEdge& ie = fe[idx];
+                        const uint32_t lr1 = uf_find(scratch_par, ie.ru);
+                        const uint32_t lr2 = uf_find(scratch_par, ie.rv);
+                        if (lr1 == lr2) continue;
+                        scratch_par[lr1] = lr2;
+
+                        const uint32_t r1 = uf_find(v_parent, ie.ru);
+                        const uint32_t r2 = uf_find(v_parent, ie.rv);
+                        const uint32_t fc1 = first_cut[r1].load(std::memory_order_relaxed);
+                        const uint32_t fc2 = first_cut[r2].load(std::memory_order_relaxed);
+                        const bool u1 = (ie.step < fc1);
+                        const bool u2 = (ie.step < fc2);
+                        if (u1 && u2) {
+                            const double rb1 = h0_vertex_birth(r1);
+                            const double rb2 = h0_vertex_birth(r2);
+                            uint32_t younger, older;
+                            if (rb1 > rb2) { younger = r1; older = r2; }
+                            else if (rb1 < rb2) { younger = r2; older = r1; }
+                            else { younger = (r1 > r2) ? r1 : r2; older = (younger == r1) ? r2 : r1; }
+                            const double b = (younger == r1) ? rb1 : rb2;
+                            if (b != ed[ie.step].t) tp.push_back({ie.step, younger});
+                            v_parent[younger] = older;
+                            first_cut[older].store(std::min(fc1, fc2), std::memory_order_relaxed);
+                        } else if (u1 != u2) {
+                            const uint32_t ru_c = u1 ? r1 : r2;
+                            const uint32_t rt_c = u1 ? r2 : r1;
+                            const double bu = h0_vertex_birth(ru_c);
+                            const double bt = h0_vertex_birth(rt_c);
+                            if (bu > bt || (bu == bt && ru_c > rt_c)) {
+                                if (bu != ed[ie.step].t) tp.push_back({ie.step, ru_c});
+                                v_parent[ru_c] = rt_c;
+                            } else {
+                                first_cut[ru_c].store(ie.step, std::memory_order_relaxed);
+                                td.push_back({ie.step, r1, r2});
+                            }
+                        } else {
+                            td.push_back({ie.step, r1, r2});
+                        }
+                    }
+                }
+            },
+            config.interrupt);
+
+        const size_t cut_begin = tile_off[NT];
+        const size_t cut_end = tile_off[NT + 1u];
+        size_t rem_cnt = cut_end - cut_begin;
+        for (uint32_t t = 0; t < NT; ++t) rem_cnt += tile_def[t].size();
+        std::vector<TileEdge> rem;
+        rem.reserve(rem_cnt);
+        rem.insert(rem.end(), flat_edges.begin() + static_cast<std::ptrdiff_t>(cut_begin),
+                   flat_edges.begin() + static_cast<std::ptrdiff_t>(cut_end));
+        std::vector<TileEdge>().swap(flat_edges);
+        for (uint32_t t = 0; t < NT; ++t) {
+            rem.insert(rem.end(), tile_def[t].begin(), tile_def[t].end());
+            std::vector<TileEdge>().swap(tile_def[t]);
+        }
+
+        radix_sort_u32(rem, workers, [](const TileEdge& x) { return x.step; }, config.interrupt);
+
+        std::vector<PairRec> stitch_pairs;
+        stitch_pairs.reserve(rem.size());
+        for (size_t k = 0; k < rem.size(); ++k) {
+            if (k % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+            const TileEdge& ie = rem[k];
+            const uint32_t r1 = uf_find(v_parent, ie.ru);
+            const uint32_t r2 = uf_find(v_parent, ie.rv);
+            if (r1 == r2) continue;
+            const double rb1 = h0_vertex_birth(r1);
+            const double rb2 = h0_vertex_birth(r2);
+            uint32_t younger, older;
+            if (rb1 > rb2) { younger = r1; older = r2; }
+            else if (rb1 < rb2) { younger = r2; older = r1; }
+            else { younger = (r1 > r2) ? r1 : r2; older = (younger == r1) ? r2 : r1; }
+            const double b = (younger == r1) ? rb1 : rb2;
+            if (b != ed[ie.step].t) stitch_pairs.push_back({ie.step, younger});
+            v_parent[younger] = older;
+        }
+        std::vector<TileEdge>().swap(rem);
+
+        std::vector<std::vector<uint32_t>> ess_chunks(workers);
+        const uint32_t* const vp_end = v_parent.data();
+        cubicalripser::parallel_blocks(
+            nvert, workers,
+            [&](unsigned w, size_t b, size_t e) {
+                auto& out = ess_chunks[w];
+                for (size_t i = b; i < e; ++i) {
+                    if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    if (vp_end[i] != static_cast<uint32_t>(i)) continue;
+                    uint32_t vy, vx;
+                    tiles.div_gw.divmod(static_cast<uint32_t>(i), vy, vx);
+                    const double birth = tcon ? g.t_vertex_birth(vx, vy) : pix_data[i];
+                    if (birth < threshold) out.push_back(static_cast<uint32_t>(i));
+                }
+            },
+            config.interrupt);
+        std::vector<uint32_t>().swap(v_parent);
+
+        H0DeferredResult res;
+        size_t finite_pairs = stitch_pairs.size();
+        for (uint32_t t = 0; t < NT; ++t) finite_pairs += tile_pairs[t].size();
+        res.finite.resize(finite_pairs);
+        size_t off = 0;
+        std::copy(stitch_pairs.begin(), stitch_pairs.end(), res.finite.begin() + off);
+        off += stitch_pairs.size();
+        std::vector<PairRec>().swap(stitch_pairs);
+        for (uint32_t t = 0; t < NT; ++t) {
+            std::copy(tile_pairs[t].begin(), tile_pairs[t].end(), res.finite.begin() + off);
+            off += tile_pairs[t].size();
+            std::vector<PairRec>().swap(tile_pairs[t]);
+        }
+        radix_sort_u32(res.finite, workers, [](const PairRec& p) { return p.step; }, config.interrupt);
+
+        size_t ess_cnt = 0;
+        for (unsigned w = 0; w < workers; ++w) ess_cnt += ess_chunks[w].size();
+        res.essential.reserve(ess_cnt);
+        for (unsigned w = 0; w < workers; ++w) {
+            res.essential.insert(res.essential.end(), ess_chunks[w].begin(), ess_chunks[w].end());
+        }
+        return res;
+    };
+
+    auto run_h1_parallel = [&](const TileLayout& tiles) -> std::vector<PairRec> {
+        const size_t M = edges.size();
+        const size_t n_nodes = sq_ids + n_outside;
+        const bool use_torus_parity = Periodic && torus;
+
+        compress_forest_reuse(s_parent, scratch_par, use_torus_parity ? &s_parity : nullptr,
+                              n_nodes, workers, config.interrupt);
+        if (scratch_par.size() < sq_ids) scratch_par.resize(sq_ids);
+        std::atomic<uint32_t>* const first_cut = first_cut_buf.get();
+        uint32_t* const lpar_ptr = scratch_par.data();
+        cubicalripser::parallel_blocks(
+            n_nodes, workers,
+            [&](unsigned, size_t b, size_t e) {
+                for (size_t i = b; i < e; ++i) {
+                    if ((i - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    first_cut[i].store(INVALID_ID, std::memory_order_relaxed);
+                    if (i < sq_ids) lpar_ptr[i] = static_cast<uint32_t>(i);
+                }
+            },
+            config.interrupt);
+
+        auto crossing = [](uint32_t etype, uint32_t ex, uint32_t ey) -> uint8_t {
+            return etype == 0 ? (ey == 0 ? 2u : 0u) : (ex == 0 ? 1u : 0u);
+        };
+
+        const uint32_t NT = tiles.nt;
+        const uint32_t stride = NT + 1u;
+        std::vector<uint32_t> hist(static_cast<size_t>(workers) * stride, 0u);
+        const SortKey* const ed = edges.data();
+        const uint32_t* const root_ro = s_parent.data();
+        const uint8_t* const pty_ro = use_torus_parity ? s_parity.data() : nullptr;
+
+        cubicalripser::parallel_blocks(
+            M, workers,
+            [&](unsigned w, size_t b, size_t e) {
+                uint32_t* __restrict cnt = hist.data() + static_cast<size_t>(w) * stride;
+                for (size_t s = b; s < e; ++s) {
+                    if ((s - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    const size_t i = M - 1u - s;
+                    uint32_t etype, ex, ey;
+                    unpack_edge_coord(ed[i].coord, etype, ex, ey);
+                    uint32_t sq1, sq2;
+                    if (etype == 0) {
+                        sq1 = g.has_above(ey) ? g.sq_lin(ex, g.prev_y(ey)) : outside_id;
+                        sq2 = g.has_below(ey) ? g.sq_lin(ex, ey) : outside_far;
+                    } else {
+                        sq1 = g.has_left(ex) ? g.sq_lin(g.prev_x(ex), ey) : outside_id;
+                        sq2 = g.has_right(ex) ? g.sq_lin(ex, ey) : outside_far;
+                    }
+                    const uint32_t ru = root_ro[sq1];
+                    const uint32_t rv = root_ro[sq2];
+                    uint8_t ew = 0;
+                    if constexpr (Periodic) {
+                        if (use_torus_parity) {
+                            ew = static_cast<uint8_t>(pty_ro[sq1] ^ pty_ro[sq2] ^ crossing(etype, ex, ey));
+                        }
+                    }
+                    if (ru == rv && ew == 0) continue;
+                    if (ew == 0 && ru < outside_id && rv < outside_id) {
+                        const uint32_t tu = tiles.tile_of(ru);
+                        const uint32_t tv = tiles.tile_of(rv);
+                        if (tu == tv) {
+                            ++cnt[tu];
+                            continue;
+                        }
+                    }
+                    const uint32_t step = static_cast<uint32_t>(s);
+                    atomic_min_u32(first_cut[ru], step);
+                    atomic_min_u32(first_cut[rv], step);
+                    ++cnt[NT];
+                }
+            },
+            config.interrupt);
+
+        std::vector<size_t> tile_off(NT + 2u, 0u);
+        size_t total_kept = 0;
+        for (uint32_t t = 0; t <= NT; ++t) {
+            tile_off[t] = total_kept;
+            for (unsigned w = 0; w < workers; ++w) {
+                uint32_t& slot = hist[static_cast<size_t>(w) * stride + t];
+                const uint32_t c = slot;
+                slot = static_cast<uint32_t>(total_kept);
+                total_kept += c;
+            }
+        }
+        tile_off[NT + 1u] = total_kept;
+
+        std::vector<TileEdge> flat_edges(total_kept);
+        TileEdge* const fe = flat_edges.data();
+        cubicalripser::parallel_blocks(
+            M, workers,
+            [&](unsigned w, size_t b, size_t e) {
+                uint32_t* __restrict cur = hist.data() + static_cast<size_t>(w) * stride;
+                for (size_t s = b; s < e; ++s) {
+                    if ((s - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    const size_t i = M - 1u - s;
+                    uint32_t etype, ex, ey;
+                    unpack_edge_coord(ed[i].coord, etype, ex, ey);
+                    uint32_t sq1, sq2;
+                    if (etype == 0) {
+                        sq1 = g.has_above(ey) ? g.sq_lin(ex, g.prev_y(ey)) : outside_id;
+                        sq2 = g.has_below(ey) ? g.sq_lin(ex, ey) : outside_far;
+                    } else {
+                        sq1 = g.has_left(ex) ? g.sq_lin(g.prev_x(ex), ey) : outside_id;
+                        sq2 = g.has_right(ex) ? g.sq_lin(ex, ey) : outside_far;
+                    }
+                    const uint32_t ru = root_ro[sq1];
+                    const uint32_t rv = root_ro[sq2];
+                    uint8_t ew = 0;
+                    if constexpr (Periodic) {
+                        if (use_torus_parity) {
+                            ew = static_cast<uint8_t>(pty_ro[sq1] ^ pty_ro[sq2] ^ crossing(etype, ex, ey));
+                        }
+                    }
+                    if (ru == rv && ew == 0) continue;
+                    const uint32_t step = static_cast<uint32_t>(s);
+                    if (ew == 0 && ru < outside_id && rv < outside_id) {
+                        const uint32_t tu = tiles.tile_of(ru);
+                        const uint32_t tv = tiles.tile_of(rv);
+                        if (tu == tv) {
+                            fe[cur[tu]++] = {step, ru, rv};
+                            continue;
+                        }
+                    }
+                    // On the torus n_outside == 0 so square IDs are < 2^31 - 2,
+                    // leaving bit 31 free to carry the two bits of `ew`.
+                    const uint32_t pru = ru | (static_cast<uint32_t>(ew & 1u) << 31);
+                    const uint32_t prv = rv | (static_cast<uint32_t>((ew >> 1u) & 1u) << 31);
+                    fe[cur[NT]++] = {step, pru, prv};
+                }
+            },
+            config.interrupt);
+
+        if (use_torus_parity) {
+            std::fill(s_parity.begin(), s_parity.end(), uint8_t{0});
+        }
+
+        std::vector<std::vector<PairRec>> tile_pairs(NT);
+        std::vector<std::vector<TileEdge>> tile_def(NT);
+        const unsigned tile_workers = std::min<unsigned>(workers, NT);
+        cubicalripser::parallel_blocks(
+            NT, tile_workers,
+            [&](unsigned, size_t tb, size_t te) {
+                for (size_t t = tb; t < te; ++t) {
+                    cubicalripser::check_interrupt(config.interrupt);
+                    auto& tp = tile_pairs[t];
+                    auto& td = tile_def[t];
+                    const size_t e_begin = tile_off[t];
+                    const size_t e_end = tile_off[t + 1u];
+                    tp.reserve((e_end - e_begin) / 2u + 16u);
+                    for (size_t idx = e_begin; idx < e_end; ++idx) {
+                        if ((idx - e_begin) % kInterruptEdges == 0) {
+                            cubicalripser::check_interrupt(config.interrupt);
+                        }
+                        const TileEdge& ie = fe[idx];
+                        const uint32_t lr1 = uf_find(scratch_par, ie.ru);
+                        const uint32_t lr2 = uf_find(scratch_par, ie.rv);
+                        if (lr1 == lr2) continue;
+                        scratch_par[lr1] = lr2;
+
+                        const uint32_t r1 = uf_find(s_parent, ie.ru);
+                        const uint32_t r2 = uf_find(s_parent, ie.rv);
+                        const uint32_t fc1 = first_cut[r1].load(std::memory_order_relaxed);
+                        const uint32_t fc2 = first_cut[r2].load(std::memory_order_relaxed);
+                        const bool u1 = (ie.step < fc1);
+                        const bool u2 = (ie.step < fc2);
+                        if (u1 && u2) {
+                            const double rb1 = g.square_birth(r1);
+                            const double rb2 = g.square_birth(r2);
+                            uint32_t younger, older;
+                            if (rb1 < rb2) { younger = r1; older = r2; }
+                            else if (rb1 > rb2) { younger = r2; older = r1; }
+                            else { younger = (r1 < r2) ? r1 : r2; older = (younger == r1) ? r2 : r1; }
+                            const double bp = ed[M - 1u - ie.step].t;
+                            const double dp = (younger == r1) ? rb1 : rb2;
+                            if (bp != dp) tp.push_back({ie.step, younger});
+                            s_parent[younger] = older;
+                            first_cut[older].store(std::min(fc1, fc2), std::memory_order_relaxed);
+                        } else if (u1 != u2) {
+                            const uint32_t ru_c = u1 ? r1 : r2;
+                            const uint32_t rt_c = u1 ? r2 : r1;
+                            const double bu = g.square_birth(ru_c);
+                            const double bt = g.square_birth(rt_c);
+                            if (bu < bt || (bu == bt && ru_c < rt_c)) {
+                                const double bp = ed[M - 1u - ie.step].t;
+                                if (bp != bu) tp.push_back({ie.step, ru_c});
+                                s_parent[ru_c] = rt_c;
+                            } else {
+                                first_cut[ru_c].store(ie.step, std::memory_order_relaxed);
+                                td.push_back({ie.step, r1, r2});
+                            }
+                        } else {
+                            td.push_back({ie.step, r1, r2});
+                        }
+                    }
+                }
+            },
+            config.interrupt);
+
+        release_parallel_scratch();
+
+        const size_t cut_begin = tile_off[NT];
+        const size_t cut_end = tile_off[NT + 1u];
+        size_t rem_cnt = cut_end - cut_begin;
+        for (uint32_t t = 0; t < NT; ++t) rem_cnt += tile_def[t].size();
+        std::vector<TileEdge> rem;
+        rem.reserve(rem_cnt);
+        rem.insert(rem.end(), flat_edges.begin() + static_cast<std::ptrdiff_t>(cut_begin),
+                   flat_edges.begin() + static_cast<std::ptrdiff_t>(cut_end));
+        std::vector<TileEdge>().swap(flat_edges);
+        for (uint32_t t = 0; t < NT; ++t) {
+            rem.insert(rem.end(), tile_def[t].begin(), tile_def[t].end());
+            std::vector<TileEdge>().swap(tile_def[t]);
+        }
+
+        radix_sort_u32(rem, workers, [](const TileEdge& x) { return x.step; }, config.interrupt);
+
+        std::vector<PairRec> stitch_pairs;
+        stitch_pairs.reserve(rem.size());
+        uint8_t basis[2] = {0, 0};
+        int classes = 0;
+        for (size_t k = 0; k < rem.size(); ++k) {
+            if (k % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+            const TileEdge& ie = rem[k];
+            const uint32_t idx = static_cast<uint32_t>(M - 1u - ie.step);
+            uint32_t u = ie.ru;
+            uint32_t v = ie.rv;
+            uint8_t ew = 0;
+            if constexpr (Periodic) {
+                if (use_torus_parity) {
+                    ew = static_cast<uint8_t>(((u >> 31) & 1u) | (((v >> 31) & 1u) << 1));
+                    u &= 0x7fffffffu;
+                    v &= 0x7fffffffu;
+                }
+            }
+            uint32_t r1, r2;
+            uint8_t step_pty = 0;
+            bool winding = false;
+            if constexpr (Periodic) winding = torus && classes < 2;
+            if (winding) {
+                uint8_t pa = 0, pb = 0;
+                r1 = uf_find_parity(s_parent, s_parity, u, pa);
+                r2 = uf_find_parity(s_parent, s_parity, v, pb);
+                step_pty = static_cast<uint8_t>(pa ^ pb ^ ew);
+            } else {
+                r1 = uf_find(s_parent, u);
+                r2 = uf_find(s_parent, v);
+            }
+            if (r1 == r2) {
+                if (winding && add_to_basis(basis, 2, step_pty)) {
+                    ++classes;
+                    if (ed[idx].t < threshold) {
+                        stitch_pairs.push_back({ie.step, INVALID_ID});
+                    }
+                }
+                continue;
+            }
+            const double rb1 = square_root_birth(r1);
+            const double rb2 = square_root_birth(r2);
+            uint32_t younger, older;
+            if (rb1 < rb2) { younger = r1; older = r2; }
+            else if (rb1 > rb2) { younger = r2; older = r1; }
+            else { younger = (r1 < r2) ? r1 : r2; older = (younger == r1) ? r2 : r1; }
+            const double bp = ed[idx].t;
+            const double dp = (younger == r1) ? rb1 : rb2;
+            if (bp != dp) {
+                if (dp < threshold) {
+                    stitch_pairs.push_back({ie.step, younger});
+                } else if (Periodic && younger >= outside_id) {
+                    if (bp < threshold) stitch_pairs.push_back({ie.step, younger});
+                } else {
+                    stitch_pairs.push_back({ie.step, younger});
+                }
+            }
+            if (winding) s_parity[younger] = step_pty;
+            s_parent[younger] = older;
+        }
+        std::vector<TileEdge>().swap(rem);
+        std::vector<uint32_t>().swap(s_parent);
+        std::vector<uint8_t>().swap(s_parity);
+
+        size_t total_pairs = stitch_pairs.size();
+        for (uint32_t t = 0; t < NT; ++t) total_pairs += tile_pairs[t].size();
+        std::vector<PairRec> all_p(total_pairs);
+        size_t off = 0;
+        std::copy(stitch_pairs.begin(), stitch_pairs.end(), all_p.begin() + off);
+        off += stitch_pairs.size();
+        std::vector<PairRec>().swap(stitch_pairs);
+        for (uint32_t t = 0; t < NT; ++t) {
+            std::copy(tile_pairs[t].begin(), tile_pairs[t].end(), all_p.begin() + off);
+            off += tile_pairs[t].size();
+            std::vector<PairRec>().swap(tile_pairs[t]);
+        }
+        radix_sort_u32(all_p, workers, [](const PairRec& p) { return p.step; }, config.interrupt);
+        return all_p;
+    };
+
+    auto emit_all_pairs = [&](const TileLayout& h0_tiles,
+                              H0DeferredResult& h0_res,
+                              std::vector<PairRec>& h1_recs,
+                              const std::vector<WritePairs>& h2_pairs) {
+        const size_t n_h0_fin = h0_res.finite.size();
+        const size_t n_h0_ess = h0_res.essential.size();
+        const size_t n_h1 = h1_recs.size();
+        const size_t n_h2 = h2_pairs.size();
+        const size_t total_add = n_h0_fin + n_h0_ess + n_h1 + n_h2;
+        if (total_add == 0) {
+            release_work();
+            return;
+        }
+        const size_t base = writepairs.size();
+        // Exact single allocation avoids vector capacity doubling.
+        writepairs.reserve(base + total_add);
+        writepairs.resize(base + n_h0_fin + n_h0_ess + n_h1,
+                          WritePairs(0, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u));
+        const SortKey* const ed = edges.data();
+        const size_t M = edges.size();
+
+        WritePairs* const dst_h0 = writepairs.data() + base;
+        cubicalripser::parallel_blocks(
+            n_h0_fin, workers,
+            [&](unsigned, size_t b, size_t e) {
+                for (size_t k = b; k < e; ++k) {
+                    if ((k - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                    const uint32_t idx = h0_res.finite[k].step;
+                    const uint32_t younger = h0_res.finite[k].younger;
+                    uint32_t vy, vx;
+                    h0_tiles.div_gw.divmod(younger, vy, vx);
+                    const double birth = tcon ? g.t_vertex_birth(vx, vy) : pix_data[younger];
+                    const double death = ed[idx].t;
+                    uint32_t bx, by, dx, dy;
+                    vertex_parent_pixel(vx, vy, birth, bx, by);
+                    creator_pixel(ed[idx].coord, dx, dy);
+                    dst_h0[k] = WritePairs(0, birth, death, bx, by, 0u, 0u, dx, dy, 0u, 0u);
+                }
+            },
+            config.interrupt);
+        std::vector<PairRec>().swap(h0_res.finite);
+
+        WritePairs* const dst_ess = dst_h0 + n_h0_fin;
+        for (size_t k = 0; k < n_h0_ess; ++k) {
+            if (k % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+            const uint32_t r = h0_res.essential[k];
+            uint32_t vy, vx;
+            h0_tiles.div_gw.divmod(r, vy, vx);
+            const double birth = tcon ? g.t_vertex_birth(vx, vy) : pix_data[r];
+            uint32_t bx, by;
+            vertex_parent_pixel(vx, vy, birth, bx, by);
+            dst_ess[k] = WritePairs(0, birth, threshold, bx, by, 0u, 0u,
+                                    NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
+        }
+        std::vector<uint32_t>().swap(h0_res.essential);
+
+        if (n_h1 > 0) {
+            WritePairs* const dst_h1 = dst_ess + n_h0_ess;
+            cubicalripser::parallel_blocks(
+                n_h1, workers,
+                [&](unsigned, size_t b, size_t e) {
+                    for (size_t k = b; k < e; ++k) {
+                        if ((k - b) % kInterruptEdges == 0) cubicalripser::check_interrupt(config.interrupt);
+                        const uint32_t idx = static_cast<uint32_t>(M - 1u - h1_recs[k].step);
+                        const uint32_t younger = h1_recs[k].younger;
+                        const SortKey& ek = ed[idx];
+                        uint32_t cx, cy;
+                        creator_pixel(ek.coord, cx, cy);
+                        if (younger == INVALID_ID || (Periodic && younger >= outside_id)) {
+                            dst_h1[k] = WritePairs(1, ek.t, threshold, cx, cy, 0u, 0u,
+                                                   NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
+                        } else {
+                            const double dp = g.square_birth(younger);
+                            if (dp < threshold) {
+                                uint32_t dx, dy;
+                                square_pixel(younger, dx, dy);
+                                dst_h1[k] = WritePairs(1, ek.t, dp, cx, cy, 0u, 0u, dx, dy, 0u, 0u);
+                            } else {
+                                dst_h1[k] = WritePairs(1, ek.t, dp, cx, cy, 0u, 0u,
+                                                       NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
+                            }
+                        }
+                    }
+                },
+                config.interrupt);
+            std::vector<PairRec>().swap(h1_recs);
+        }
+
+        release_work();
+        writepairs.insert(writepairs.end(), h2_pairs.begin(), h2_pairs.end());
+    };
+
+    const TileLayout h0_tiles(VH, VW);
+    const size_t h0_end = all_critical
+        ? 0u
+        : static_cast<size_t>(
+              std::lower_bound(edges.begin(), edges.end(), threshold,
+                               [](const SortKey& e, double thr) { return e.t < thr; }) -
+              edges.begin());
+
+    // The tiled sweeps are faster where the plain ones, one thread for each
+    // dimension, wait for memory: with many edges, many components to join
+    // and an order that jumps about the image.  Edges of equal birth come in
+    // the order of the scan, so with few births the plain sweeps are faster;
+    // 64 edges, spread over the order, tell.  The limits are measured.
+    auto tiled_sweeps_pay = [&](unsigned min_workers, size_t min_edges) {
+        if (workers < min_workers || h0_end < min_edges || critical_vertices < nvert / 32u) {
+            return false;
+        }
+        const size_t step = h0_end / 64u;
+        int births = 1;
+        for (size_t i = step; i < 64u * step; i += step) births += edges[i].t != edges[i - step].t;
+        return births >= 16;
+    };
+
+    if (!want_h1) {
+        if (h0_tiles.nt >= 2u && tiled_sweeps_pay(2u, size_t{1} << 18)) {
+            init_parallel_scratch();
+            auto h0_res = run_h0_parallel(h0_end, h0_tiles);
+            release_parallel_scratch();
+            std::vector<PairRec> empty_h1;
+            std::vector<WritePairs> empty_h2;
+            emit_all_pairs(h0_tiles, h0_res, empty_h1, empty_h2);
+        } else {
+            auto h0_pairs = compute_h0_pairs();
+            release_work();
+            if (writepairs.empty()) writepairs.swap(h0_pairs);
+            else append(h0_pairs);
+        }
+        return;
+    }
 
     std::vector<WritePairs> h2_pairs;
     if constexpr (Periodic) {
@@ -1405,9 +2296,37 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
             // On the torus the squares are numbered 0, ..., nsq - 1.
             size_t last = 0;
             double last_birth = g.square_birth(0);
-            for (size_t i = 1; i < nsq; ++i) {
-                const double b = g.square_birth(static_cast<uint32_t>(i));
-                if (b > last_birth) { last = i; last_birth = b; }
+            if (workers <= 1 || nsq < 4096) {
+                for (size_t i = 1; i < nsq; ++i) {
+                    const double b = g.square_birth(static_cast<uint32_t>(i));
+                    if (b > last_birth) { last = i; last_birth = b; }
+                }
+            } else {
+                std::vector<size_t> best_i(workers, 0);
+                std::vector<double> best_b(workers, last_birth);
+                cubicalripser::parallel_blocks(
+                    nsq, workers,
+                    [&](unsigned w, size_t b, size_t e) {
+                        size_t li = b;
+                        double lb = g.square_birth(static_cast<uint32_t>(b));
+                        for (size_t i = b + 1; i < e; ++i) {
+                            if ((i - b) % kInterruptEdges == 0) {
+                                cubicalripser::check_interrupt(config.interrupt);
+                            }
+                            const double v = g.square_birth(static_cast<uint32_t>(i));
+                            if (v > lb) { li = i; lb = v; }
+                        }
+                        best_i[w] = li;
+                        best_b[w] = lb;
+                    },
+                    config.interrupt);
+                for (unsigned w = 0; w < workers; ++w) {
+                    if (best_b[w] > last_birth ||
+                        (best_b[w] == last_birth && best_i[w] < last)) {
+                        last = best_i[w];
+                        last_birth = best_b[w];
+                    }
+                }
             }
             if (last_birth < threshold) {
                 uint32_t bx, by;
@@ -1418,6 +2337,24 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
             }
         }
     }
+
+    const TileLayout h1_tiles(IH, SW);
+    if (h0_tiles.nt >= 2u && h1_tiles.nt >= 2u && tiled_sweeps_pay(4u, size_t{1} << 20)) {
+        init_parallel_scratch();
+        auto h0_res = run_h0_parallel(h0_end, h0_tiles);
+        auto h1_recs = run_h1_parallel(h1_tiles);
+        emit_all_pairs(h0_tiles, h0_res, h1_recs, h2_pairs);
+        return;
+    }
+
+    std::vector<WritePairs> h0_pairs;
+    std::vector<WritePairs> h1_pairs;
+    // H0 here and H1 on a second thread.  If that thread cannot be started,
+    // H1 runs here after H0; an exception in either is rethrown here.
+    cubicalripser::parallel_blocks(2, 2, [&](unsigned, size_t begin, size_t) {
+        if (begin == 0) h0_pairs = compute_h0_pairs();
+        else h1_pairs = compute_h1_pairs();
+    }, config.interrupt);
     release_work();
     writepairs.reserve(writepairs.size() + h0_pairs.size() + h1_pairs.size() + h2_pairs.size());
     append(h0_pairs);

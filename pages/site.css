@@ -146,7 +146,6 @@ input[type=range]::-moz-range-thumb { background: #ff652a; width: 13px; height: 
 .route-groups h3 { font: 500 13px var(--mono); color: var(--muted); margin: 0 0 12px; }
 .route-groups a { display: block; border-top: 1px solid var(--rule); padding: 13px 0; font-weight: 550; }
 .route-groups a::after { content: "→"; float: right; color: var(--blue); }
-.route-groups small { font-weight: 400; color: var(--muted); font-size: 12px; }
 .performance .layout { grid-template-columns: 46% 45%; gap: 9%; }
 .performance { color: white; background: var(--ink); }
 .performance p { color: #d5deee; }
@@ -206,6 +205,7 @@ input[type=range]::-moz-range-thumb { background: #ff652a; width: 13px; height: 
 .table-scroll { overflow-x: auto; }
 table { border-collapse: collapse; min-width: 100%; text-align: left; font-size: 14px; line-height: 1.5; overflow-wrap: normal; }
 th, td { border-bottom: 1px solid var(--rule); padding: 11px 14px; vertical-align: top; }
+td[style*="right"] { white-space: nowrap; }
 th { background: #edf2f8; }
 td code { white-space: nowrap; }
 .listing { background: #102545; color: #f0f4ff; border-radius: 12px; }

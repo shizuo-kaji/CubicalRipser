@@ -4,7 +4,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from cripser.torch import TopologicalLoss, compute_ph, compute_ph_batch
+from cripser.torch import compute_ph, compute_ph_batch
 from cripser.torch_utils import _check_mps_shape
 
 
@@ -15,58 +15,29 @@ def test_mps_coordinate_limit_without_allocation():
         _check_mps_shape((2, 2**24 + 2))
 
 
-@pytest.fixture(params=[torch.float32, torch.float16])
-def images(request):
-    if not hasattr(torch.backends, "mps") or not torch.backends.mps.is_available():
-        pytest.skip("MPS unavailable")
+# The losses run on MPS in test_losses.py.
+@pytest.mark.skipif(not hasattr(torch.backends, "mps") or not torch.backends.mps.is_available(),
+                    reason="MPS unavailable")
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+def test_mps_matches_the_cpu(dtype):
     # A ring and a constant image. All values are exactly representable in fp16.
-    cpu = torch.full((2, 3, 3), 0.5, dtype=request.param)
-    cpu[0].fill_(0.75)
-    cpu[0, 1, 1] = 0.125
-    mps = cpu.to("mps")
-    return cpu.requires_grad_(), mps.requires_grad_()
-
-
-@pytest.fixture(params=["serial", "pool"])
-def executor(request):
-    if request.param == "serial":
-        yield None
-    else:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            yield pool
-
-
-def _compare(images, expected, actual):
-    cpu, mps = images
-    assert len(expected) == len(actual)
-    for reference, result in zip(expected, actual):
-        assert result.device == mps.device and result.dtype == torch.float32
-        assert torch.equal(result.detach().cpu(), reference.detach().float())
-    # Supply finite gradients directly, even for infinite endpoints.
-    torch.autograd.backward(expected, [torch.ones_like(t) for t in expected])
-    torch.autograd.backward(actual, [torch.ones_like(t) for t in actual])
-    assert cpu.grad.count_nonzero() > 0
-    assert mps.grad.device == mps.device and mps.grad.dtype == mps.dtype
-    assert torch.equal(mps.grad.cpu(), cpu.grad)
-
-
-def test_mps_embedded_ph(images):
-    cpu, mps = images
-    expected = compute_ph(cpu[0], filtration="T", embedded=True)
-    actual = compute_ph(mps[0], filtration="T", embedded=True)
-    assert torch.isneginf(actual.detach().cpu()[:, 1]).any()
-    _compare(images, [expected], [actual])
-
-
-def test_mps_batch(images, executor):
-    cpu, mps = images
-    expected = compute_ph_batch(-cpu)
-    actual = compute_ph_batch(-mps, executor=executor)
-    assert [len(t) for t in actual] == [2, 1]
-    _compare(images, expected, actual)
-
-
-def test_mps_topological_loss(images, executor):
-    cpu, mps = images
-    loss = TopologicalLoss(reduction="none")
-    _compare(images, [loss(cpu)], [loss(mps, executor=executor)])
+    image = torch.full((2, 3, 3), 0.5, dtype=dtype)
+    image[0].fill_(0.75)
+    image[0, 1, 1] = 0.125
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for compute in (
+            lambda x, _: [compute_ph(x[0], filtration="T", embedded=True)],
+            lambda x, _: compute_ph_batch(-x), lambda x, executor: compute_ph_batch(-x, executor=executor),
+        ):
+            cpu, mps = image.clone().requires_grad_(), image.to("mps").requires_grad_()
+            expected, actual = compute(cpu, None), compute(mps, pool)
+            assert len(expected) == len(actual)
+            for reference, result in zip(expected, actual):
+                assert result.device == mps.device and result.dtype == torch.float32
+                assert torch.equal(result.detach().cpu(), reference.detach().float())
+            # Supply finite gradients directly, even for infinite endpoints.
+            for tables in (expected, actual):
+                torch.autograd.backward(tables, [torch.ones_like(t) for t in tables])
+            assert cpu.grad.count_nonzero() > 0
+            assert mps.grad.device == mps.device and mps.grad.dtype == mps.dtype
+            assert torch.equal(mps.grad.cpu(), cpu.grad)

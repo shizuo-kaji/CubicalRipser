@@ -106,8 +106,12 @@ constructions and with or without `embedded`; `maxdim` is ignored.
 By Alexander duality, the top-dimensional classes of one construction
 correspond to the H₀ classes of the other construction with the embedding
 flipped, with `(birth, death)` mapped to `(-death, -birth)`. These are computed
-by union-find, which takes less time and memory than reducing every cell; the
-default computation of 3D/4D input from its critical cells can take less.
+by union-find, which takes less time and memory than reducing every cell. For
+3D/4D input, four or more workers find them
+[from the critical cells](cli.md#computation-from-critical-cells) of the dual,
+in less time and memory than every dimension takes; the output is the same for
+any worker count. For 2D input the default computation of both dimensions,
+which uses the same duality for H₁, can take less time than the shortcut.
 An input with an axis of length 1, or with a value of `-inf` or `-DBL_MAX`
 (`+inf` or `DBL_MAX` with `embedded`), is computed in full and the top
 dimension kept: the dual cannot represent such values. With
@@ -165,21 +169,11 @@ for this. Over another [coefficient field](#coefficient-fields) this count can
 differ on the 3- and 4-torus, which are then computed in full.
 
 2D input with a periodic axis is computed by the dedicated 2D algorithm, which
-computes H₁ by the same duality; it takes about 10% longer than without
-periodic axes. 1D input with a periodic axis is computed by the general
-algorithm used for 3D and 4D input, which limits each axis to 32760. In 3D and
-4D, essential classes in dimension 1 and above lengthen the cohomology
-reduction, and periodic axes rule out the faster
-[computation from critical cells](cli.md#computation-from-critical-cells).
-Compared with reducing every cell without periodic axes:
-
-| Random input, every axis periodic | Time | Memory |
-| --- | --- | --- |
-| 100³ | 1.7× | — |
-| 28⁴ | 6.5× | 4.4× |
-
-`top_dim=True` is not affected by this, except on the 3- and 4-torus over
-F_p for p other than 2 (see [coefficient fields](#coefficient-fields)).
+computes H₁ by the same duality. 1D input with a periodic axis is computed by
+the general reduction of every cell, which limits each axis to 32760. 3D and 4D
+input is computed [from its critical cells](cli.md#computation-from-critical-cells),
+as without periodic axes. Periodic axes can take more
+[time and memory](benchmarks.md#options), most of all in 4D.
 
 ## Coefficient fields
 
@@ -211,13 +205,10 @@ For p other than 2 the computation takes the same paths as over F₂, from
 [critical cells](cli.md#computation-from-critical-cells) on every core by
 default, except that `top_dim=True` on the 3- and 4-torus computes in full.
 `representatives=True` is not available. The matrix reductions carry a
-coefficient with each entry. On bonsai 128³ (24 cores), F₃ took 0.19 s and
-0.09 GiB by default, as F₂ did, and 1.3 s, 0.33 GiB with `critical=False`
-(F₂: 1.2 s, 0.27 GiB). Where the reduction takes much of the time it is
-slower: on 36⁴ uniform noise (V), F₃ took 2.6 s and 0.98 GiB, F₂ 2.3 s and
-0.72 GiB. From critical cells the reduced columns keep each coefficient in
-1 byte for p < 2⁸, 2 for p < 2¹⁶ and 4 otherwise: on 160³ uniform noise (V),
-F₃ took 0.53 GiB and F_p with p = 2³¹ − 1 0.65 GiB, against 0.47 GiB over F₂.
+coefficient with each entry; from critical cells the reduced columns keep it in
+1 byte for p < 2⁸, 2 for p < 2¹⁶ and 4 otherwise. This takes more
+[time and memory](benchmarks.md#options) than over F₂ where the
+reduction is a large part of the computation, as for 4D noise.
 
 ## Creator and destroyer cells
 

@@ -8,6 +8,7 @@ torch = pytest.importorskip("torch")
 
 import cripser
 from cripser.torch import TopologicalLoss, compute_ph_batch
+from helpers import torch_devices
 
 
 def test_torch_namespace_is_lazy_and_does_not_require_pot():
@@ -21,6 +22,10 @@ assert "ot" not in sys.modules
 assert api.compute_ph is api.compute_ph_torch is cripser.compute_ph_torch
 assert api.finite_lifetimes is cripser.finite_lifetimes
 assert api.persistence_image is cripser.persistence_image
+assert api.fit_persistence_image is cripser.fit_persistence_image
+losses = {"TopologicalLoss", "LandscapeLoss", "WassersteinLoss", "TotalPersistenceLoss"}
+assert set(api.__all__) - losses - {"compute_ph_batch", "betti_numbers"} <= set(dir(cripser))
+assert api.persistence_landscape is cripser.persistence_landscape
 """], check=True)
 
 
@@ -29,6 +34,7 @@ assert api.persistence_image is cripser.persistence_image
     ((3, 4, 5), dict(top_dim=True, embedded=True, location="none")),
     ((2, 3, 4, 5), dict(filtration="T", periodic=(True, False, False), coeff=3, critical=False)),
     ((2, 3, 3, 3, 3), dict(maxdim=2, coeff=5)),
+    ((2, 9, 8), dict(threshold=0.4)),
 ])
 def test_batch_matches_independent_diagrams_and_gradients(shape, options):
     x = torch.rand((*shape, 2), dtype=torch.double, generator=torch.Generator().manual_seed(32))
@@ -44,19 +50,17 @@ def test_batch_matches_independent_diagrams_and_gradients(shape, options):
             assert torch.equal(torch.autograd.grad(tables, x, gradients)[0], expected_grad)
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_batch_ragged_tables_and_partial_backward(device):
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA unavailable")
-    x = torch.tensor([[[0., 1.], [1., 0.]], [[0., 0.], [0., 0.]]],
-                     device=device, requires_grad=True)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = compute_ph_batch(x, executor=pool)
-    assert first.shape == (2, 9) and second.shape == (1, 9)
-    assert first.device == second.device == x.device
-    first[:, 1].sum().backward()
-    assert torch.equal(x.grad[0], torch.eye(2, device=device))
-    assert not x.grad[1].any()
+def test_batch_ragged_tables_and_partial_backward():
+    for device in torch_devices():
+        x = torch.tensor([[[0., 1.], [1., 0.]], [[0., 0.], [0., 0.]]],
+                         device=device, requires_grad=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = compute_ph_batch(x, executor=pool)
+        assert first.shape == (2, 9) and second.shape == (1, 9)
+        assert first.device == second.device == x.device
+        first[:, 1].sum().backward()
+        assert torch.equal(x.grad[0], torch.eye(2, device=device))
+        assert not x.grad[1].any()
 
 
 def test_batch_shape_and_worker_validation():
@@ -125,47 +129,6 @@ def test_missing_target_bars_and_zero_foreground():
     assert p.grad.count_nonzero().item() == 1
 
 
-@pytest.mark.parametrize("reduction", ["mean", "sum", "none"])
-@pytest.mark.parametrize("shape", [(1, 1), (3, 1, 1), (2, 3, 1, 1), (2, 3, 1, 1, 1)])
-def test_independent_batch_and_channel_maps(shape, reduction):
-    dims = 3 if len(shape) == 5 else 2
-    p = torch.rand(shape).transpose(0, 1) if len(shape) > 3 else torch.rand(shape)
-    p.requires_grad_()
-    value = TopologicalLoss(spatial_dims=dims, reduction=reduction)(p)
-    expected = (1 - p).square().reshape(p.shape[:-dims])
-    if reduction != "none":
-        expected = expected.mean() if reduction == "mean" else expected.sum()
-    torch.testing.assert_close(value, expected)
-    value.sum().backward()
-    divisor = p.numel() if reduction == "mean" else 1
-    torch.testing.assert_close(p.grad, 2 * (p - 1) / divisor)
-
-
-@pytest.mark.parametrize("reduction", ["mean", "sum", "none"])
-def test_empty_batch_allows_backward(reduction):
-    p = torch.empty(0, 1, 4, 5, requires_grad=True)
-    value = TopologicalLoss(reduction=reduction)(p)
-    assert value.shape == ((0, 1) if reduction == "none" else ())
-    assert value.sum().item() == 0
-    value.sum().backward()
-    assert p.grad.shape == p.shape
-
-
-def test_executor_preserves_map_order_and_gradients():
-    image = torch.tensor([[0.9, 0.1, 0.5], [0.7, 0.2, 0.6]], dtype=torch.double)
-    scale = torch.arange(1, 7).reshape(2, 3, 1, 1) / 6
-    p = (scale * image).transpose(0, 1).transpose(-1, -2).requires_grad_()
-    loss = TopologicalLoss(reduction="none")
-    expected = torch.stack([loss(m) for batch in p for m in batch]).reshape(3, 2)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        actual = loss(p, executor=pool)
-        assert pool.submit(int, 1).result() == 1  # The caller still owns the pool.
-    assert torch.equal(actual, expected)
-    weights = torch.arange(1, 7, dtype=p.dtype).reshape(3, 2)
-    assert torch.equal(torch.autograd.grad(actual, p, weights)[0],
-                       torch.autograd.grad(expected, p, weights)[0])
-
-
 @pytest.mark.parametrize("context", [torch.no_grad, torch.inference_mode])
 def test_inference_skips_endpoint_indices(context, monkeypatch):
     def unexpected(*args, **kwargs):
@@ -214,13 +177,10 @@ def test_thread_defaults_and_overrides(monkeypatch):
             assert calls == [expected, expected]
 
 
-@pytest.mark.parametrize("target", [(), (1, 0, 0), (-1,), (1, 0.5), (True,)])
-def test_invalid_betti_targets(target):
-    with pytest.raises(ValueError, match="target_betti"):
-        TopologicalLoss(target)
-
-
 def test_invalid_arguments():
+    for target in [(), (1, 0, 0), (-1,), (1, 0.5), (True,)]:
+        with pytest.raises(ValueError, match="target_betti"):
+            TopologicalLoss(target)
     with pytest.raises(ValueError, match="reduction"):
         TopologicalLoss(reduction="median")
     for n in (-1, True, False, 1.5):

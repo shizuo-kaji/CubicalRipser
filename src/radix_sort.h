@@ -40,6 +40,11 @@ inline void radix_sort_cubes_by_u64(std::vector<Cube> &cubes, KeyFn key_fn) {
           static_cast<size_t>((key_fn(cube) >> shift) & kBucketMask);
       ++histogram[bucket];
     }
+    if (!src->empty() &&
+        histogram[static_cast<size_t>((key_fn((*src)[0]) >> shift) & kBucketMask)] ==
+            src->size()) {
+      continue;
+    }
 
     size_t offset = 0;
     for (size_t bucket = 0; bucket < kBucketCount; ++bucket) {

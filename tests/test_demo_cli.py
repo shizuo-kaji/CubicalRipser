@@ -9,13 +9,12 @@ import cripser
 from demo import cr
 
 
-@pytest.mark.parametrize("suffix", [".txt", ".complex"])
-def test_demo_reads_volume_in_array_axis_order(tmp_path, suffix):
+def test_demo_reads_volume_in_array_axis_order(tmp_path):
     volume = np.arange(24, dtype=np.float64).reshape(2, 3, 4)
-    path = tmp_path / ("volume" + suffix)
-    cripser.save_image(volume, path)
-    loaded, _ = cr.load_vol([str(path)])
-    np.testing.assert_array_equal(loaded, volume)
+    for name in ("volume.txt", "volume.complex"):
+        cripser.save_image(volume, tmp_path / name)
+        loaded, _ = cr.load_vol([str(tmp_path / name)])
+        np.testing.assert_array_equal(loaded, volume)
 
 
 @pytest.mark.parametrize("backend", ["cubicalripser", "gudhi"])
@@ -57,3 +56,16 @@ def test_demo_numpy_batch_preserves_input_on_rerun(tmp_path):
     np.testing.assert_array_equal(np.load(path), field)
     np.testing.assert_array_equal(np.load(tmp_path / "field.ph.npy"), cripser.computePH_T(field + 7))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["field.npy", "field.ph.npy"]
+
+
+@pytest.mark.parametrize("options", [[], ["--sort"], ["-it", "npy"]])
+def test_demo_stacks_a_directory_in_numeric_order(tmp_path, options):
+    slices = np.random.default_rng(0).random((4, 5, 6))
+    scan = tmp_path / "scan [1]"  # not a pattern for the files
+    scan.mkdir()
+    for values, name in zip(slices, ["s1_1", "s1_2", "s1_10", "s2_1"]):
+        np.save(scan / f"{name}.npy", values)
+    output = tmp_path / "out.npy"
+    subprocess.run([sys.executable, str(Path(cr.__file__)), str(scan), *options,
+                    "-o", str(output)], check=True)
+    np.testing.assert_array_equal(np.load(output), cripser.computePH(slices))

@@ -10,6 +10,7 @@ You should have received a copy of the GNU Lesser General Public License along
 with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <algorithm>
 #include <cfloat>
 #include <cstdint>
 #include <cstring>
@@ -20,11 +21,14 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <utility>
 #include <vector>
 
+#include "build_info.h"
 #include "cube.h"
 #include "write_pairs.h"
 #include "config.h"
 #include "dense_cubical_grids.h"
+#include "euler_curve.h"
 #include "persistence.h"
+#include "python_interrupt.h"
 #include "representatives.h"
 
 #include <nanobind/nanobind.h>
@@ -72,6 +76,35 @@ uint8_t periodic_axes(nb::handle periodic, size_t ndim) {
     }
     return mask;
 }
+
+// A list whose items are all set afterwards.
+nb::object list_of_length(Py_ssize_t n) {
+    PyObject *list = PyList_New(n);
+    if (list == nullptr) throw nb::python_error();
+    return nb::steal(list);
+}
+void set_item(const nb::object &list, Py_ssize_t i, nb::object item) {
+    if (!item.is_valid() || PyList_SetItem(list.ptr(), i, item.release().ptr()) != 0)
+        throw nb::python_error();
+}
+
+// Python's garbage collector is off while this exists, unless it was before.
+class NoGarbageCollection {
+public:
+    NoGarbageCollection()
+        : gc(nb::module_::import_("gc")), was_on(nb::cast<bool>(gc.attr("isenabled")())) {
+        if (was_on) gc.attr("disable")();
+    }
+    ~NoGarbageCollection() {
+        if (was_on) gc.attr("enable")();
+    }
+    NoGarbageCollection(const NoGarbageCollection &) = delete;
+    NoGarbageCollection &operator=(const NoGarbageCollection &) = delete;
+
+private:
+    const nb::module_ gc;
+    const bool was_on;
+};
 
 // Persistent homology of `img` under the requested construction.
 template <typename Input>
@@ -148,10 +181,10 @@ nb::object computePH(
     // caller's frame keeps `img` alive, so `img.data()` stays valid.  Without
     // this, threaded batch processing over many images serialises completely.
     // It must be re-acquired before any Python object is created below.
-    const Persistence persistence = [&] {
-        nb::gil_scoped_release no_gil;
+    const Persistence persistence = without_gil([&](cubicalripser::Interrupt *interrupt) {
+        config.interrupt = interrupt;
         return compute_persistence(dcg, img.data(), fortran_order, config);
-    }(); // GIL re-acquired here
+    }); // GIL re-acquired here
     const std::vector<WritePairs> &writepairs = persistence.pairs;
     const InputCoordinates &input_voxel = persistence.input_voxel;
     const int64_t p = static_cast<int64_t>(writepairs.size());
@@ -182,14 +215,12 @@ nb::object computePH(
         return nb::cast(result);
     }
 
-    // The ordinary PH calculation above deliberately remains unchanged.  Only
-    // this opt-in branch performs direct boundary reduction with column
-    // tracking, which is what supplies homology (rather than cohomology)
-    // cycles.
-    const auto representative_cycles = [&] {
-        nb::gil_scoped_release no_gil;
+    // The computation above gives no homology cycles; only this opt-in branch
+    // computes them.
+    const auto representative_cycles = without_gil([&](cubicalripser::Interrupt *interrupt) {
+        config.interrupt = interrupt;
         return compute_homology_representatives(&dcg, config);
-    }();
+    });
 
     struct RepresentativeKey {
         uint8_t dim;
@@ -256,7 +287,11 @@ nb::object computePH(
         return i;
     };
 
+    // None of the new lists is garbage, and the garbage collector would go
+    // through all of them again and again.
+    const NoGarbageCollection paused;
     nb::list python_cycles;
+    size_t made = 0; // cells
     for (const auto &pair : writepairs) {
         size_t i = take(exact_groups,
                         {pair.dim, double_bits(pair.birth), double_bits(pair.death)});
@@ -270,21 +305,23 @@ nb::object computePH(
         }
 
         const auto &cycle = representative_cycles[i];
-        nb::list python_chain;
+        nb::object python_chain = list_of_length(static_cast<Py_ssize_t>(cycle.cells.size()));
+        Py_ssize_t at = 0;
         for (const Cube &cell : cycle.cells) {
+            // A signal whose handler raises, as that of Ctrl-C, ends this too.
+            if ((++made & 0xffff) == 0 && PyErr_CheckSignals() != 0)
+                throw nb::python_error();
             // Lists keep the variable ambient dimension simple while remaining
             // directly usable as ``np.asarray(cycle, dtype=np.uint32)``.
-            nb::list encoded_cell;
-            encoded_cell.append(cell.x());
-            encoded_cell.append(cell.y());
-            encoded_cell.append(cell.z());
-            if (dcg.dim == 4) {
-                encoded_cell.append(cell.w());
-                encoded_cell.append(cell.m());
-            } else {
-                encoded_cell.append(cell.m());
-            }
-            python_chain.append(std::move(encoded_cell));
+            // They are made at their final length: there can be millions.
+            const long entries[5] = {static_cast<long>(cell.x()), static_cast<long>(cell.y()),
+                                     static_cast<long>(cell.z()),
+                                     static_cast<long>(dcg.dim == 4 ? cell.w() : cell.m()),
+                                     static_cast<long>(cell.m())};
+            nb::object encoded_cell = list_of_length(dcg.dim == 4 ? 5 : 4);
+            for (Py_ssize_t a = 0; a < (dcg.dim == 4 ? 5 : 4); ++a)
+                set_item(encoded_cell, a, nb::steal(PyLong_FromLong(entries[a])));
+            set_item(python_chain, at++, std::move(encoded_cell));
         }
         python_cycles.append(std::move(python_chain));
     }
@@ -305,9 +342,87 @@ nb::object computePH_construction(
                      coeff);
 }
 
+// Arrays of any memory layout, for the Euler characteristic curve.
+template <typename Input> using StridedInput = nb::ndarray<const Input, nb::device::cpu>;
+using Grid1D = nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+
+template <typename Input>
+EulerImage<Input> euler_image(const StridedInput<Input> &img, bool tconstruction,
+                              nb::handle periodic, int n_threads) {
+    if (img.ndim() < 1 || img.ndim() > 4) {
+        throw std::invalid_argument("the image of an Euler curve must have 1 to 4 dimensions");
+    }
+    if (reinterpret_cast<std::uintptr_t>(img.data()) % alignof(Input)) {
+        throw std::invalid_argument("the image of an Euler curve must be aligned");
+    }
+    EulerImage<Input> image;
+    image.data = img.data();
+    image.dim = static_cast<uint8_t>(img.ndim());
+    image.periodic = periodic_axes(periodic, img.ndim());
+    image.tconstruction = tconstruction;
+    image.num_threads = n_threads;
+    for (size_t a = 0; a < img.ndim(); ++a) {
+        const bool circle = (image.periodic >> a) & 1;
+        if (img.shape(a) < (circle ? 2u : 1u)) {
+            throw std::invalid_argument(
+                "axis " + std::to_string(a) + " has length " + std::to_string(img.shape(a)) +
+                (circle ? "; a periodic axis needs length at least 2"
+                        : "; every axis must be non-empty"));
+        }
+        image.shape[a] = img.shape(a);
+        image.stride[a] = img.stride(a);
+    }
+    return image;
+}
+
+std::vector<double> to_vector(const Grid1D &values) {
+    return std::vector<double>(values.data(), values.data() + values.shape(0));
+}
+
+template <typename Input>
+nb::object eulerCurve(StridedInput<Input> img, Grid1D grid, bool average, bool tconstruction,
+                      nb::handle periodic, int n_threads) {
+    EulerImage<Input> image = euler_image(img, tconstruction, periodic, n_threads);
+    const std::vector<double> at = to_vector(grid);
+    const std::vector<double> curve = without_gil([&](cubicalripser::Interrupt *interrupt) {
+        image.interrupt = interrupt;
+        return euler_curve(image, at, average);
+    });
+    double *data = new double[curve.size()];
+    std::copy(curve.begin(), curve.end(), data);
+    nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<double *>(p); });
+    const size_t shape[1] = {curve.size()};
+    return nb::cast(nb::ndarray<nb::numpy, double, nb::ndim<1>>(data, 1, shape, owner));
+}
+
+template <typename Input>
+nb::object eulerGradient(StridedInput<Input> img, Grid1D grid, Grid1D weight, bool tconstruction,
+                         nb::handle periodic, int n_threads) {
+    EulerImage<Input> image = euler_image(img, tconstruction, periodic, n_threads);
+    const std::vector<double> at = to_vector(grid), by = to_vector(weight);
+    double *data = new double[img.size()];
+    nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<double *>(p); });
+    without_gil([&](cubicalripser::Interrupt *interrupt) {
+        image.interrupt = interrupt;
+        euler_gradient(image, at, by, data);
+        return true;
+    });
+    return nb::cast(nb::ndarray<nb::numpy, double>(data, img.ndim(), image.shape, owner));
+}
+
+unsigned long main_thread = 0;
+
 } // namespace
 
+void remember_main_thread() {
+    main_thread = nb::cast<unsigned long>(
+        nb::module_::import_("threading").attr("main_thread")().attr("ident"));
+}
+
+bool on_main_thread() { return PyThread_get_thread_ident() == main_thread; }
+
 NB_MODULE(_cripser, m) {
+    remember_main_thread();
     m.doc() = "Persistent homology of cubical complexes (CubicalRipser)";
 
     const auto def_computePH = [&m](const char *name, auto function, auto arr, const char *doc) {
@@ -318,20 +433,41 @@ NB_MODULE(_cripser, m) {
               nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false,
               nb::arg("critical") = true, nb::arg("coeff") = 2);
     };
-    // Match float32 exactly. Keep the double overload as the only
-    // conversion target, including for integers beyond float32 precision.
+    // Match float32 and the integer types of images exactly: the grid copy
+    // widens them, without an array of doubles before it. Keep the double
+    // overload as the only conversion target.
     const char *v = "Compute Persistent Homology (V-construction)";
     const char *t = "Compute Persistent Homology (T-construction)";
-    def_computePH("computePH", &computePH_construction<false, float>, nb::arg("arr").noconvert(), v);
+    const auto def_exact = [&](auto value) {
+        using Input = decltype(value);
+        def_computePH("computePH", &computePH_construction<false, Input>, nb::arg("arr").noconvert(), v);
+        def_computePH("computePH_T", &computePH_construction<true, Input>, nb::arg("arr").noconvert(), t);
+    };
+    def_exact(float{});
+    def_exact(uint8_t{});
+    def_exact(int16_t{});
+    def_exact(uint16_t{});
+    def_exact(int32_t{});
     def_computePH("computePH", &computePH_construction<false, double>, nb::arg("arr"), v);
-    def_computePH("computePH_T", &computePH_construction<true, float>, nb::arg("arr").noconvert(), t);
     def_computePH("computePH_T", &computePH_construction<true, double>, nb::arg("arr"), t);
 
     bind_zigzag(m);
+
+    const auto def_euler = [&m](auto curve, auto gradient, auto arr) {
+        m.def("eulerCurve", curve, "Euler characteristic curve of an image",
+              arr, nb::arg("grid"), nb::arg("average") = true, nb::arg("tconstruction") = false,
+              nb::arg("periodic") = false, nb::arg("n_threads") = 0);
+        m.def("eulerGradient", gradient, "Derivative of a weighted sum of an averaged Euler curve",
+              arr, nb::arg("grid"), nb::arg("weight"), nb::arg("tconstruction") = false,
+              nb::arg("periodic") = false, nb::arg("n_threads") = 0);
+    };
+    def_euler(&eulerCurve<float>, &eulerGradient<float>, nb::arg("arr").noconvert());
+    def_euler(&eulerCurve<double>, &eulerGradient<double>, nb::arg("arr"));
 
 #ifdef VERSION_INFO
     m.attr("__version__") = VERSION_INFO;
 #else
     m.attr("__version__") = "dev";
 #endif
+    m.attr("_source_digest") = CRIPSER_SOURCE_DIGEST;
 }

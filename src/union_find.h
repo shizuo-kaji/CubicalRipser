@@ -90,38 +90,78 @@ inline UnionFind::UnionFind(DenseCubicalGrids* _dcg) {
 	parent.resize(static_cast<size_t>(n));
 	birthtime.resize(static_cast<size_t>(n));
 
-	uint32_t i=0;
 	const double threshold = _dcg->threshold;
-	auto append_vertex = [&](double birth) {
-		parent[i] = i;
-		birthtime[i] = birth;
-		present += birth < threshold;
-		++i;
-	};
-	// Vertex index x + ax * (y + ay * (z + az * w)).  The grid is padded
-	// (`dense`): the planar storage is used only by the 1D/2D path, which
-	// computes H_0 itself.
-	if (!_dcg->config->tconstruction) {
-		for (uint32_t w = 0; w < _dcg->aw; ++w) {
-			for (uint32_t z = 0; z < _dcg->az; ++z) {
-				for (uint32_t y = 0; y < _dcg->ay; ++y) {
-					for (uint32_t x = 0; x < _dcg->ax; ++x) {
-						append_vertex(*_dcg->cell_ptr(x, y, z, w));
+	const size_t total_rows =
+	    static_cast<size_t>(_dcg->ay) * _dcg->az * _dcg->aw;
+	const unsigned workers = cubicalripser::worker_count(
+	    _dcg->config->num_threads, static_cast<size_t>(n), size_t{1} << 17);
+	if (workers <= 1 || total_rows < 2) {
+		uint32_t i=0;
+		auto append_vertex = [&](double birth) {
+			parent[i] = i;
+			birthtime[i] = birth;
+			present += birth < threshold;
+			++i;
+		};
+		// Vertex index x + ax * (y + ay * (z + az * w)).  The grid is padded
+		// (`dense`): the planar storage is used only by the 1D/2D path, which
+		// computes H_0 itself.
+		if (!_dcg->config->tconstruction) {
+			for (uint32_t w = 0; w < _dcg->aw; ++w) {
+				for (uint32_t z = 0; z < _dcg->az; ++z) {
+					for (uint32_t y = 0; y < _dcg->ay; ++y) {
+						for (uint32_t x = 0; x < _dcg->ax; ++x) {
+							append_vertex(*_dcg->cell_ptr(x, y, z, w));
+						}
+					}
+				}
+			}
+		} else {
+			for (uint32_t w = 0; w < _dcg->aw; ++w) {
+				for (uint32_t z = 0; z < _dcg->az; ++z) {
+					for (uint32_t y = 0; y < _dcg->ay; ++y) {
+						for (uint32_t x = 0; x < _dcg->ax; ++x) {
+							append_vertex(_dcg->getBirth(x, y, z, w, 0, 0));
+						}
 					}
 				}
 			}
 		}
-	} else {
-		for (uint32_t w = 0; w < _dcg->aw; ++w) {
-			for (uint32_t z = 0; z < _dcg->az; ++z) {
-				for (uint32_t y = 0; y < _dcg->ay; ++y) {
-					for (uint32_t x = 0; x < _dcg->ax; ++x) {
-						append_vertex(_dcg->getBirth(x, y, z, w, 0, 0));
-					}
-				}
-			}
-		}
+		return;
 	}
+
+	std::vector<uint64_t> counts(workers, 0);
+	const uint32_t ax = _dcg->ax, ay = _dcg->ay, az = _dcg->az;
+	const int64_t sx = _dcg->stride(0);
+	const bool tcon = _dcg->config->tconstruction;
+	uint32_t *const par = parent.data();
+	double *const bt = birthtime.data();
+	cubicalripser::parallel_blocks(
+	    total_rows, workers,
+	    [_dcg, par, bt, &counts, ax, ay, az, sx, tcon, threshold,
+	     interrupt = _dcg->config->interrupt](
+	        unsigned worker, size_t r_begin, size_t r_end) {
+		    uint64_t local_present = 0;
+		    for (size_t r = r_begin; r < r_end; ++r) {
+			    if ((r & 63) == 0) cubicalripser::check_interrupt(interrupt);
+			    const uint32_t y = static_cast<uint32_t>(r % ay);
+			    const size_t rz = r / ay;
+			    const uint32_t z = static_cast<uint32_t>(rz % az);
+			    const uint32_t w = static_cast<uint32_t>(rz / az);
+			    const double *const row = _dcg->cell_ptr(0, y, z, w);
+			    uint32_t i = static_cast<uint32_t>(r * ax);
+			    for (uint32_t x = 0; x < ax; ++x, ++i) {
+				    const double *const p = row + x * sx;
+				    const double birth = tcon ? _dcg->birth_at(p, 0, 0) : *p;
+				    par[i] = i;
+				    bt[i] = birth;
+				    local_present += birth < threshold;
+			    }
+		    }
+		    counts[worker] = local_present;
+	    },
+	    _dcg->config->interrupt);
+	for (uint64_t c : counts) present += c;
 }
 
 // find the root of a node x (specified by the index)

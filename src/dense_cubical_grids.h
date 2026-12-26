@@ -19,6 +19,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <memory>
 #include <array>
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <stdexcept>
 #include <type_traits>
@@ -26,18 +27,19 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "config.h"
 #include "cube.h"
 #include "cubical_cells.h"
+#include "parallel.h"
 
 using namespace std;
 
 template<typename T>
 class NDArray {
 private:
-    std::vector<T> data_;
+    std::unique_ptr<T[]> data_; // left uninitialized: fillValues sets every value
     std::vector<size_t> strides_;
 
 public:
-    const T *data() const { return data_.data(); }
-    T *data() { return data_.data(); }
+    const T *data() const { return data_.get(); }
+    T *data() { return data_.get(); }
     size_t stride(size_t i) const { return strides_[i]; }
 
     NDArray(std::initializer_list<size_t> dims) {
@@ -49,7 +51,7 @@ public:
             strides_[i] = total_size;
             total_size *= dims.begin()[i];
         }
-        data_.resize(total_size);
+        data_.reset(new T[total_size]);
     }
 
     template<typename... Indices>
@@ -356,41 +358,68 @@ private:
                 static_cast<size_t>(ax) * static_cast<size_t>(ay);
             planar_fastpath_dense.resize(planar_size);
 
-            auto arrIndexFortran2D = [&](uint32_t ox, uint32_t oy) -> size_t {
-                return static_cast<size_t>(ox) +
-                       static_cast<size_t>(ax) * static_cast<size_t>(oy);
-            };
             auto arrIndexC2D = [&](uint32_t ox, uint32_t oy) -> size_t {
                 return static_cast<size_t>(oy) +
                        static_cast<size_t>(ay) * static_cast<size_t>(ox);
             };
 
-            bool nan = false;
-            // The storage has x fastest, as a Fortran-ordered input has.  A
-            // 2D C-ordered input is read across its rows, in square tiles
-            // whose rows stay in cache.
-            constexpr uint32_t tile = 64;
-            const uint32_t tile_x = (fortran_order || ay == 1) ? ax : tile;
-            // Each tile starts where the last ended: y0 + tile could wrap.
-            for (uint32_t y0 = 0, y1; y0 < ay; y0 = y1) {
-                y1 = ay - y0 > tile ? y0 + tile : ay;
-                for (uint32_t x0 = 0, x1; x0 < ax; x0 = x1) {
-                    x1 = ax - x0 > tile_x ? x0 + tile_x : ax;
-                    for (uint32_t y = y0; y < y1; ++y) {
-                        for (uint32_t x = x0; x < x1; ++x) {
-                            const size_t src_idx = fortran_order
-                                ? arrIndexFortran2D(x, y)
-                                : arrIndexC2D(x, y);
-                            const double v = arr[src_idx];
+            std::atomic<bool> any_nan{false};
+            const unsigned workers = cubicalripser::worker_count(
+                config->num_threads, planar_size, size_t{1} << 16);
+            double* const dst_base = planar_fastpath_dense.data();
+            if (fortran_order || ay == 1 || ax == 1) {
+                cubicalripser::parallel_blocks(
+                    planar_size, workers,
+                    [&](unsigned, size_t begin, size_t end) {
+                        bool nan = false;
+                        for (size_t i = begin; i < end; ++i) {
+                            if ((i - begin) % (size_t{1} << 20) == 0) {
+                                cubicalripser::check_interrupt(config->interrupt);
+                            }
+                            const double v = arr[i];
                             nan |= v != v;
-                            planar_fastpath_dense[
-                                static_cast<size_t>(x) + static_cast<size_t>(ax) * y
-                            ] = std::min(sgn * v, threshold);
+                            dst_base[i] = std::min(sgn * v, threshold);
                         }
-                    }
-                }
+                        if (nan) any_nan.store(true, std::memory_order_relaxed);
+                    },
+                    config->interrupt);
+            } else {
+                // The storage has x fastest, as a Fortran-ordered input has.  A
+                // 2D C-ordered input is read across its rows, in square tiles
+                // whose rows stay in cache.
+                constexpr uint32_t tile = 64;
+                const uint32_t nx = (ax - 1u) / tile + 1u;
+                const uint32_t ny = (ay - 1u) / tile + 1u;
+                const size_t n_tiles = static_cast<size_t>(nx) * ny;
+                cubicalripser::parallel_blocks(
+                    n_tiles, workers,
+                    [&](unsigned, size_t begin, size_t end) {
+                        bool nan = false;
+                        for (size_t t = begin; t < end; ++t) {
+                            if ((t - begin) % 256u == 0) {
+                                cubicalripser::check_interrupt(config->interrupt);
+                            }
+                            const uint32_t tx = static_cast<uint32_t>(t % nx);
+                            const uint32_t ty = static_cast<uint32_t>(t / nx);
+                            const uint32_t x0 = tx * tile;
+                            const uint32_t y0 = ty * tile;
+                            const uint32_t x1 = ax - x0 > tile ? x0 + tile : ax;
+                            const uint32_t y1 = ay - y0 > tile ? y0 + tile : ay;
+                            for (uint32_t y = y0; y < y1; ++y) {
+                                double* const dst_row =
+                                    dst_base + static_cast<size_t>(ax) * y;
+                                for (uint32_t x = x0; x < x1; ++x) {
+                                    const double v = arr[arrIndexC2D(x, y)];
+                                    nan |= v != v;
+                                    dst_row[x] = std::min(sgn * v, threshold);
+                                }
+                            }
+                        }
+                        if (nan) any_nan.store(true, std::memory_order_relaxed);
+                    },
+                    config->interrupt);
             }
-            if (nan) reject_nan(arr, fortran_order);
+            if (any_nan.load(std::memory_order_relaxed)) reject_nan(arr, fortran_order);
             return;
         }
 		// Padded copy: an outer layer at the threshold on every axis and, when
@@ -416,39 +445,79 @@ private:
 		}
 		dense = std::make_unique<NDArray<double>>(
 		    std::initializer_list<size_t>{size[0], size[1], size[2], size[3]});
-		auto source_index = [&](uint32_t ox, uint32_t oy, uint32_t oz, uint32_t ow) -> size_t {
-			return fortran_order
-			    ? ox + static_cast<size_t>(n[0]) * (oy + static_cast<size_t>(n[1]) * (oz + static_cast<size_t>(n[2]) * ow))
-			    : ow + static_cast<size_t>(n[3]) * (oz + static_cast<size_t>(n[2]) * (oy + static_cast<size_t>(n[1]) * ox));
-		};
+		// The distance in the input between neighbors along each axis.
+		size_t step[4];
+		if (fortran_order) {
+			step[0] = 1;
+			for (int a = 1; a < 4; ++a) step[a] = step[a - 1] * n[a - 1];
+		} else {
+			step[3] = 1;
+			for (int a = 2; a >= 0; --a) step[a] = step[a + 1] * n[a + 1];
+		}
+		// `dense` is written row by row along its fastest axis `last`; the
+		// rows are indexed by x, y and, in 4D, z.  A Fortran-ordered input has
+		// x fastest and is read across its rows, in square tiles of x and
+		// `last` whose rows stay in cache.
+		const int last = four_d ? 3 : 2;
+		const uint32_t rows_z = four_d ? size[2] : 1;
+		const size_t row = size[last];
+		constexpr uint32_t tile = 16;
+		const uint32_t tile_x = fortran_order ? tile : 1;
+		const uint32_t tile_last = fortran_order ? tile : n[last];
 		auto inside = [&](int a, uint32_t c) { return c >= lo[a] && c < lo[a] + n[a]; };
-		auto on_outer = [&](int a, uint32_t c) {
-			return (a < 3 || four_d) && (c == 0 || c == size[a] - 1);
-		};
-		// The loops visit `dense` in storage order (w fastest).
-		double *out = dense->data();
-		bool nan = false;
-		for (uint32_t x = 0; x < size[0]; ++x) {
-			const bool in_x = inside(0, x), out_x = on_outer(0, x);
-			for (uint32_t y = 0; y < size[1]; ++y) {
-				const bool in_y = in_x && inside(1, y), out_y = out_x || on_outer(1, y);
-				for (uint32_t z = 0; z < size[2]; ++z) {
-					const bool in_z = in_y && inside(2, z), out_z = out_y || on_outer(2, z);
-					for (uint32_t w = 0; w < size[3]; ++w) {
-						if (in_z && inside(3, w)) {
-							const double v = arr[source_index(x - lo[0], y - lo[1], z - lo[2], w - lo[3])];
-							nan |= v != v;
-							*out++ = std::min(sgn * v, threshold);
-						} else if (out_z || on_outer(3, w)) {
-							*out++ = threshold;
-						} else {
-							*out++ = frame; // inner boundary (only when embedded)
+		auto on_outer = [&](int a, uint32_t c) { return c == 0 || c == size[a] - 1; };
+		std::atomic<bool> any_nan{false};
+		const size_t rows = static_cast<size_t>(size[0]) * size[1] * rows_z;
+		const unsigned workers = std::min<unsigned>(
+		    cubicalripser::worker_count(config->num_threads, rows * row, size_t{1} << 16), size[0]);
+		cubicalripser::parallel_blocks(size[0], workers, [&](unsigned, size_t begin, size_t end) {
+			bool nan = false;
+			for (uint32_t x0 = static_cast<uint32_t>(begin), x1; x0 < end; x0 = x1) {
+				x1 = end - x0 > tile_x ? x0 + tile_x : static_cast<uint32_t>(end);
+				for (uint32_t y = 0; y < size[1]; ++y) {
+					for (uint32_t z = 0; z < rows_z; ++z) {
+						double *const at = dense->data() + (static_cast<size_t>(y) * rows_z + z) * row;
+						const size_t slab = static_cast<size_t>(size[1]) * rows_z * row;
+						const bool outer = on_outer(1, y) || (four_d && on_outer(2, z));
+						const bool input = inside(1, y) && (!four_d || inside(2, z));
+						for (uint32_t x = x0; x < x1; ++x) {
+							double *const out = at + x * slab;
+							if (outer || on_outer(0, x)) {
+								std::fill_n(out, row, threshold);
+								continue;
+							}
+							out[0] = out[row - 1] = threshold;
+							if (!(input && inside(0, x))) {
+								std::fill_n(out + 1, row - 2, frame);
+							} else if (lo[last] == 2) {
+								out[1] = out[row - 2] = frame;
+							}
+						}
+						if (!input) continue;
+						const uint32_t in0 = std::max(x0, lo[0]), in1 = std::min(x1, lo[0] + n[0]);
+						const Input *const from = arr + (y - lo[1]) * step[1] + (four_d ? (z - lo[2]) * step[2] : 0);
+						for (uint32_t i0 = 0, i1; i0 < n[last]; i0 = i1) {
+							i1 = n[last] - i0 > tile_last ? i0 + tile_last : n[last];
+							for (uint32_t x = in0; x < in1; ++x) {
+								double *const out = at + x * slab + lo[last];
+								const Input *const in = from + (x - lo[0]) * step[0];
+								auto copy = [&](size_t stride) {
+									for (size_t i = i0; i < i1; ++i) {
+										const double v = in[i * stride];
+										nan |= v != v;
+										out[i] = std::min(sgn * v, threshold);
+									}
+								};
+								if (fortran_order) copy(step[last]);
+								else copy(1);
+							}
 						}
 					}
 				}
 			}
-		}
-		if (nan) reject_nan(arr, fortran_order);
+			if (nan) any_nan = true;
+		});
+		if (any_nan) reject_nan(arr, fortran_order);
 		// A periodic axis has no boundary: its two padding layers repeat the
 		// input's opposite ends, so a cell crossing an end takes its values
 		// from the other side.  Each axis is wrapped over the whole padded

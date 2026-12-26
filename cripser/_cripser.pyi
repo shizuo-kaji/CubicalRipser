@@ -1,0 +1,83 @@
+"""Types of the compiled extension (src/cubicalripser_pybind.cpp, src/zigzag_pybind.cpp)."""
+
+from typing import Literal, Sequence, overload
+
+import numpy as np
+
+__version__: str
+_source_digest: str
+
+_Cycles = list[list[list[int]]]
+
+@overload
+def computePH(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", representatives: Literal[False] = False, n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> np.ndarray: ...
+@overload
+def computePH(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", *, representatives: Literal[True], n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> tuple[np.ndarray, _Cycles]: ...
+@overload
+def computePH(
+    arr: np.ndarray, maxdim: int, top_dim: bool, embedded: bool,
+    location: str, representatives: Literal[True], n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> tuple[np.ndarray, _Cycles]: ...
+@overload
+def computePH(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", representatives: bool = False, n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> np.ndarray | tuple[np.ndarray, _Cycles]: ...
+
+@overload
+def computePH_T(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", representatives: Literal[False] = False, n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> np.ndarray: ...
+@overload
+def computePH_T(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", *, representatives: Literal[True], n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> tuple[np.ndarray, _Cycles]: ...
+@overload
+def computePH_T(
+    arr: np.ndarray, maxdim: int, top_dim: bool, embedded: bool,
+    location: str, representatives: Literal[True], n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> tuple[np.ndarray, _Cycles]: ...
+@overload
+def computePH_T(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", representatives: bool = False, n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2,
+) -> np.ndarray | tuple[np.ndarray, _Cycles]: ...
+
+def computeZigzag(
+    masks: np.ndarray, tconstruction: bool = False, union_connect: bool = False,
+    maxdim: int = 3, exhaustive: bool = True, coeff: int = 2,
+) -> np.ndarray: ...
+
+def eulerCurve(
+    arr: np.ndarray, grid: np.ndarray, average: bool = True, tconstruction: bool = False,
+    periodic: bool | Sequence[bool] = False, n_threads: int = 0,
+) -> np.ndarray: ...
+
+def eulerGradient(
+    arr: np.ndarray, grid: np.ndarray, weight: np.ndarray, tconstruction: bool = False,
+    periodic: bool | Sequence[bool] = False, n_threads: int = 0,
+) -> np.ndarray: ...

@@ -31,6 +31,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "compute_pairs.h"
 #include "cube.h"
 #include "dense_cubical_grids.h"
+#include "interrupt.h"
 #include "lazy_column.h"
 #include "write_pairs.h"
 
@@ -74,6 +75,8 @@ void ComputePairs::reduce_columns(vector<Cube> &ctr, size_t ctl_size,
   const uint32_t emergent_tag = (ctl_size < 0x7fffffffU) ? 0x80000000U : 0U;
 
   for (uint32_t i = 0; i < ctl_size; ++i) {
+    if (i % 256 == 0)
+      cubicalripser::check_interrupt(config->interrupt);
     working_coboundary.clear();
     double birth = ctr[i].birth;
     auto j = i;

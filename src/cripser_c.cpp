@@ -7,6 +7,7 @@
 #include <new>
 #include <stdexcept>
 
+#include "build_info.h"
 #include "dense_cubical_grids.h"
 #include "persistence.h"
 

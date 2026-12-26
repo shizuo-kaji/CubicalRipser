@@ -286,9 +286,10 @@ private:
 
 class ConedReducer {
 public:
-  ConedReducer(const ZigzagRunTable &table, bool exhaustive, uint32_t modulus)
+  ConedReducer(const ZigzagRunTable &table, bool exhaustive, uint32_t modulus,
+               cubicalripser::Interrupt *interrupt)
       : table_(table), grid_(table.grid), exhaustive_(exhaustive),
-        modulus_(modulus), n_(static_cast<uint32_t>(table.runs.size())),
+        modulus_(modulus), interrupt_(interrupt), n_(static_cast<uint32_t>(table.runs.size())),
         birth_column_(2 * static_cast<size_t>(n_) + 1, kNone) {}
 
   std::vector<ConedPair> run(int max_dim) {
@@ -317,6 +318,7 @@ private:
   const ZigzagCellGrid &grid_;
   const bool exhaustive_;
   const uint32_t modulus_; // the prime p of the coefficients F_p
+  cubicalripser::Interrupt *const interrupt_;
   const uint32_t n_;
   // birth_column_[q]: the column whose pivot is cell q, i.e. q is the birth of
   // a pair; kNone otherwise.
@@ -497,6 +499,8 @@ private:
     red.positive_edges_only = dim == 2;
     red.exhaustive = exhaustive_ && dim == 2 && grid_.dim == 2;
     for (uint32_t run = 0; run < n_; ++run) {
+      if (run % 256 == 0)
+        cubicalripser::check_interrupt(interrupt_);
       const uint32_t cell = base_rank(run);
       if (run_dim(run) == dim && birth_column_[cell] == kNone)
         reduce_boundary(cell, red);
@@ -506,6 +510,8 @@ private:
       return;
     }
     for (uint32_t k = n_; k-- > 0;) { // cones, rank 2n - k
+      if (k % 256 == 0)
+        cubicalripser::check_interrupt(interrupt_);
       const uint32_t cell = 2 * n_ - k;
       if (run_dim(table_.deletion_order[k]) + 1 == dim &&
           birth_column_[cell] == kNone)
@@ -527,6 +533,8 @@ private:
   template <class Field> void pair_cone_triangles(Reduction<Field> &red) {
     ConeForest forest(n_);
     for (uint32_t k = n_; k-- > 0;) { // increasing rank 2n - k
+      if (k % 256 == 0)
+        cubicalripser::check_interrupt(interrupt_);
       const uint32_t run = table_.deletion_order[k];
       const uint32_t cell = 2 * n_ - k;
       if (run_dim(run) == 0) {
@@ -611,6 +619,7 @@ private:
 
 std::vector<ConedPair> reduce_coned_filtration(const ZigzagRunTable &table,
                                                int max_dim, bool exhaustive,
-                                               uint32_t modulus) {
-  return ConedReducer(table, exhaustive, modulus).run(max_dim);
+                                               uint32_t modulus,
+                                               cubicalripser::Interrupt *interrupt) {
+  return ConedReducer(table, exhaustive, modulus, interrupt).run(max_dim);
 }

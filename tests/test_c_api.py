@@ -49,8 +49,10 @@ def _library_path():
 
 
 @pytest.fixture(scope="module", params=[ct.c_double, ct.c_float], ids=["float64", "float32"])
-def c_api(request):
-    lib = ct.CDLL(str(_library_path()))
+def c_api(request, check_current):
+    path = _library_path()
+    check_current(path)
+    lib = ct.CDLL(str(path))
     lib.cripser_abi_version.argtypes = []
     lib.cripser_abi_version.restype = ct.c_uint32
     assert lib.cripser_abi_version() == 1
@@ -112,37 +114,31 @@ def test_default_options(c_api):
     _compare(c_api, np.array([[0., 3., 5.], [4., 1., 6.]], dtype=c_api.scalar), None)
 
 
-@pytest.mark.parametrize("order", ["C", "F"])
-@pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("shape,kwargs", [
-    ((13,), {}),
-    ((6, 4), {"threshold": np.nextafter(1., 2.)}),  # keep double precision for float input
-    ((5, 7), {"threshold": 1.5, "maxdim": 0}),
-    ((8, 7), {"top_dim": True, "embedded": True}),
-    ((1, 5, 4), {"embedded": True}),
-    ((4, 3, 5), {"periodic": (True, False, True), "threshold": np.inf}),
-    ((4, 3, 5, 2), {"critical": False, "n_threads": 1}),
-    ((4, 5, 3, 6), {"top_dim": True}),
-    ((3, 2, 4, 2), {"periodic": (True,) * 4, "maxdim": 4}),
-    ((3, 1, 2, 4), {"threshold": -np.inf}),
-])
-def test_c_api_pairs(c_api, order, filtration, shape, kwargs):
-    arr = np.array(np.random.default_rng(7).integers(-3, 4, shape), dtype=c_api.scalar, order=order)
-    if kwargs.get("top_dim"):
-        # Force a strict interior extremum for both constructions.
-        arr[tuple(n // 2 for n in shape)] = -4 if kwargs.get("embedded") else 4
-    _compare(c_api, arr, _options(order, filtration, **kwargs), filtration=filtration, **kwargs)
-
-
-@pytest.mark.parametrize("order", ["C", "F"])
-@pytest.mark.parametrize("filtration", ["V", "T"])
-@pytest.mark.parametrize("embedded", [False, True])
-def test_c_api_top_dim_fallback(c_api, order, filtration, embedded):
-    # The shell enters at -inf, so the dual shortcut would miss its birth.
-    arr = np.full((4, 5, 3), np.inf if embedded else -np.inf, dtype=c_api.scalar, order=order)
-    arr[1, 2, 1] = 0.1
-    kwargs = dict(filtration=filtration, embedded=embedded, top_dim=True)
-    _compare(c_api, arr, _options(order, **kwargs), **kwargs)
+def test_c_api_pairs(c_api):
+    for shape, kwargs in [
+        ((13,), {}),
+        ((6, 4), {"threshold": np.nextafter(1., 2.)}),  # keep double precision for float input
+        ((5, 7), {"threshold": 1.5, "maxdim": 0}),
+        ((8, 7), {"top_dim": True, "embedded": True}),
+        ((1, 5, 4), {"embedded": True}),
+        ((4, 3, 5), {"periodic": (True, False, True), "threshold": np.inf}),
+        ((4, 3, 5, 2), {"critical": False, "n_threads": 1}),
+        ((4, 5, 3, 6), {"top_dim": True}),
+        ((3, 2, 4, 2), {"periodic": (True,) * 4, "maxdim": 4}),
+        ((3, 1, 2, 4), {"threshold": -np.inf}),
+    ]:
+        for order in "CF":
+            for filtration in "VT":
+                arr = np.array(np.random.default_rng(7).integers(-3, 4, shape), dtype=c_api.scalar, order=order)
+                if kwargs.get("top_dim"):
+                    # Force a strict interior extremum for both constructions.
+                    arr[tuple(n // 2 for n in shape)] = -4 if kwargs.get("embedded") else 4
+                _compare(c_api, arr, _options(order, filtration, **kwargs), filtration=filtration, **kwargs)
+                if kwargs.get("top_dim"):
+                    # A shell that enters at -inf: the dual shortcut would miss its birth.
+                    arr[...] = np.inf if kwargs.get("embedded") else -np.inf
+                    arr[tuple(n // 2 for n in shape)] = 0.1
+                    _compare(c_api, arr, _options(order, filtration, **kwargs), filtration=filtration, **kwargs)
 
 
 def test_c_api_coeff(c_api):
@@ -152,22 +148,22 @@ def test_c_api_coeff(c_api):
     _compare(c_api, arr, _options(**kwargs), **kwargs)
 
 
-@pytest.mark.parametrize("threshold", [np.inf, -np.inf])
-def test_c_api_no_locations(c_api, threshold):
+def test_c_api_no_locations(c_api):
     arr = np.asfortranarray(np.random.default_rng(7).random((3, 4, 5, 2)), dtype=c_api.scalar)
-    opts = _options("F", "T", threshold=threshold)
-    opts.flags |= NO_LOCATIONS
-    _compare(c_api, arr, opts, filtration="T", threshold=threshold)
+    for threshold in (np.inf, -np.inf):
+        opts = _options("F", "T", threshold=threshold)
+        opts.flags |= NO_LOCATIONS
+        _compare(c_api, arr, opts, filtration="T", threshold=threshold)
 
 
-@pytest.mark.parametrize("inf_cutoff", [True, False])
-def test_c_api_deaths(c_api, inf_cutoff):
+def test_c_api_deaths(c_api):
     # DBL_MAX / 2 reaches the Python cutoff, while FLT_MAX / 2 stays finite.
     arr = np.array([-0., np.finfo(c_api.scalar).max / 2, 1.], dtype=c_api.scalar)
-    opts = _options(inf_cutoff=inf_cutoff)
-    _compare(c_api, arr, opts, inf_cutoff=inf_cutoff)
-    opts.flags |= NO_LOCATIONS
-    _compare(c_api, arr, opts, inf_cutoff=inf_cutoff)
+    for inf_cutoff in (True, False):
+        opts = _options(inf_cutoff=inf_cutoff)
+        _compare(c_api, arr, opts, inf_cutoff=inf_cutoff)
+        opts.flags |= NO_LOCATIONS
+        _compare(c_api, arr, opts, inf_cutoff=inf_cutoff)
 
 
 def test_c_api_invalid_arguments(c_api):
@@ -229,17 +225,15 @@ def test_c_api_long_planar_axis(c_api):
     _compare(c_api, np.zeros((32761, 2), dtype=c_api.scalar), None)
 
 
-@pytest.mark.parametrize("order", ["C", "F"])
-@pytest.mark.parametrize("kwargs", [
-    {}, {"top_dim": True}, {"maxdim": -1}, {"coeff": 4}, {"threshold": np.nan},
-])
-def test_c_api_reports_core_errors(c_api, order, kwargs):
-    arr = np.zeros((2, 3), order=order, dtype=c_api.scalar)
-    if not kwargs or kwargs.get("top_dim"):
-        # The first NaN in memory order depends on the layout.
-        arr[1, 0] = arr[0, 1] = np.nan
-    with pytest.raises(ValueError) as error:
-        cripser.compute_ph(arr, **kwargs)
-    out = Result()
-    assert _compute(c_api, arr, _options(order, **kwargs), out) == INVALID_ARGUMENT
-    assert not out.data and out.error.decode() == str(error.value)
+def test_c_api_reports_core_errors(c_api):
+    for kwargs in ({}, {"top_dim": True}, {"maxdim": -1}, {"coeff": 4}, {"threshold": np.nan}):
+        for order in "CF":
+            arr = np.zeros((2, 3), order=order, dtype=c_api.scalar)
+            if not kwargs or kwargs.get("top_dim"):
+                # The first NaN in memory order depends on the layout.
+                arr[1, 0] = arr[0, 1] = np.nan
+            with pytest.raises(ValueError) as error:
+                cripser.compute_ph(arr, **kwargs)
+            out = Result()
+            assert _compute(c_api, arr, _options(order, **kwargs), out) == INVALID_ARGUMENT
+            assert not out.data and out.error.decode() == str(error.value)
