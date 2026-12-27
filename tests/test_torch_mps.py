@@ -6,6 +6,7 @@ torch = pytest.importorskip("torch")
 
 from cripser.torch import compute_ph, compute_ph_batch
 from cripser.torch_utils import _check_mps_shape
+from helpers import mps_works
 
 
 def test_mps_coordinate_limit_without_allocation():
@@ -16,8 +17,7 @@ def test_mps_coordinate_limit_without_allocation():
 
 
 # The losses run on MPS in test_losses.py.
-@pytest.mark.skipif(not hasattr(torch.backends, "mps") or not torch.backends.mps.is_available(),
-                    reason="MPS unavailable")
+@pytest.mark.skipif(not mps_works(), reason="MPS unavailable")
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
 def test_mps_matches_the_cpu(dtype):
     # A ring and a constant image. All values are exactly representable in fp16.

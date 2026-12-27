@@ -147,8 +147,8 @@ Run it twice, since most tests take the default path: `pytest`, then
 `CRIPSER_CRITICAL=0 pytest` for the reduction of every cell. The variable is read once per
 process, so set it before Python starts. The CLI tests use the programs in `build/`, or in
 `CRIPSER_CLI_DIR`. The tests always import this checkout, also when another cripser is
-installed. `.github/workflows/tests.yml` runs both on Linux and Windows for every push to
-`main`, pull request and release, and runs the CLI programs under ThreadSanitizer
+installed. `.github/workflows/tests.yml` runs both on Linux, macOS and Windows for every
+push to `main`, pull request and release, and runs the CLI programs under ThreadSanitizer
 (`test_data_races.py`). That job does not reach `representatives.cpp` and
 `euler_curve.cpp`, which only Python calls: after a change to their threads, run them
 under ThreadSanitizer yourself.

@@ -41,8 +41,20 @@ def as_input(table, kind="torch"):
     return torch.tensor(np.asarray(table), dtype=torch.float64)
 
 
-def torch_devices():
+def mps_works():
+    """Whether MPS can hold a tensor: some virtual machines only report that it is available."""
     import torch
 
     mps = getattr(torch.backends, "mps", None)
-    return ["cpu"] + ["cuda"] * torch.cuda.is_available() + ["mps"] * (mps is not None and mps.is_available())
+    if mps is None or not mps.is_available():
+        return False
+    try:
+        return torch.ones(1, device="mps").item() == 1
+    except RuntimeError:
+        return False
+
+
+def torch_devices():
+    import torch
+
+    return ["cpu"] + ["cuda"] * torch.cuda.is_available() + ["mps"] * mps_works()

@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     defaults:
       run:
         shell: bash
@@ -45,9 +45,10 @@ jobs:
           cp "$extension" cripser/
           # Set, these make a missing program or library an error, not a skip.
           bin=$PWD/build library=$PWD/build/libcripser.so
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            bin=$(cygpath -m "$PWD/build/Release") library=$bin/cripser.dll
-          fi
+          case "$RUNNER_OS" in
+            macOS)   library=$PWD/build/libcripser.dylib ;;
+            Windows) bin=$(cygpath -m "$PWD/build/Release") library=$bin/cripser.dll ;;
+          esac
           echo "CRIPSER_CLI_DIR=$bin" >> "$GITHUB_ENV"
           echo "CRIPSER_C_API_LIB=$library" >> "$GITHUB_ENV"
 
