@@ -30,3 +30,11 @@ __pycache__/
 /.serena/
 /.claude/settings.local.json
 /.claude/worktrees/
+
+# Local research notes and agent files
+/research/
+/.claude/
+AGENTS.md
+agents.md
+HANDOFF.md
+desktop.ini
