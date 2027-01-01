@@ -277,8 +277,7 @@ public:
 	// the H_1-only dual sweep of ph_2d.cpp as well.
 	bool takes2dPath() const {
 		return dim <= 2 && az == 1 && aw == 1 &&
-		       (config->periodic == 0 || dim == 2) &&
-		       (config->method == LINKFIND || dim == 2);
+		       (config->periodic == 0 || dim == 2);
 	}
 
 	// True when no Cube is built for this grid: the 1D/2D path uses its own
@@ -353,44 +352,88 @@ private:
 	void fillValues(const Input *arr, bool fortran_order) {
 		const bool embedded = config->embedded;
 		const double sgn = embedded ? -1 : 1;
-        const bool use_planar_fastpath_storage = !embedded && usesPlanarFastPath();
-        if (use_planar_fastpath_storage) {
+        if (usesPlanarFastPath()) {
+            const double frame = std::min(-DBL_MAX, threshold);
+            const uint32_t X = img_x;
+            const uint32_t Y = img_y;
+            const uint32_t fx = hasFrame(0, X, embedded) ? 1u : 0u;
+            const uint32_t fy = hasFrame(1, Y, embedded) ? 1u : 0u;
+            const uint32_t P = X + 2u * fx;
+            const uint32_t Q = Y + 2u * fy;
             const size_t planar_size =
-                static_cast<size_t>(ax) * static_cast<size_t>(ay);
+                static_cast<size_t>(P) * static_cast<size_t>(Q);
             planar_fastpath_dense.resize(planar_size);
-
-            auto arrIndexC2D = [&](uint32_t ox, uint32_t oy) -> size_t {
-                return static_cast<size_t>(oy) +
-                       static_cast<size_t>(ay) * static_cast<size_t>(ox);
-            };
 
             std::atomic<bool> any_nan{false};
             const unsigned workers = cubicalripser::worker_count(
                 config->num_threads, planar_size, size_t{1} << 16);
             double* const dst_base = planar_fastpath_dense.data();
-            if (fortran_order || ay == 1 || ax == 1) {
-                cubicalripser::parallel_blocks(
-                    planar_size, workers,
-                    [&](unsigned, size_t begin, size_t end) {
-                        bool nan = false;
-                        for (size_t i = begin; i < end; ++i) {
-                            if ((i - begin) % (size_t{1} << 20) == 0) {
-                                cubicalripser::check_interrupt(config->interrupt);
+            if (fx == 0u && fy == 0u) {
+                auto arrIndexC2D = [&](uint32_t ox, uint32_t oy) -> size_t {
+                    return static_cast<size_t>(oy) +
+                           static_cast<size_t>(Y) * static_cast<size_t>(ox);
+                };
+                if (fortran_order || Y == 1u || X == 1u) {
+                    cubicalripser::parallel_blocks(
+                        planar_size, workers,
+                        [&](unsigned, size_t begin, size_t end) {
+                            bool nan = false;
+                            for (size_t i = begin; i < end; ++i) {
+                                if ((i - begin) % (size_t{1} << 20) == 0) {
+                                    cubicalripser::check_interrupt(config->interrupt);
+                                }
+                                const double v = arr[i];
+                                nan |= v != v;
+                                dst_base[i] = std::min(sgn * v, threshold);
                             }
-                            const double v = arr[i];
-                            nan |= v != v;
-                            dst_base[i] = std::min(sgn * v, threshold);
-                        }
-                        if (nan) any_nan.store(true, std::memory_order_relaxed);
-                    },
-                    config->interrupt);
+                            if (nan) any_nan.store(true, std::memory_order_relaxed);
+                        },
+                        config->interrupt);
+                } else {
+                    // The storage has x fastest, as a Fortran-ordered input has.  A
+                    // 2D C-ordered input is read across its rows, in square tiles
+                    // whose rows stay in cache.
+                    constexpr uint32_t tile = 64;
+                    const uint32_t nx = (X - 1u) / tile + 1u;
+                    const uint32_t ny = (Y - 1u) / tile + 1u;
+                    const size_t n_tiles = static_cast<size_t>(nx) * ny;
+                    cubicalripser::parallel_blocks(
+                        n_tiles, workers,
+                        [&](unsigned, size_t begin, size_t end) {
+                            bool nan = false;
+                            for (size_t t = begin; t < end; ++t) {
+                                if ((t - begin) % 256u == 0) {
+                                    cubicalripser::check_interrupt(config->interrupt);
+                                }
+                                const uint32_t tx = static_cast<uint32_t>(t % nx);
+                                const uint32_t ty = static_cast<uint32_t>(t / nx);
+                                const uint32_t x0 = tx * tile;
+                                const uint32_t y0 = ty * tile;
+                                const uint32_t x1 = X - x0 > tile ? x0 + tile : X;
+                                const uint32_t y1 = Y - y0 > tile ? y0 + tile : Y;
+                                for (uint32_t y = y0; y < y1; ++y) {
+                                    double* const dst_row =
+                                        dst_base + static_cast<size_t>(X) * y;
+                                    for (uint32_t x = x0; x < x1; ++x) {
+                                        const double v = arr[arrIndexC2D(x, y)];
+                                        nan |= v != v;
+                                        dst_row[x] = std::min(sgn * v, threshold);
+                                    }
+                                }
+                            }
+                            if (nan) any_nan.store(true, std::memory_order_relaxed);
+                        },
+                        config->interrupt);
+                }
             } else {
-                // The storage has x fastest, as a Fortran-ordered input has.  A
-                // 2D C-ordered input is read across its rows, in square tiles
-                // whose rows stay in cache.
-                constexpr uint32_t tile = 64;
-                const uint32_t nx = (ax - 1u) / tile + 1u;
-                const uint32_t ny = (ay - 1u) / tile + 1u;
+                // Disjoint destination tiles write both the negated input and
+                // its surrounding -DBL_MAX frame in one pass, keeping 1D inputs
+                // and narrow 2D strips parallel without touching any cell twice.
+                const bool x_fastest = fortran_order || Y == 1u;
+                const uint32_t tile_x = (X == 1u) ? 64u : (x_fastest ? 4096u : 64u);
+                const uint32_t tile_y = (X == 1u) ? 4096u : (x_fastest ? 16u : 64u);
+                const uint32_t nx = (P - 1u) / tile_x + 1u;
+                const uint32_t ny = (Q - 1u) / tile_y + 1u;
                 const size_t n_tiles = static_cast<size_t>(nx) * ny;
                 cubicalripser::parallel_blocks(
                     n_tiles, workers,
@@ -402,17 +445,42 @@ private:
                             }
                             const uint32_t tx = static_cast<uint32_t>(t % nx);
                             const uint32_t ty = static_cast<uint32_t>(t / nx);
-                            const uint32_t x0 = tx * tile;
-                            const uint32_t y0 = ty * tile;
-                            const uint32_t x1 = ax - x0 > tile ? x0 + tile : ax;
-                            const uint32_t y1 = ay - y0 > tile ? y0 + tile : ay;
-                            for (uint32_t y = y0; y < y1; ++y) {
+                            const uint32_t dx0 = tx * tile_x;
+                            const uint32_t dy0 = ty * tile_y;
+                            const uint32_t dx1 = P - dx0 > tile_x ? dx0 + tile_x : P;
+                            const uint32_t dy1 = Q - dy0 > tile_y ? dy0 + tile_y : Q;
+                            const uint32_t cx0 = std::max(dx0, fx);
+                            const uint32_t cx1 = std::min(dx1, fx + X);
+                            for (uint32_t dy = dy0; dy < dy1; ++dy) {
                                 double* const dst_row =
-                                    dst_base + static_cast<size_t>(ax) * y;
-                                for (uint32_t x = x0; x < x1; ++x) {
-                                    const double v = arr[arrIndexC2D(x, y)];
-                                    nan |= v != v;
-                                    dst_row[x] = std::min(sgn * v, threshold);
+                                    dst_base + static_cast<size_t>(P) * dy;
+                                if (dy < fy || dy >= fy + Y) {
+                                    std::fill_n(dst_row + dx0, dx1 - dx0, frame);
+                                    continue;
+                                }
+                                if (dx0 < fx) dst_row[0] = frame;
+                                if (dx1 > fx + X) dst_row[P - 1u] = frame;
+                                if (cx0 < cx1) {
+                                    const uint32_t oy = dy - fy;
+                                    const uint32_t ix0 = cx0 - fx;
+                                    const uint32_t ix1 = cx1 - fx;
+                                    if (x_fastest) {
+                                        const Input* const in_row =
+                                            arr + static_cast<size_t>(X) * oy;
+                                        for (uint32_t ox = ix0; ox < ix1; ++ox) {
+                                            const double v = in_row[ox];
+                                            nan |= v != v;
+                                            dst_row[ox + fx] = std::min(sgn * v, threshold);
+                                        }
+                                    } else {
+                                        const Input* const in_col = arr + oy;
+                                        for (uint32_t ox = ix0; ox < ix1; ++ox) {
+                                            const double v =
+                                                in_col[static_cast<size_t>(Y) * ox];
+                                            nan |= v != v;
+                                            dst_row[ox + fx] = std::min(sgn * v, threshold);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -421,6 +489,8 @@ private:
                     config->interrupt);
             }
             if (any_nan.load(std::memory_order_relaxed)) reject_nan(arr, fortran_order);
+            ax = P;
+            ay = Q;
             return;
         }
 		// Padded copy: an outer layer at the threshold on every axis and, when

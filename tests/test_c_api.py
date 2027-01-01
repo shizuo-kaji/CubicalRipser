@@ -202,7 +202,9 @@ def test_c_api_shape_limits_before_reading_data(c_api):
     for shape, opts in [
         ((-1,), None),
         ((side * 2, side * 2), None),  # input bytes overflow size_t
-        ((side, side), _options(embedded=True)),  # padded grid only
+        ((side, 2 * side - 1), _options(embedded=True)),  # framed planar grid overflows size_t
+        ((2147483645,), _options(top_dim=True, embedded=True)),  # 1D top_dim > 2^31 - 2 vertices
+        ((2147483644,), _options(filtration="T", top_dim=True, embedded=True)),
         ((46341, 46341), None),  # > 2^31 - 2 vertices
         ((46341, 46341), _options(top_dim=True)),
         ((46340, 46340), _options(filtration="T")),
@@ -223,8 +225,10 @@ def test_c_api_shape_limits_before_reading_data(c_api):
         # One element shorter fits the vertex / stencil bound; only the
         # deliberately tiny buffer prevents computation.
         for shape, opts in [
+            ((2147483644,), _options(top_dim=True, embedded=True)),
             ((46340, 46340), None),
             ((46340, 46340), _options(top_dim=True)),
+            ((46338, 46338), _options(embedded=True)),
             ((2, 1287, 1287, 1287), None),
         ]:
             dims = (ct.c_size_t * len(shape))(*shape)

@@ -18,8 +18,11 @@ import cripser
 # (persistence.cpp), and one sorts all of its edges.  With maxdim=0 comes the
 # copy into the grid, in tiles from Fortran order.
 @pytest.mark.parametrize("shapes, options", [
-    ([(300000,), (512, 512)], [{}]),
-    ([(512, 512)], [{"periodic": True}, {"top_dim": True}, {"top_dim": True, "periodic": True}]),
+    ([(300000,), (300000, 1), (1, 300000), (512, 512)], [{}, {"embedded": True}]),
+    ([(512, 512)], [{"periodic": True}, {"periodic": (True, False), "embedded": True},
+                    {"periodic": (False, True), "embedded": True},
+                    {"top_dim": True}, {"top_dim": True, "embedded": True},
+                    {"top_dim": True, "periodic": True}]),
     ([(52, 51, 54), (3, 210, 215), (19, 20, 18, 21)],
      [{"top_dim": True, **more} for more in ({}, {"embedded": True}, {"threshold": 0.95}, {"periodic": True})]),
     ([(70, 31, 66), (2, 300, 200), (300, 200, 2), (18, 17, 20, 19)],
@@ -94,7 +97,14 @@ def test_top_dim_with_a_long_chain_of_apparent_pairs(compute_ph_raw):
 def test_nan_is_found_by_any_worker(compute_ph_raw):
     for order in "CF":
         for shape, where in (((70, 31, 66), (69, 30, 65)), ((70, 31, 66), (40, 0, 1)), ((400, 390), (300, 2))):
-            arr = np.zeros(shape, order=order)
-            arr[where] = np.nan
-            with pytest.raises(ValueError, match=re.escape(f"input value at index {where} is NaN")):
-                compute_ph_raw(arr, maxdim=0)
+            for embedded in (False, True):
+                arr = np.zeros(shape, order=order)
+                arr[where] = np.nan
+                with pytest.raises(ValueError, match=re.escape(f"input value at index {where} is NaN")):
+                    compute_ph_raw(arr, maxdim=0, embedded=embedded)
+        # With two NaNs, the reported index is the first in input memory order.
+        arr = np.zeros((400, 390), order=order)
+        arr[0, 1] = arr[1, 0] = np.nan
+        first = "(0, 1)" if order == "C" else "(1, 0)"
+        with pytest.raises(ValueError, match=re.escape(f"input value at index {first} is NaN")):
+            compute_ph_raw(arr, maxdim=0, embedded=True)

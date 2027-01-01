@@ -40,8 +40,9 @@ def _explicit_embedding(arr, filtration, periodic, threshold):
     more than 1, except periodic axes.  Locations are mapped back to arr, with
     -1 on every axis outside it."""
     d = arr.ndim
-    pad = [0 if periodic or not (a < 2 or arr.shape[a] > 1) else 1 for a in range(d)]
-    padded = np.pad(-arr, [(p, p) for p in pad], constant_values=-BIG)
+    p_axes = (periodic,) * d if isinstance(periodic, bool) else tuple(periodic)
+    pad = [0 if p_axes[a] or not (a < 2 or arr.shape[a] > 1) else 1 for a in range(d)]
+    padded = np.pad(-np.asarray(arr, dtype=np.float64), [(p, p) for p in pad], constant_values=-BIG)
     pairs = cripser.compute_ph(padded, filtration=filtration, periodic=periodic, threshold=threshold, maxdim=3)
     k = 4 if d == 4 else 3
     for first in (3, 3 + k):
@@ -56,15 +57,31 @@ def _explicit_embedding(arr, filtration, periodic, threshold):
 # its output was [0, -DBL_MAX, inf] whatever the values.
 @pytest.mark.parametrize("filtration", ["V", "T"])
 def test_embedded_is_the_negated_input_in_a_layer_at_minus_infinity(filtration):
-    for shape in ((9,), (2,), (1,), (6, 7), (1, 8), (8, 1), (5, 6, 4), (5, 6, 1), (3, 4, 3, 3)):
+    for shape in ((9,), (2,), (1,), (6, 7), (63, 65), (65, 130), (1, 8), (8, 1),
+                  (5, 6, 4), (5, 6, 1), (3, 4, 3, 3)):
         arr = np.random.default_rng(len(shape) + sum(shape)).random(shape)
-        for periodic in (False, True) if min(shape) > 1 else (False,):
+        masks = periodic_axes(shape) if len(shape) == 2 else ((False, True) if min(shape) > 1 else (False,))
+        for periodic in masks:
             for threshold in (None, -0.3):
                 expected = _explicit_embedding(arr, filtration, periodic, threshold)
                 for order in "CF":
                     embedded = cripser.compute_ph(np.asarray(arr, order=order), filtration=filtration,
                                                   embedded=True, periodic=periodic, threshold=threshold, maxdim=3)
-                    assert rows(embedded) == rows(expected), (shape, periodic, threshold, order)
+                    if len(shape) <= 2 and not (len(shape) == 1 and periodic):
+                        assert embedded.shape == expected.shape and embedded.tobytes() == expected.tobytes(), (
+                            shape, periodic, threshold, order)
+                    else:
+                        assert rows(embedded) == rows(expected), (shape, periodic, threshold, order)
+    # Signed zeros, +/-inf and extreme thresholds on the planar embedded path.
+    special = np.array([[0.0, -0.0, np.inf, -np.inf], [-0.0, 0.0, 1.0, -1.0]])
+    for periodic in (False, (True, False), (False, True), True):
+        for threshold in (None, 0.0, -0.0, -BIG, -np.inf):
+            expected = _explicit_embedding(special, filtration, periodic, threshold)
+            for order in "CF":
+                embedded = cripser.compute_ph(np.asarray(special, order=order), filtration=filtration,
+                                              embedded=True, periodic=periodic, threshold=threshold)
+                assert embedded.shape == expected.shape and embedded.tobytes() == expected.tobytes(), (
+                    periodic, threshold, order)
     # -a = [-3, -1, -2, -0.5, -4] between two ends at -DBL_MAX: the component
     # born at -2 dies at -1, the two ends meet at -0.5, and one of them never
     # dies.  By the duality, these are the pairs (1, 2) and (0.5, inf) of a.

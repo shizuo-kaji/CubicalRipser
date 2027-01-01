@@ -12,8 +12,9 @@
 
 **Faster**, with the same output ([benchmarks](benchmarks.md))
 
-- [`top_dim=True`](concepts.md#top-dimensional-shortcut) on 2D input takes less
-  time and memory.
+- 2D input with [`top_dim=True`](concepts.md#top-dimensional-shortcut), and 1D
+  and 2D input with [`embedded=True`](concepts.md#alexander-duality-and-embedding),
+  take less time and memory.
 
 ## v0.1.1
 

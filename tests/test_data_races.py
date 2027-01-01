@@ -22,7 +22,9 @@ def _run(run_cli_process, tmp_path, arr, filtration, options):
 @pytest.mark.parametrize("shape, options", [
     ((520, 510), []),
     ((520, 510), ["--maxdim", "0"]),
+    ((520, 510), ["--embedded"]),
     ((520, 510), ["--top_dim"]),
+    ((520, 510), ["--top_dim", "--embedded"]),
     ((520, 510), ["--periodic"]),
     ((1450, 1440), []),
     ((900, 890), ["--maxdim", "0"]),
