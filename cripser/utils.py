@@ -39,13 +39,6 @@ ArrayLike = Union[np.ndarray, Sequence[float], Sequence[Sequence[float]]]
 _INF_CUTOFF = np.finfo(np.float64).max / 2.0  # heuristic to detect DBL_MAX
 
 
-def _normalize_deaths(deaths: np.ndarray) -> None:
-    """Replace raw essential deaths in place."""
-    mask = deaths >= _INF_CUTOFF
-    if mask.any():
-        deaths[mask] = np.inf
-
-
 def _with_infinities(values: np.ndarray) -> np.ndarray:
     """A copy with DBL_MAX and -DBL_MAX, which the core writes, as infinite values."""
     out = values.copy()
@@ -199,6 +192,7 @@ def compute_ph(
         n_threads=n_threads,
         critical=critical,
         coeff=coeff,
+        inf_cutoff=bool(inf_cutoff),
     )
     if threshold is not None:
         kwargs["threshold"] = float(threshold)
@@ -206,12 +200,8 @@ def compute_ph(
         out = computePH_T(arr, **kwargs)
     else:
         out = computePH(arr, **kwargs)
-    cycles = None
     if representatives:
         out, cycles = out
-    if inf_cutoff:
-        _normalize_deaths(out[:, 2])
-    if representatives:
         return out, cycles
     return out
 

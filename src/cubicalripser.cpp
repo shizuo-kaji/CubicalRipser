@@ -285,25 +285,34 @@ void write_output(const Persistence& persistence, uint8_t dim,
     }
     else if (ext == ".npy") {
         const size_t ncols = 3 + 2 * num_axes; // dim,birth,death,(x1,y1,z1[,w1]),(x2,y2,z2[,w2])
-        const std::array<size_t, 2> shape = {num_pairs, ncols};
-        std::vector<double> data(ncols * num_pairs, 0.0);
-
-        for (size_t i = 0; i < num_pairs; ++i) {
-            const auto& pair = writepairs[i];
-            const size_t base = ncols * i;
-            data[base + 0] = static_cast<double>(pair.dim);
-            data[base + 1] = pair.birth;
-            data[base + 2] = pair.death;
-            const auto b = input_voxel(pair.birth_x, pair.birth_y, pair.birth_z, pair.birth_w);
-            const auto d = input_voxel(pair.death_x, pair.death_y, pair.death_z, pair.death_w);
-            for (int a = 0; a < num_axes; ++a) {
-                data[base + 3 + a] = static_cast<double>(b[a]);
-                data[base + 3 + num_axes + a] = static_cast<double>(d[a]);
-            }
+        if (num_pairs > std::numeric_limits<size_t>::max() / sizeof(double) / ncols) {
+            throw std::runtime_error("Failed to write NPY file: output size overflows size_t");
         }
-
         try {
-            npy::SaveArrayAsNumpy(options.output_filename, false, 2, shape.data(), data);
+            constexpr size_t kSlabRows = size_t{1} << 18;
+            std::vector<double> buf(std::min(num_pairs, kSlabRows) * ncols);
+            std::ofstream stream(options.output_filename, std::ofstream::binary);
+            if (!stream) {
+                throw std::runtime_error("io error: failed to open a file.");
+            }
+            const std::vector<npy::ndarray_len_t> shape_v = {num_pairs, ncols};
+            npy::Typestring typestring_o(buf);
+            npy::write_header(stream, typestring_o.str(), false, shape_v);
+            for (size_t pos = 0; pos < num_pairs;) {
+                const size_t chunk = std::min(kSlabRows, num_pairs - pos);
+                write_pair_rows(persistence, pos, chunk, buf.data(), ncols,
+                                false, options.config.num_threads);
+                stream.write(reinterpret_cast<const char*>(buf.data()),
+                             static_cast<std::streamsize>(chunk * ncols * sizeof(double)));
+                if (!stream) {
+                    throw std::runtime_error("io error: failed writing npy file");
+                }
+                pos += chunk;
+            }
+            stream.close();
+            if (!stream) {
+                throw std::runtime_error("io error: failed writing npy file");
+            }
         } catch (const std::exception& e) {
             throw std::runtime_error("Failed to write NPY file: " + std::string(e.what()));
         }
@@ -354,7 +363,7 @@ int main(int argc, char** argv) {
         const file_format format = determine_file_format(options.filename);
 
         std::cout << "Reading " << options.filename << std::endl;
-        const InputImage image = read_input_image(options.filename, format, config.threshold);
+        InputImage image = read_input_image(options.filename, format, config.threshold);
         config.threshold = checked_threshold(config.threshold);
         DenseCubicalGrids dcg(config, image.dim, image.shape[0], image.shape[1],
                               image.shape[2], image.shape[3]);
@@ -369,7 +378,7 @@ int main(int argc, char** argv) {
 
         Timer timer;
         const Persistence persistence = compute_persistence(
-            dcg, image.values.data(), image.fortran_order, config);
+            dcg, std::move(image.values), image.fortran_order, config);
         if (options.print) print_pairs(persistence, dcg.dim);
         std::map<unsigned, uint64_t> pairs_per_dim;
         for (const auto& pair : persistence.pairs) ++pairs_per_dim[pair.dim];

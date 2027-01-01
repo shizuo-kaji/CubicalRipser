@@ -175,7 +175,8 @@ std::vector<Cube> winding_rank_jumps(const DenseCubicalGrids &grid,
 template <typename Input>
 Persistence top_dimension(const DenseCubicalGrids &dcg, const Input *values,
                           bool fortran_order, const Config &config,
-                          StageTimer &timer) {
+                          StageTimer &timer,
+                          std::vector<double> *owned_values) {
   Config dual = config;
   dual.tconstruction = !config.tconstruction;
   dual.embedded = !config.embedded;
@@ -183,6 +184,8 @@ Persistence top_dimension(const DenseCubicalGrids &dcg, const Input *values,
   dual.threshold = DBL_MAX;
   DenseCubicalGrids grid(dual, dcg.dim, dcg.ax, dcg.ay, dcg.az, dcg.aw);
   grid.gridFromArray(values, fortran_order);
+  if (owned_values != nullptr)
+    std::vector<double>().swap(*owned_values);
 
   const uint8_t all_axes = static_cast<uint8_t>((1u << grid.dim) - 1u);
   const uint8_t periodic = static_cast<uint8_t>(config.periodic & all_axes);
@@ -270,11 +273,11 @@ bool enters_at_or_below_minus_dbl_max(const DenseCubicalGrids &dcg,
   return false;
 }
 
-} // namespace
-
 template <typename Input>
-Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
-                                bool fortran_order, Config &config) {
+Persistence compute_persistence_impl(DenseCubicalGrids &dcg,
+                                     const Input *values, bool fortran_order,
+                                     Config &config,
+                                     std::vector<double> *owned_values) {
   if (config.maxdim < 0) {
     throw std::invalid_argument("maxdim must not be negative");
   }
@@ -301,7 +304,8 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
           std::all_of(shape, shape + dcg.dim, [](uint32_t n) { return n > 1; }) &&
           torus_over_f2 &&
           !enters_at_or_below_minus_dbl_max(dcg, values, config.embedded)) {
-        Persistence result = top_dimension(dcg, values, fortran_order, config, timer);
+        Persistence result = top_dimension(dcg, values, fortran_order, config,
+                                           timer, owned_values);
         timer.report("Top dimension");
         return result;
       }
@@ -316,6 +320,8 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
   }
 
   dcg.gridFromArray(values, fortran_order);
+  if (owned_values != nullptr)
+    std::vector<double>().swap(*owned_values);
   Persistence result{{}, InputCoordinates(dcg)};
   std::vector<WritePairs> &pairs = result.pairs;
 
@@ -346,6 +352,8 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
       }
     }
   }
+  if (!config.representatives)
+    dcg.release_values();
   if (top_only) {
     const uint8_t top = static_cast<uint8_t>(dcg.dim - 1);
     pairs.erase(std::remove_if(pairs.begin(), pairs.end(),
@@ -353,6 +361,62 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
                 pairs.end());
   }
   return result;
+}
+
+} // namespace
+
+template <typename Input>
+Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
+                                bool fortran_order, Config &config) {
+  return compute_persistence_impl(dcg, values, fortran_order, config, nullptr);
+}
+
+Persistence compute_persistence(DenseCubicalGrids &dcg,
+                                std::vector<double> values,
+                                bool fortran_order, Config &config) {
+  return compute_persistence_impl(dcg, values.data(), fortran_order, config,
+                                  &values);
+}
+
+void write_pair_rows(const Persistence &ph, size_t first, size_t count,
+                     double *dst, size_t columns, bool inf_cutoff,
+                     int num_threads, cubicalripser::Interrupt *interrupt) {
+  if (count == 0)
+    return;
+  const WritePairs *const src = ph.pairs.data() + first;
+  const InputCoordinates coords = ph.input_voxel;
+  const size_t axes = (columns > 3) ? (columns - 3) / 2 : 0;
+  const unsigned workers =
+      cubicalripser::worker_count(num_threads, count, size_t{1} << 15);
+  cubicalripser::parallel_blocks(
+      count, workers,
+      [src, dst, coords, columns, axes, inf_cutoff, interrupt](
+          unsigned, size_t begin, size_t end) {
+        constexpr size_t kBlock = size_t{1} << 16;
+        constexpr double kInf = std::numeric_limits<double>::infinity();
+        for (size_t i = begin; i < end;) {
+          cubicalripser::check_interrupt(interrupt);
+          for (const size_t stop = i + std::min(kBlock, end - i); i < stop;
+               ++i) {
+            const WritePairs &p = src[i];
+            double *const row = dst + i * columns;
+            row[0] = p.dim;
+            row[1] = p.birth;
+            row[2] = (inf_cutoff && p.death >= DBL_MAX / 2) ? kInf : p.death;
+            if (axes == 0)
+              continue;
+            const auto b =
+                coords(p.birth_x, p.birth_y, p.birth_z, p.birth_w);
+            const auto d =
+                coords(p.death_x, p.death_y, p.death_z, p.death_w);
+            for (size_t a = 0; a < axes; ++a) {
+              row[3 + a] = static_cast<double>(b[a]);
+              row[3 + axes + a] = static_cast<double>(d[a]);
+            }
+          }
+        }
+      },
+      interrupt);
 }
 
 template Persistence compute_persistence(DenseCubicalGrids &, const double *, bool, Config &);

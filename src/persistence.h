@@ -11,10 +11,12 @@ the Python bindings.
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 #include "config.h"
+#include "interrupt.h"
 #include "write_pairs.h"
 
 class DenseCubicalGrids;
@@ -63,6 +65,20 @@ struct Persistence {
 template <typename Input>
 Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
                                 bool fortran_order, Config &config);
+
+// Owning overload for callers (such as the CLI) whose input buffer is no
+// longer needed once copied into the grid.
+Persistence compute_persistence(DenseCubicalGrids &dcg,
+                                std::vector<double> values,
+                                bool fortran_order, Config &config);
+
+// Writes `count` rows of `ph.pairs` starting at `first` into `dst` (with
+// `columns` == 3, 9, or 11), converting deaths >= DBL_MAX / 2 to +inf when
+// `inf_cutoff` is true.
+void write_pair_rows(const Persistence &ph, size_t first, size_t count,
+                     double *dst, size_t columns, bool inf_cutoff,
+                     int num_threads,
+                     cubicalripser::Interrupt *interrupt = nullptr);
 
 // The threshold to compute with for a requested one, before the grid is
 // constructed: NaN is rejected (std::invalid_argument), and a threshold above

@@ -145,7 +145,7 @@ The Python entry points share the following options.
 | `representatives` | Supported | Supported | Unavailable |
 | `n_threads`, `critical`, `coeff` | Supported | Supported | Supported |
 | `threshold` | Numeric cutoff, `None` or `np.inf` | Numeric cutoff. Omit it or pass `np.inf` for no cutoff | Numeric cutoff, `None` or `np.inf` |
-| Essential deaths | `np.inf` by default, raw with `inf_cutoff=False` | Raw `DBL_MAX` | `np.inf` |
+| Essential deaths | `np.inf` by default, raw with `inf_cutoff=False` | Raw `DBL_MAX` by default, `np.inf` with `inf_cutoff=True` | `np.inf` |
 
 Use aligned CPU arrays for the low-level bindings. The high-level
 `compute_ph` copies unaligned NumPy views into aligned storage.

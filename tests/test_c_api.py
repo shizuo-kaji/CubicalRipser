@@ -156,16 +156,36 @@ def test_c_api_no_locations(c_api):
         opts = _options("F", "T", threshold=threshold)
         opts.flags |= NO_LOCATIONS
         _compare(c_api, arr, opts, filtration="T", threshold=threshold)
+    # Cross the 2^15-row parallel write_pair_rows grain with and without locations.
+    big = np.random.default_rng(11).random((480, 480)).astype(c_api.scalar, copy=False)
+    for no_loc in (False, True):
+        opts = _options(n_threads=2)
+        if no_loc:
+            opts.flags |= NO_LOCATIONS
+        _compare(c_api, big, opts, n_threads=2)
 
 
 def test_c_api_deaths(c_api):
-    # DBL_MAX / 2 reaches the Python cutoff, while FLT_MAX / 2 stays finite.
-    arr = np.array([-0., np.finfo(c_api.scalar).max / 2, 1.], dtype=c_api.scalar)
+    # DBL_MAX / 2 reaches the Python cutoff, while FLT_MAX / 2 and
+    # nextafter(DBL_MAX / 2, 0) stay finite.
+    half = np.finfo(c_api.scalar).max / 2
+    arr = np.array([-0., half, 1.], dtype=c_api.scalar)
     for inf_cutoff in (True, False):
+        got = cripser.compute_ph(arr.astype(np.float64, copy=False), inf_cutoff=inf_cutoff)
+        expected_finite_death = (np.inf if (inf_cutoff and c_api.scalar is ct.c_double)
+                                 else float(half))
+        assert sorted(got[:, 2].tolist()) == [expected_finite_death,
+                                              np.inf if inf_cutoff else np.finfo(np.float64).max]
         opts = _options(inf_cutoff=inf_cutoff)
         _compare(c_api, arr, opts, inf_cutoff=inf_cutoff)
         opts.flags |= NO_LOCATIONS
         _compare(c_api, arr, opts, inf_cutoff=inf_cutoff)
+    if c_api.scalar is ct.c_double:
+        below = np.nextafter(np.finfo(np.float64).max / 2, 0.0)
+        arr_below = np.array([0.0, below, 1.0], dtype=np.float64)
+        got_below = cripser.compute_ph(arr_below, inf_cutoff=True)
+        assert sorted(got_below[:, 2].tolist()) == [below, np.inf]
+        _compare(c_api, arr_below, _options(inf_cutoff=True), inf_cutoff=True)
 
 
 def test_c_api_invalid_arguments(c_api):

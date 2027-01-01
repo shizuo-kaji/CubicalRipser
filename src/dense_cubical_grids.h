@@ -113,6 +113,14 @@ public:
 		cubical_cells::build_stencils(tconstruction_, four_d, birth_stride_, stencil_);
 	}
 
+	// Releases the copied grid values while preserving dimensions and axis
+	// metadata; cell/stencil queries must not be called afterwards.
+	void release_values() noexcept {
+		birth_base_ = nullptr;
+		dense.reset();
+		std::vector<double>().swap(planar_fastpath_dense);
+	}
+
     // Overloaded constructor allowing explicit shape initialization
     DenseCubicalGrids(Config&, uint8_t dim, uint32_t ax, uint32_t ay = 1, uint32_t az = 1, uint32_t aw = 1);
 	~DenseCubicalGrids() = default; // NDArray uses RAII, no manual cleanup needed

@@ -49,7 +49,8 @@ def test_2d_sweeps_in_tiles(compute_ph_raw):
     arr = np.random.default_rng(0).integers(100, size=(1450, 1440), dtype=np.int16)
     for kwargs in ({}, {"maxdim": 0}, {"top_dim": True}, {"top_dim": True, "periodic": True},
                    {"threshold": 97}, {"embedded": True}, {"periodic": True, "maxdim": 2},
-                   {"periodic": (True, False)}, {"periodic": (False, True)}):
+                   {"periodic": (True, False)}, {"periodic": (False, True)},
+                   {"inf_cutoff": True}):
         expected = compute_ph_raw(arr, n_threads=1, **kwargs)
         got = compute_ph_raw(arr, n_threads=4, **kwargs)
         assert got.shape == expected.shape and got.tobytes() == expected.tobytes(), str(kwargs)

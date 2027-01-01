@@ -16,6 +16,8 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -113,7 +115,7 @@ nb::object computePH(
     bool tconstruction, nb::ndarray<const Input, nb::any_contig, nb::device::cpu> img,
     int maxdim, bool top_dim, bool embedded, bool representatives,
     int n_threads, double threshold, nb::handle periodic, bool critical,
-    int64_t coeff)
+    int64_t coeff, bool inf_cutoff)
 {
     if (representatives && top_dim) {
         throw std::invalid_argument(
@@ -177,51 +179,52 @@ nb::object computePH(
 
     DenseCubicalGrids dcg(config, ndim, sx, sy, sz, sw);
 
-    // The grid build and the PH computation touch nothing but the raw input
-    // buffer and C++ state, so the GIL can be dropped for the whole of it.  The
-    // caller's frame keeps `img` alive, so `img.data()` stays valid.  Without
-    // this, threaded batch processing over many images serialises completely.
-    // It must be re-acquired before any Python object is created below.
-    const Persistence persistence = without_gil([&](cubicalripser::Interrupt *interrupt) {
+    const uint8_t dcg_dim = ndim;
+    const size_t num_axes = (dcg_dim > 3) ? 4 : 3;
+    const size_t num_column = 3 + 2 * num_axes;
+    const Input *const img_ptr = img.data();
+
+    // The grid build, PH computation, optional cycle computation, grid
+    // release, and parallel output table fill touch nothing but C++ state, so
+    // the GIL stays dropped across all of them.  The caller's frame keeps
+    // `img` alive, so `img_ptr` stays valid.  The GIL is re-acquired before
+    // any Python object is created below.
+    Persistence persistence{{}, InputCoordinates(dcg)};
+    std::vector<CycleRepresentative> representative_cycles;
+    std::unique_ptr<double[]> data;
+    size_t rows = 0;
+    without_gil([&](cubicalripser::Interrupt *interrupt) {
         config.interrupt = interrupt;
-        return compute_persistence(dcg, img.data(), fortran_order, config);
+        persistence = compute_persistence(dcg, img_ptr, fortran_order, config);
+        if (representatives) {
+            representative_cycles = compute_homology_representatives(&dcg, config);
+            dcg.release_values();
+        }
+        rows = persistence.pairs.size();
+        if (rows > std::numeric_limits<size_t>::max() / sizeof(double) / num_column) {
+            throw std::length_error("output size overflows size_t");
+        }
+        data.reset(new double[rows * num_column]);
+        write_pair_rows(persistence, 0, rows, data.get(), num_column,
+                        inf_cutoff, n_threads, interrupt);
+        if (!representatives) {
+            std::vector<WritePairs>().swap(persistence.pairs);
+        }
+        return true;
     }); // GIL re-acquired here
-    const std::vector<WritePairs> &writepairs = persistence.pairs;
-    const InputCoordinates &input_voxel = persistence.input_voxel;
-    const int64_t p = static_cast<int64_t>(writepairs.size());
-    const int num_axes = (dcg.dim > 3) ? 4 : 3;
-    const int num_column = 3 + 2 * num_axes;
+    config.interrupt = nullptr;
 
     // Allocate an owned buffer; nanobind takes ownership via the capsule and
     // frees it once the Python array has no remaining references.
-    double *data_ptr = new double[static_cast<size_t>(p) * static_cast<size_t>(num_column)];
-    for (int64_t i = 0; i < p; ++i) {
-        const size_t offset = static_cast<size_t>(i) * static_cast<size_t>(num_column);
-        data_ptr[offset + 0] = writepairs[i].dim;
-        data_ptr[offset + 1] = writepairs[i].birth;
-        data_ptr[offset + 2] = writepairs[i].death;
-        const WritePairs &wp = writepairs[i];
-        const auto b = input_voxel(wp.birth_x, wp.birth_y, wp.birth_z, wp.birth_w);
-        const auto d = input_voxel(wp.death_x, wp.death_y, wp.death_z, wp.death_w);
-        for (int a = 0; a < num_axes; ++a) {
-            data_ptr[offset + 3 + a] = static_cast<double>(b[a]);
-            data_ptr[offset + 3 + num_axes + a] = static_cast<double>(d[a]);
-        }
-    }
-
-    nb::capsule owner(data_ptr, [](void *p) noexcept { delete[] static_cast<double *>(p); });
-    const size_t shape[2] = { static_cast<size_t>(p), static_cast<size_t>(num_column) };
+    nb::capsule owner(data.get(), [](void *p) noexcept { delete[] static_cast<double *>(p); });
+    double *const data_ptr = data.release();
+    const size_t shape[2] = { rows, num_column };
     ResultArray result(data_ptr, 2, shape, owner);
     if (!representatives) {
         return nb::cast(result);
     }
 
-    // The computation above gives no homology cycles; only this opt-in branch
-    // computes them.
-    const auto representative_cycles = without_gil([&](cubicalripser::Interrupt *interrupt) {
-        config.interrupt = interrupt;
-        return compute_homology_representatives(&dcg, config);
-    });
+    const std::vector<WritePairs> &writepairs = persistence.pairs;
 
     struct RepresentativeKey {
         uint8_t dim;
@@ -336,11 +339,11 @@ nb::object computePH_construction(
     nb::ndarray<const Input, nb::any_contig, nb::device::cpu> img, int maxdim, bool top_dim,
     bool embedded, const std::string & /*location*/, bool representatives,
     int n_threads, double threshold, nb::handle periodic, bool critical,
-    int64_t coeff)
+    int64_t coeff, bool inf_cutoff)
 {
     return computePH(TConstruction, std::move(img), maxdim, top_dim, embedded,
                      representatives, n_threads, threshold, periodic, critical,
-                     coeff);
+                     coeff, inf_cutoff);
 }
 
 // Arrays of any memory layout, for the Euler characteristic curve.
@@ -432,7 +435,8 @@ NB_MODULE(_cripser, m) {
               nb::arg("embedded") = false, nb::arg("location") = "yes",
               nb::arg("representatives") = false, nb::arg("n_threads") = 0,
               nb::arg("threshold") = DBL_MAX, nb::arg("periodic") = false,
-              nb::arg("critical") = true, nb::arg("coeff") = 2);
+              nb::arg("critical") = true, nb::arg("coeff") = 2,
+              nb::arg("inf_cutoff") = false);
     };
     // Match float32 and the integer types of images exactly: the grid copy
     // widens them, without an array of doubles before it. Keep the double

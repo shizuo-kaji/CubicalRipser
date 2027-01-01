@@ -16,28 +16,28 @@ def computePH(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
     location: str = "yes", representatives: Literal[False] = False, n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> np.ndarray: ...
 @overload
 def computePH(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
     location: str = "yes", *, representatives: Literal[True], n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> tuple[np.ndarray, _Cycles]: ...
 @overload
 def computePH(
     arr: np.ndarray, maxdim: int, top_dim: bool, embedded: bool,
     location: str, representatives: Literal[True], n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> tuple[np.ndarray, _Cycles]: ...
 @overload
 def computePH(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
     location: str = "yes", representatives: bool = False, n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> np.ndarray | tuple[np.ndarray, _Cycles]: ...
 
 @overload
@@ -45,28 +45,28 @@ def computePH_T(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
     location: str = "yes", representatives: Literal[False] = False, n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> np.ndarray: ...
 @overload
 def computePH_T(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
     location: str = "yes", *, representatives: Literal[True], n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> tuple[np.ndarray, _Cycles]: ...
 @overload
 def computePH_T(
     arr: np.ndarray, maxdim: int, top_dim: bool, embedded: bool,
     location: str, representatives: Literal[True], n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> tuple[np.ndarray, _Cycles]: ...
 @overload
 def computePH_T(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
     location: str = "yes", representatives: bool = False, n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
-    coeff: int = 2,
+    coeff: int = 2, inf_cutoff: bool = False,
 ) -> np.ndarray | tuple[np.ndarray, _Cycles]: ...
 
 def computeZigzag(

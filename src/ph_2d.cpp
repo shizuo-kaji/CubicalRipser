@@ -659,7 +659,12 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
     std::vector<double> pix_storage;
     const double* pix_data = nullptr;
     if (!dcg->planar_fastpath_dense.empty()) {
-        pix_data = dcg->planar_fastpath_dense.data();
+        if (!config.representatives) {
+            pix_storage.swap(dcg->planar_fastpath_dense);
+            pix_data = pix_storage.data();
+        } else {
+            pix_data = dcg->planar_fastpath_dense.data();
+        }
     } else {
         pix_storage.resize(static_cast<size_t>(IH) * IW);
         const auto& dense = *dcg->dense;
@@ -1554,6 +1559,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                                bx, by, 0u, 0u,
                                NO_VOXEL, NO_VOXEL, NO_VOXEL, NO_VOXEL);
         }
+        std::vector<uint32_t>().swap(v_parent);
         return pairs;
     };
 
@@ -1563,6 +1569,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
         std::vector<uint32_t>().swap(v_parent);
         std::vector<uint32_t>().swap(s_parent);
         std::vector<uint8_t>().swap(s_parity);
+        std::vector<double>().swap(pix_storage);
     };
     auto append = [&writepairs](std::vector<WritePairs>& pairs) {
         writepairs.insert(writepairs.end(), pairs.begin(), pairs.end());
@@ -1666,6 +1673,8 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
             if (winding) s_parity[younger] = step;
             s_parent[younger] = older;
         }
+        std::vector<uint32_t>().swap(s_parent);
+        std::vector<uint8_t>().swap(s_parity);
         return pairs;
     };
 
@@ -1842,6 +1851,7 @@ void compute_PH_2d_impl(DenseCubicalGrids* dcg,
                 }
             },
             config.interrupt);
+        if (!want_h1) release_parallel_scratch();
 
         const size_t cut_begin = tile_off[NT];
         const size_t cut_end = tile_off[NT + 1u];

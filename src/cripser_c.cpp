@@ -105,21 +105,7 @@ static int compute_ph(const Input *values, size_t count, const size_t *shape, si
         // directly into the caller's result, preserving the order of ties.
         std::unique_ptr<double[]> data(rows ? new double[rows * columns] : nullptr);
         const bool normalize = (opts.flags & CRIPSER_RAW_DEATHS) == 0;
-        for (size_t i = 0; i < rows; ++i) {
-            const auto &p = ph.pairs[i];
-            double *row = data.get() + i * columns;
-            row[0] = p.dim;
-            row[1] = p.birth;
-            row[2] = normalize && p.death >= DBL_MAX / 2
-                ? std::numeric_limits<double>::infinity() : p.death;
-            if (columns == 3) continue;
-            const auto b = ph.input_voxel(p.birth_x, p.birth_y, p.birth_z, p.birth_w);
-            const auto d = ph.input_voxel(p.death_x, p.death_y, p.death_z, p.death_w);
-            for (size_t a = 0; a < axes; ++a) {
-                row[3 + a] = static_cast<double>(b[a]);
-                row[3 + axes + a] = static_cast<double>(d[a]);
-            }
-        }
+        write_pair_rows(ph, 0, rows, data.get(), columns, normalize, opts.n_threads);
         out->data = data.release();
         out->rows = rows;
         out->columns = columns;
