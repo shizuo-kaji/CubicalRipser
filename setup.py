@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Build script that drives CMake to compile the nanobind extension.
 
 The package description resolves README links for display on PyPI.

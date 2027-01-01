@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """The programs on several threads, with the output of one.
 
 The CI also runs this file with programs built by ``-fsanitize=thread``

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Betti and Euler curves, landscapes and statistics, and their gradients."""
 
 import itertools

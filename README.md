@@ -161,6 +161,7 @@ time-varying binary masks, plots, vectorizations, and losses for PyTorch.
 | Use topology in differentiable workflows | [PyTorch and distances](docs/torch.md) |
 | Check time and memory | [Benchmarks](docs/benchmarks.md) |
 | Compare other implementations | [Related software](docs/related-software.md) |
+| Build, test, and contribute | [Contributing](CONTRIBUTING.md) |
 
 More tutorials and application examples are listed in the
 [manual](docs/README.md#tutorials-and-applications).

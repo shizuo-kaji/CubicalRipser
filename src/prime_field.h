@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* prime_field.h
 
 Arithmetic in F_p, shared by the reductions over F_p: the cohomology

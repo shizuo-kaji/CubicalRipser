@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* CubicalRipser C API. See docs/c-api.md for the column and option definitions. */
 #ifndef CRIPSER_H
 #define CRIPSER_H

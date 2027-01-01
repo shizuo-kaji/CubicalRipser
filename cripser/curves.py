@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Curves and summary statistics of persistence diagrams, and of images directly.
 
 Every function takes NumPy arrays or torch tensors and returns the same kind. With a

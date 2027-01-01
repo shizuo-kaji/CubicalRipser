@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Differentiable cubical persistence, and losses for images and segmentation probabilities."""
 
 from __future__ import annotations

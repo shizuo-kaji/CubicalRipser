@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* lazy_column.h
 
 The heap working column of the cohomology reductions (LazyColumn), written

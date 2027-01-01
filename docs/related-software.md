@@ -85,13 +85,12 @@ Install GUDHI in the Python environment used to run the comparison.
 python -m pip install gudhi
 ```
 
-For source checkouts, the driver looks in `internal_notes/other_software/`, then in a top-level
-`other_software/`. Pass `--software-dir DIR` for another location and
+For source checkouts, the driver looks in `other_software/`. Pass `--software-dir DIR` for another location and
 `--cli-dir DIR` to select the CubicalRipser binaries. To populate a fresh
 workspace on a Unix-like system, run the following from the repository root.
 
 ```bash
-S=internal_notes/other_software
+S=other_software
 mkdir -p "$S"
 git clone https://github.com/mglisse/cucube.git "$S/cocube"
 git clone https://bitbucket.org/hubwag/cubicle.git "$S/cubicle"

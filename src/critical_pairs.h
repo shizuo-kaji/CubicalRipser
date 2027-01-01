@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* critical_pairs.h
 
 Persistence of a 3D or 4D grid from the cells that apparent pairs leave

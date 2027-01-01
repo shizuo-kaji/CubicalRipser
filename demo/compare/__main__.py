@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Run the batch comparison or the detailed GUDHI benchmark."""
 
 import argparse

@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* Zigzag persistence of mask sequences (FastZigzag over cell runs). */
 
 #include "zigzag.h"

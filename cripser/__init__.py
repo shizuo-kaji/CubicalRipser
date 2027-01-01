@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Python package for CubicalRipser bindings and utilities.
 
 This package exposes the native implementation from ``._cripser`` as a

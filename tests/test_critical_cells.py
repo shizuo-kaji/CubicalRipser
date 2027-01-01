@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """The computation from critical cells (the default, --critical, critical=True)
 must give what the reduction of every cell (--no-critical, critical=False)
 gives, on any thread count."""

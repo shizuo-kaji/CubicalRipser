@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* image_io.h
 
 Input files of the command-line programs: NumPy (.npy), Perseus (.txt),

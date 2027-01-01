@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Vietoris-Rips persistence utilities based on GUDHI.
 
 The main entry point is :func:`compute_ph`, which returns a CubicalRipser-like

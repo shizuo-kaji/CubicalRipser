@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Compare 1D/2D/3D/4D V/T paths against GUDHI for correctness, speed, and memory."""
 
 from __future__ import annotations

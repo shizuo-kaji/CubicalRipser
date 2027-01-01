@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* euler_curve.h
 
 The Euler characteristic of the sublevel sets of an image, without its

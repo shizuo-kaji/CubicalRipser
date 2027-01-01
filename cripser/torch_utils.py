@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """PyTorch integration for differentiable CubicalRipser computations.
 
 The backward pass treats creator/destroyer assignments as fixed and routes

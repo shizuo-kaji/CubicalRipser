@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* reduce_columns.h
 
 The cohomology column reduction of ComputePairs, with the heap working

@@ -60,4 +60,4 @@ directories are not provided by a normal wheel installation.
 - [Main notebook](../demo/cubicalripser.ipynb): short examples by theme, each of which runs on its own after the setup cell. Also available in [Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb).
 - [Hands-on TDA tutorial](https://colab.research.google.com/github/shizuo-kaji/TutorialTopologicalDataAnalysis/blob/master/TopologicalDataAnalysisWithPython.ipynb), including a time-series frequency-regression example.
 
-[Project overview, citation, and license](../README.md)
+[Project overview, citation, and license](../README.md) · [Contributing](../CONTRIBUTING.md)

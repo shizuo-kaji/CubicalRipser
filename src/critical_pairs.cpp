@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* critical_pairs.cpp
 
 Persistence of a 3D or 4D grid from the cells that apparent pairs leave

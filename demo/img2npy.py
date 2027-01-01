@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 # -*- coding: utf-8 -*-
 """Convert image/volume files between NumPy and common formats.
 """

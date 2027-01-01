@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* The digest of the sources a binary was built from (cmake/source_digest.cmake),
  * kept in the binary even where nothing refers to it.  The Python package and
  * the tests refuse a binary built from other sources than those beside it

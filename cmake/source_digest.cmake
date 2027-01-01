@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
 # Writes OUTPUT, a header with a digest of the C++ sources under SOURCE_DIR:
 # the SHA-256 of the lines "name sha256" of src/*.cpp, *.h and *.hpp,
 # include/cripser.h and CMakeLists.txt, sorted by name.  cripser/_build_check.py computes the same.

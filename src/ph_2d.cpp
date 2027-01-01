@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* ph_2d.cpp -- specialized 2-D persistent homology computation
  *   H_0 is computed by union-find on the vertices, sweeping edges by
  *            ascending birth.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* coboundary_enumerator_periodic.cpp
 
 Coface enumeration on a grid with a periodic axis.  It lives apart from

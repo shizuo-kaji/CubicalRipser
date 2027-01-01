@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Slow reference computations of zigzag barcodes for tiny inputs.
 
 Both functions return a Counter of ``(dim, birth, death)`` in coarse positions

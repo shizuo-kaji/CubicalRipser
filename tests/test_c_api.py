@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Check the public C ABI against compute_ph, including row order and locations."""
 
 import ctypes as ct

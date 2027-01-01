@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* dense_cubical_grids.h
 
 This file is part of CubicalRipser

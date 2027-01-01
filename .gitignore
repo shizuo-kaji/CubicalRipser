@@ -34,7 +34,11 @@ __pycache__/
 # Local research notes and agent files
 /research/
 /.claude/
-AGENTS.md
-agents.md
-HANDOFF.md
+/.codex/
+**/.codex_work/
+**/AGENTS.md
+**/agents.md
+CLAUDE.md
+GEMINI.md
+**/HANDOFF.md
 desktop.ini

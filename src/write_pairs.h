@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* write_pairs.h
 
 This file is part of CubicalRipser

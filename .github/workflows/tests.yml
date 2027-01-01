@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install "nanobind>=2.0" numpy pytest gudhi matplotlib Pillow \
+          python -m pip install "nanobind>=2.0" numpy pytest pytest-cov gudhi matplotlib Pillow \
             POT pydicom pynrrd scikit-fmm scikit-image scipy
 
       - name: Build the extension, both programs and the C API
@@ -53,7 +53,12 @@ jobs:
           echo "CRIPSER_C_API_LIB=$library" >> "$GITHUB_ENV"
 
       - name: Test the default computation
-        run: python -m pytest -q -rs
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            python -m pytest -q -rs --cov=cripser --cov-report=term-missing
+          else
+            python -m pytest -q -rs
+          fi
 
       - name: Test the reduction of every cell
         env:
@@ -86,3 +91,39 @@ jobs:
           # ThreadSanitizer cannot map its memory under the kernel's default.
           sudo sysctl vm.mmap_rnd_bits=28
           python -m pytest -q -rs tests/test_data_races.py
+
+  coverage-cpp:
+    name: C++ coverage (gcovr)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "nanobind>=2.0" numpy pytest gcovr gudhi matplotlib \
+            Pillow POT pydicom pynrrd scikit-fmm scikit-image scipy
+
+      - name: Build with coverage flags
+        run: |
+          cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Debug -DBUILD_C_API=ON -DBUILD_TESTING=OFF \
+            -DCMAKE_CXX_FLAGS="--coverage -O1 -fprofile-update=atomic" \
+            -DCMAKE_C_FLAGS="--coverage -O1 -fprofile-update=atomic" \
+            -DCMAKE_EXE_LINKER_FLAGS="--coverage" -DCMAKE_SHARED_LINKER_FLAGS="--coverage" \
+            "-DPython_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')"
+          cmake --build build-cov --parallel
+          extension=$(cat build-cov/CMakeFiles/_cripser-Debug.path)
+          cp "$extension" cripser/
+          echo "CRIPSER_CLI_DIR=$PWD/build-cov" >> "$GITHUB_ENV"
+          echo "CRIPSER_C_API_LIB=$PWD/build-cov/libcripser.so" >> "$GITHUB_ENV"
+
+      - name: Run tests and report C++ coverage
+        run: |
+          python -m pytest -q -rs
+          CRIPSER_CRITICAL=0 python -m pytest -q -rs
+          gcovr --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
+            --object-directory build-cov --print-summary

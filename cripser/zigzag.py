@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Zigzag persistence of time-varying binary images and volumes."""
 
 from __future__ import annotations

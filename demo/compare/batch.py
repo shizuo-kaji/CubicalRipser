@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Compare external cubical PH programs to the V/T CubicalRipser CLIs."""
 
 from __future__ import annotations
@@ -281,9 +283,7 @@ def compare_dataset(args, name, image):
 
 
 def main(argv=None):
-    default_software = ROOT / "internal_notes" / "other_software"
-    if not default_software.exists() and (ROOT / "other_software").is_dir():
-        default_software = ROOT / "other_software"
+    default_software = ROOT / "other_software"
     parser = argparse.ArgumentParser(prog="python -m demo.compare software", description=__doc__)
     parser.add_argument("--software-dir", type=Path, default=default_software, help="directory containing the external program checkouts")
     parser.add_argument("--cli-dir", type=Path, default=ROOT / "build", help="CubicalRipser Release binary directory")

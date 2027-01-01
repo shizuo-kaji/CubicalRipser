@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * This file is part of CubicalRipser.
+ * See LICENSE and COPYING in the project root for full license terms.
+ */
 /* Homology cycles for the classes of a grid.
 
 The cells are ordered by birth, then by dimension, then by increasing packed

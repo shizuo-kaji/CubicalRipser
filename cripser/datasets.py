@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Scalar arrays for examples, tests and benchmarks.
 
 Synthetic arrays are generated on the fly; real 3D and 4D volumes are

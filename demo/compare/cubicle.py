@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Adapters for Cubicle and the cuCube 2D CUDA pipeline."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Types of the compiled extension (src/cubicalripser_pybind.cpp, src/zigzag_pybind.cpp)."""
 
 from typing import Literal, Sequence, overload

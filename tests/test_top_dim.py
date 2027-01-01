@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """top_dim=True against the top dimension of the full computation.
 
 The shortcut computes by duality, in which the counterpart of a value at

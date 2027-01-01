@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Lightweight plotting helpers for persistence diagrams, cycles and vectorizations.
 
 This module intentionally avoids a dependency on `persim`.

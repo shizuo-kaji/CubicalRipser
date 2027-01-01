@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* interrupt.h
 
 Stops a long computation when its caller asks for it (Ctrl-C in Python).

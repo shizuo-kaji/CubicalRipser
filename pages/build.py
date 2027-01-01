@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
 """Build a self-contained, path-independent GitHub Pages site in dist/pages."""
 
 import json

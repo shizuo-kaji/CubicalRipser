@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """The threaded phases and the released GIL must not change any result."""
 
 from concurrent.futures import ThreadPoolExecutor

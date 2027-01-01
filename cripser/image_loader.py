@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Image and volume loading/saving utilities for CubicalRipser workflows.
 
 The helpers in this module are extracted from and compatible with the legacy

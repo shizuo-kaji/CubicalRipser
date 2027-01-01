@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* compute_pairs.cpp
 
 This file is part of CubicalRipser_3dim.

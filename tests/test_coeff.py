@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Coefficients in F_p (``coeff``).
 
 Over F_p, H_1 of 3D input and H_1, H_2 of 4D input can differ from F_2: a

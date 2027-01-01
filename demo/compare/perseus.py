@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Perseus 6 CLI on top-dimensional cell values over F₂."""
 
 from __future__ import annotations

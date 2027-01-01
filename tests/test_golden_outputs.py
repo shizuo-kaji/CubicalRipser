@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Fixed outputs of compute_ph on small deterministic inputs.
 
 A changed digest means changed persistence pairs, birth/death values,
