@@ -8,7 +8,8 @@
 
 - [`top_dim=True`](concepts.md#top-dimensional-shortcut) on 2D input returns the
   H₁ rows of the ordinary computation in the same order and accepts axes longer
-  than 32760.
+  than 32760; [`betti_numbers`](python-api.md#betti-numbers-of-a-mask) accepts
+  3D masks with axes longer than 32760.
 
 **Faster**, with the same output ([benchmarks](benchmarks.md))
 
@@ -18,6 +19,8 @@
   time and memory.
 - Large 2D, 3D and 4D computations release intermediate buffers earlier and
   build the output table in parallel.
+- [`betti_numbers`](python-api.md#betti-numbers-of-a-mask) and target counting in
+  [`TopologicalLoss`](torch.md#a-target-for-each-image) take less time and memory.
 
 ## v0.1.1
 

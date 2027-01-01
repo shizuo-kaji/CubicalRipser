@@ -81,6 +81,7 @@ if(BUILD_PYTHON)
     # Only the Python bindings expose Euler curves, representative cycles and
     # zigzag persistence.
     add_library(python_algorithms OBJECT
+        src/betti_numbers.cpp
         src/euler_curve.cpp
         src/representatives.cpp
         src/zigzag.cpp

@@ -2,7 +2,7 @@
 # This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Types of the compiled extension (src/cubicalripser_pybind.cpp, src/zigzag_pybind.cpp)."""
 
-from typing import Literal, Sequence, overload
+from typing import Any, Literal, Sequence, overload
 
 import numpy as np
 
@@ -82,4 +82,9 @@ def eulerCurve(
 def eulerGradient(
     arr: np.ndarray, grid: np.ndarray, weight: np.ndarray, tconstruction: bool = False,
     periodic: bool | Sequence[bool] = False, n_threads: int = 0,
+) -> np.ndarray: ...
+
+def bettiNumbers(
+    masks: np.ndarray | Any, spatial_dims: int = 2, tconstruction: bool = True,
+    maxdim: int = 2, n_threads: int = 0,
 ) -> np.ndarray: ...

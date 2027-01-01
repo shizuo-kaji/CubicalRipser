@@ -172,15 +172,54 @@ def test_selected_rows_of_a_tensor_have_a_gradient():
 @pytest.mark.parametrize("filtration", ["V", "T"])
 def test_betti_numbers(filtration):
     rng = np.random.default_rng(3)
-    for shape in ((30,), (12, 9), (7, 6, 5), (4, 4, 5, 3)):
+    for shape in ((1,), (30,), (1, 9), (12, 1), (12, 9), (1, 6, 5), (7, 6, 5),
+                  (1, 5, 4, 3), (4, 1, 5, 3), (4, 4, 5, 3)):
         for fill in (0.0, 0.4, 0.7, 1.0):
             mask = rng.random(shape) < fill
             numbers = betti_numbers(mask, filtration=filtration)
             ph = compute_ph(np.where(mask, 0.0, np.inf), filtration=filtration)
             expected = [np.count_nonzero(ph[:, 0] == dim) for dim in range(mask.ndim)]
-            assert numbers.tolist() == expected and numbers.dtype.kind == "i"
+            assert numbers.tolist() == expected and numbers.dtype.kind == "i", shape
             np.testing.assert_array_equal(
                 betti_numbers(np.asfortranarray(mask * 3), filtration=filtration), expected)
+            rev = mask[tuple(slice(None, None, -1) for _ in shape)]
+            np.testing.assert_array_equal(betti_numbers(rev, filtration=filtration), expected)
+
+    # Exhaustive 2x2x2 cube (all 256 configurations) against compute_ph.
+    for bits in range(256):
+        cube = np.array([[(bits >> (4 * z + 2 * y + x)) & 1 for x in range(2)]
+                         for y in range(2) for z in range(2)], dtype=bool).reshape(2, 2, 2)
+        ph = compute_ph(np.where(cube, 0.0, np.inf), filtration=filtration)
+        expected = [np.count_nonzero(ph[:, 0] == dim) for dim in range(3)]
+        assert betti_numbers(cube, filtration=filtration).tolist() == expected, bits
+
+    # Word boundaries (63, 64, 65, 129), noncanonical bool bytes, NaN foreground,
+    # broadcast strides, and multi-worker slab stitching + label compaction.
+    for width in (63, 64, 65, 129):
+        m2 = rng.random((18, width)) < 0.5
+        ph2 = compute_ph(np.where(m2, 0.0, np.inf), filtration=filtration)
+        want2 = [np.count_nonzero(ph2[:, 0] == dim) for dim in range(2)]
+        assert betti_numbers(m2, filtration=filtration).tolist() == want2, width
+    noncanon = np.array([[0, 2, 255], [128, 0, 7]], dtype=np.uint8).view(bool)
+    assert betti_numbers(noncanon, filtration=filtration).tolist() == betti_numbers(
+        noncanon != 0, filtration=filtration).tolist()
+    with_nan = np.array([[0.0, np.nan], [0.0, -0.0]])
+    assert betti_numbers(with_nan, filtration=filtration).tolist() == [1, 0]
+    bcast = np.broadcast_to(np.array([True, False, True]), (5, 3))
+    assert betti_numbers(bcast, filtration=filtration).tolist() == [2, 0]
+
+    big2 = rng.random((520, 520)) < 0.5
+    want_big2 = betti_numbers(big2, filtration=filtration, n_threads=1)
+    for nt in (2, 3, 0):
+        np.testing.assert_array_equal(
+            betti_numbers(big2, filtration=filtration, n_threads=nt), want_big2)
+
+    big3 = rng.random((66, 65, 67)) < 0.5
+    ph_big3 = compute_ph(np.where(big3, 0.0, np.inf), filtration=filtration)
+    want_big3 = [np.count_nonzero(ph_big3[:, 0] == dim) for dim in range(3)]
+    for nt in (1, 2, 3, 0):
+        assert betti_numbers(big3, filtration=filtration, n_threads=nt).tolist() == want_big3
+
     diagonal = np.eye(3)
     assert betti_numbers(diagonal).tolist() == [1, 0]
     assert betti_numbers(diagonal, filtration="V").tolist() == [3, 0]

@@ -55,6 +55,13 @@ def test_betti_numbers_of_masks():
             assert counts[1].tolist() == [[3, 1]] * 3
     assert betti_numbers(MASKS[0]).tolist() == [1, 2]
     assert betti_numbers(MASKS[:0]).shape == (0, 2)
+    # Passing boolean tensors through DLPack must not disable PyTorch storage resizing.
+    resizable = torch.ones((2, 3, 3), dtype=torch.bool)
+    assert betti_numbers(resizable).tolist() == [[1, 0], [1, 0]]
+    resizable.resize_(64)
+    assert resizable.numel() == 64
+    assert cripser._cripser.bettiNumbers(
+        np.empty((0, 2, 2), dtype=np.uint8), maxdim=2**31 - 1).shape == (0, 2)
     with pytest.raises(ValueError, match="filtration"):
         betti_numbers(MASKS[:0], filtration="X")
 
@@ -126,7 +133,7 @@ def test_ignored_degrees_are_not_computed(monkeypatch):
     from cripser import torch as api
 
     degrees = []
-    for name in ("compute_ph", "_compute_ph_numpy"):
+    for name in ("compute_ph", "_betti_numbers"):
         def spy(*args, original=getattr(api, name), **kwargs):
             degrees.append(kwargs["maxdim"])
             return original(*args, **kwargs)

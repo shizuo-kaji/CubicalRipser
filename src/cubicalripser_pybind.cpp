@@ -24,6 +24,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <utility>
 #include <vector>
 
+#include "betti_numbers.h"
 #include "build_info.h"
 #include "cube.h"
 #include "write_pairs.h"
@@ -414,6 +415,66 @@ nb::object eulerGradient(StridedInput<Input> img, Grid1D grid, Grid1D weight, bo
     return nb::cast(nb::ndarray<nb::numpy, double>(data, img.ndim(), image.shape, owner));
 }
 
+nb::object bettiNumbers(StridedInput<uint8_t> masks, int spatial_dims,
+                        bool tconstruction, int maxdim, int n_threads) {
+    if (spatial_dims < 1 || spatial_dims > 4) {
+        throw std::invalid_argument("spatial_dims must be an integer from 1 to 4");
+    }
+    const size_t ndim = masks.ndim();
+    if (ndim < static_cast<size_t>(spatial_dims) ||
+        ndim > static_cast<size_t>(spatial_dims) + 2u) {
+        throw std::invalid_argument(
+            "expected spatial_dims axes plus optional batch and channel axes");
+    }
+    if (maxdim < 0) {
+        throw std::invalid_argument("maxdim must be non-negative");
+    }
+    const size_t lead = ndim - static_cast<size_t>(spatial_dims);
+    BinaryMaskBatch batch;
+    batch.data = masks.data();
+    batch.leading_dim = static_cast<uint8_t>(lead);
+    for (size_t i = 0; i < lead; ++i) {
+        batch.leading_shape[i] = masks.shape(i);
+        batch.leading_stride[i] = masks.stride(i);
+    }
+    batch.spatial_dim = static_cast<uint8_t>(spatial_dims);
+    for (int a = 0; a < spatial_dims; ++a) {
+        const size_t len = masks.shape(lead + static_cast<size_t>(a));
+        if (len == 0u) {
+            throw std::invalid_argument("spatial axes must be nonempty");
+        }
+        batch.shape[a] = len;
+        batch.stride[a] = masks.stride(lead + static_cast<size_t>(a));
+    }
+    batch.tconstruction = tconstruction;
+    batch.maxdim = maxdim;
+    batch.num_threads = n_threads;
+
+    const size_t degrees =
+        static_cast<size_t>(betti_degree_count(spatial_dims, maxdim));
+    size_t out_shape[3] = {1u, 1u, 1u};
+    size_t out_elems = degrees;
+    for (size_t i = 0; i < lead; ++i) {
+        out_shape[i] = batch.leading_shape[i];
+        if (out_elems != 0u && out_shape[i] > std::numeric_limits<size_t>::max() / out_elems) {
+            throw std::length_error("bettiNumbers output size overflows size_t");
+        }
+        out_elems *= out_shape[i];
+    }
+    out_shape[lead] = degrees;
+
+    int64_t *data = new int64_t[out_elems ? out_elems : 1u];
+    nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<int64_t *>(p); });
+    if (out_elems > 0u) {
+        without_gil([&](cubicalripser::Interrupt *interrupt) {
+            batch.interrupt = interrupt;
+            compute_betti_numbers(batch, data);
+            return true;
+        });
+    }
+    return nb::cast(nb::ndarray<nb::numpy, int64_t>(data, lead + 1u, out_shape, owner));
+}
+
 unsigned long main_thread = 0;
 
 } // namespace
@@ -468,6 +529,12 @@ NB_MODULE(_cripser, m) {
     };
     def_euler(&eulerCurve<float>, &eulerGradient<float>, nb::arg("arr").noconvert());
     def_euler(&eulerCurve<double>, &eulerGradient<double>, nb::arg("arr"));
+
+    m.def("bettiNumbers", &bettiNumbers,
+          "Betti numbers of binary masks with at most three non-singleton spatial axes",
+          nb::arg("masks").noconvert(), nb::arg("spatial_dims") = 2,
+          nb::arg("tconstruction") = true, nb::arg("maxdim") = 2,
+          nb::arg("n_threads") = 0);
 
 #ifdef VERSION_INFO
     m.attr("__version__") = VERSION_INFO;

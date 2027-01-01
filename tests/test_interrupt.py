@@ -54,7 +54,9 @@ assert len(cripser.computePH(noise((8, 8, 8))))
     ("noise((60, 60, 60)) < 0.5", "cripser.compute_zigzag(data)", 0.2),
     ("np.broadcast_to(noise(1), (4000, 1000, 1000))",
      "cripser.euler_curve(data, value_range=(0, 1))", 0.2),
-], ids=["3D", "3D periodic", "every cell", "2D", "2D top_dim", "representatives", "lists", "zigzag", "Euler curve"])
+    ("np.broadcast_to((noise(1024) < 0.5).view(np.uint8), (8000, 2000, 1024))",
+     "cripser.betti_numbers(data, n_threads=1)", 0.2),
+], ids=["3D", "3D periodic", "every cell", "2D", "2D top_dim", "representatives", "lists", "zigzag", "Euler curve", "Betti numbers"])
 def test_interrupt(data, call, delay):
     out = subprocess.run([sys.executable, "-c", SCRIPT.format(data=data, call=call, delay=delay)],
                          capture_output=True, text=True, timeout=120)

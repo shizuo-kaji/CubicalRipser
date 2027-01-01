@@ -219,6 +219,7 @@ What runs in parallel:
 | Reduction of every cell: `critical=False`, periodic 1D input | Copy into the grid, scan and sort of the edges for H₀ | Union-find and matrix reduction |
 | `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut) (3D and 4D) | Copy into the grid, scans and sorts | Union-find (2D `top_dim=True` takes the 2D path above) |
 | [`euler_curve`](analysis.md#euler-characteristic-curves) | All | Nothing |
+| [`betti_numbers`](#betti-numbers-of-a-mask) (1D–3D) | Row and plane scans, Euler characteristic | Boundary seam merges |
 | Cycles of `representatives=True` | One cycle at a time | Spanning trees, their sorts, and in 4D the reduction for H₂ |
 
 More threads help 3D and 4D input most

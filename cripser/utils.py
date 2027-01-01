@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, Iterable, List, Sequence, Sized, Tuple, U
 from itertools import product
 
 import numpy as np
-from ._cripser import computePH, computePH_T, __version__  # type: ignore
+from ._cripser import bettiNumbers, computePH, computePH_T, __version__  # type: ignore
 
 if TYPE_CHECKING:
     import torch
@@ -429,11 +429,28 @@ def betti_numbers(
 
     `cripser.torch.betti_numbers` counts for a batch of masks in a tensor.
     """
-    foreground = np.asarray(mask) != 0
-    # The foreground enters at -1, and the background is left out.
-    ph = compute_ph(np.negative(foreground, dtype=np.float32), filtration=filtration,
-                    maxdim=foreground.ndim - 1, threshold=0.0, n_threads=n_threads)
-    return np.bincount(ph[:, 0].astype(np.int64), minlength=foreground.ndim)
+    filt = filtration.upper()
+    if filt not in {"V", "T"}:
+        raise ValueError(f"filtration must be 'V' or 'T', got {filtration!r}")
+    a = np.asarray(mask)
+    if a.ndim < 1 or a.ndim > 4:
+        raise ValueError("Expected a 1D-4D array")
+    if 0 in a.shape:
+        raise ValueError("every axis must be non-empty")
+    if sum(s > 1 for s in a.shape) <= 3:
+        if a.dtype in (np.bool_, np.uint8, np.int8):
+            binary = a.view(np.uint8)
+        else:
+            binary = (a != 0).view(np.uint8)
+        return bettiNumbers(
+            binary, spatial_dims=a.ndim, tconstruction=(filt == "T"),
+            maxdim=a.ndim - 1, n_threads=n_threads,
+        )
+    foreground = a != 0
+    # In 4D without singleton axes, foreground enters at 0 and background at 1 (excluded).
+    ph = compute_ph(np.logical_not(foreground, order="A").view(np.uint8), filtration=filt,
+                    maxdim=3, threshold=1.0, n_threads=n_threads)
+    return np.bincount(ph[:, 0].astype(np.int64), minlength=a.ndim)
 
 
 def _available_threads() -> int:

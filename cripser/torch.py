@@ -12,8 +12,9 @@ from typing import Callable, Iterable, Iterator, Sequence
 import numpy as np
 import torch
 
+from ._cripser import bettiNumbers as _betti_numbers_native  # type: ignore
 from .torch_utils import _check_mps_shape, _to_device, compute_ph_torch, finite_lifetimes
-from .utils import _INF_CUTOFF, compute_ph as _compute_ph_numpy
+from .utils import _INF_CUTOFF
 from .curves import (
     betti_curve,
     euler_curve,
@@ -171,38 +172,73 @@ def betti_numbers(
     if not isinstance(masks, torch.Tensor):
         raise TypeError("masks must be a tensor")
     _check_axes(masks, spatial_dims)
-    counts = _count_features(masks, filtration, spatial_dims, spatial_dims,
-                             _check_threads(n_threads), executor)
+    counts = _betti_numbers(
+        masks, filtration=filtration, maxdim=spatial_dims - 1,
+        spatial_dims=spatial_dims, n_threads=_check_threads(n_threads),
+        executor=executor,
+    )
     return counts.to(device=masks.device)
 
 
-def _count_features(
+def _betti_numbers(
     masks: torch.Tensor,
+    *,
     filtration: str,
+    maxdim: int,
     spatial_dims: int,
-    degrees: int,
     n_threads: int | None,
     executor: ThreadPoolExecutor | None,
 ) -> torch.Tensor:
-    """The first ``degrees`` Betti numbers of every mask, on the CPU."""
+    """The Betti numbers up to ``maxdim`` of every mask, on the CPU."""
     threads = _map_threads(n_threads, executor)
-    present = masks.detach() != 0
-    if masks.dtype != torch.bool and not (present == masks).all():
-        raise ValueError("masks must hold 0 and 1 only")
-    maps = present.reshape(-1, *masks.shape[-spatial_dims:])
+    m = masks.detach()
+    if m.dtype == torch.bool:
+        present = m
+    else:
+        present = m != 0
+        if not (present == m).all():
+            raise ValueError("masks must hold 0 and 1 only")
+    degrees = maxdim + 1
+    leading = masks.shape[:-spatial_dims]
+    if present.numel() == 0:
+        return torch.empty((*leading, degrees), dtype=torch.int64)
+    tcon = filtration == "T"
+    if executor is None:
+        if present.device.type == "cpu" or not leading:
+            return torch.from_numpy(
+                _betti_numbers_native(
+                    present.cpu().view(torch.uint8),
+                    spatial_dims=spatial_dims, tconstruction=tcon,
+                    maxdim=maxdim, n_threads=threads,
+                )
+            )
+        # Bound host staging memory to one map at a time for non-CPU batches.
+        counts = [
+            torch.from_numpy(
+                _betti_numbers_native(
+                    mask.cpu().view(torch.uint8),
+                    spatial_dims=spatial_dims, tconstruction=tcon,
+                    maxdim=maxdim, n_threads=threads,
+                )
+            )
+            for mask in _unbind(present, len(leading))
+        ]
+        return torch.stack(counts).to(torch.int64).reshape(*leading, degrees)
+
+    present_cpu = present.cpu()
+    maps = (present_cpu,) if not leading else _unbind(present_cpu, len(leading))
 
     def count(mask, workers):
-        # The foreground enters at -1, and the background is left out.
-        ph = _compute_ph_numpy(mask.cpu().float().neg_().numpy(), filtration=filtration,
-                               maxdim=degrees - 1, threshold=0.0, n_threads=workers)
-        return torch.from_numpy(np.bincount(ph[:, 0].astype(np.int64), minlength=degrees))
+        return torch.from_numpy(
+            _betti_numbers_native(
+                mask.view(torch.uint8),
+                spatial_dims=spatial_dims, tconstruction=tcon,
+                maxdim=maxdim, n_threads=workers,
+            )
+        )
 
-    if executor is None:
-        counts = [count(mask, threads) for mask in maps]
-    else:
-        counts = list(_parallel_map(executor, count, maps.cpu(), threads))
-    result = torch.stack(counts) if counts else torch.empty(0)
-    return result.to(torch.int64).reshape(*masks.shape[:-spatial_dims], degrees)
+    counts = list(_parallel_map(executor, count, maps, threads))
+    return torch.stack(counts).to(torch.int64).reshape(*leading, degrees)
 
 
 def _check_filtration(filtration: str) -> str:
@@ -380,8 +416,12 @@ class TopologicalLoss(_MapLoss):
             if not isinstance(target, torch.Tensor):
                 raise TypeError("target must be a tensor")
             _check_same_shape(target, probabilities)
-            return _count_features(target, self.filtration, self.spatial_dims,
-                                   len(self._used_weights()), self.n_threads, executor)
+            return _betti_numbers(
+                target, filtration=self.filtration,
+                maxdim=len(self._used_weights()) - 1,
+                spatial_dims=self.spatial_dims,
+                n_threads=self.n_threads, executor=executor,
+            )
         if target_betti is None:
             return torch.tensor(self.target_betti).expand(*leading, -1)
         counts = torch.as_tensor(target_betti).cpu()

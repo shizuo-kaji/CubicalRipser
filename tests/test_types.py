@@ -14,7 +14,8 @@ PACKAGE = Path(cripser.__file__).parent
 def test_stub_matches_the_extension():
     assert (PACKAGE / "py.typed").is_file()
     stub = ast.parse((PACKAGE / "_cripser.pyi").read_text(encoding="utf-8"))
-    for name in ("computePH", "computePH_T", "computeZigzag", "eulerCurve", "eulerGradient"):
+    for name in ("computePH", "computePH_T", "computeZigzag", "eulerCurve", "eulerGradient",
+                 "bettiNumbers"):
         declared = [node.args for node in stub.body
                     if isinstance(node, ast.FunctionDef) and node.name == name]
         assert declared, name
