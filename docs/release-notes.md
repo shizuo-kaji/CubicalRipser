@@ -21,6 +21,9 @@
   build the output table in parallel.
 - [`betti_numbers`](python-api.md#betti-numbers-of-a-mask) and target counting in
   [`TopologicalLoss`](torch.md#a-target-for-each-image) take less time and memory.
+- [`wasserstein_distance`](torch.md#wasserstein-distance) and
+  [`WassersteinLoss`](torch.md#wasserstein-loss) differentiate only the matched
+  pairs on large diagrams, reducing backward time and retained autograd memory.
 
 ## v0.1.1
 

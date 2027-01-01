@@ -346,3 +346,71 @@ def test_repeated_points_use_the_exact_solver_only_when_needed(monkeypatch):
     group = np.array([0.0, 1.0]) + 1e-9 * x
     wasserstein_distance(group, group[::-1] + 1e-9 * x)
     assert solved
+
+
+def test_autograd_saves_only_selected_matches_and_preserves_tie_and_capped_gradients():
+    rng = np.random.default_rng(11)
+    n, m = 220, 200
+    x = torch.tensor(np.sort(rng.random((n, 2)), axis=1), dtype=torch.float64, requires_grad=True)
+    y = torch.tensor(np.sort(rng.random((m, 2)), axis=1), dtype=torch.float64, requires_grad=True)
+    saved_elems = []
+    with torch.autograd.graph.saved_tensors_hooks(
+        lambda t: (saved_elems.append(t.numel()), t)[1], lambda t: t
+    ):
+        w = wasserstein_distance(x, y)
+    # Dense O(n*m) saved tensors would exceed 44,000 elements; sparse replay stays O(n+m).
+    assert max(saved_elems, default=0) < 4 * (n + m)
+    w.backward()
+    assert torch.isfinite(x.grad).all() and torch.isfinite(y.grad).all()
+
+    # Tied infinity-norm coordinates keep full [-1, -1] / [1, 1] cdist subgradients.
+    xt = torch.tensor([[0.0, 3.0]], dtype=torch.float64, requires_grad=True)
+    yt = torch.tensor([[1.0, 4.0]], dtype=torch.float64, requires_grad=True)
+    wt = wasserstein_distance(xt, yt, p=1.0, q=float("inf"))
+    wt.backward()
+    torch.testing.assert_close(xt.grad, xt.new_tensor([[-1.0, -1.0]]))
+    torch.testing.assert_close(yt.grad, yt.new_tensor([[1.0, 1.0]]))
+
+    # Iteration-capped corner-only plan stays connected to both inputs with zero gradients.
+    xc = torch.tensor([[0.0, 10.0]], dtype=torch.float64, requires_grad=True)
+    yc = torch.tensor([[100.0, 110.0]], dtype=torch.float64, requires_grad=True)
+    with pytest.warns(UserWarning):
+        wc = wasserstein_distance(xc, yc, num_iter_max=1, return_pth_power=True)
+    assert wc.item() == 0.0
+    wc.backward()
+    torch.testing.assert_close(xc.grad, torch.zeros_like(xc))
+    torch.testing.assert_close(yc.grad, torch.zeros_like(yc))
+
+    # Replay path (n*m > 16384, min(n,m) > 2) preserves finite values near float32
+    # power overflow (no inf - inf = NaN), float16 power derivative rounding,
+    # tied q=inf gradients, capped corner plans, and forward-AD rejection.
+    d = 5.662051091349504e16
+    pad_x = np.zeros((130, 2), dtype=np.float32)
+    pad_y = np.zeros((130, 2), dtype=np.float32)
+    pad_x[0], pad_x[1] = [0.0, 2.0], [-d / 2.0, d / 2.0]
+    pad_y[0], pad_y[1] = [0.0, 2.0], [0.0, 1.0]
+    xf = torch.tensor(pad_x, dtype=torch.float32, requires_grad=True)
+    yf = torch.tensor(pad_y, dtype=torch.float32, requires_grad=True)
+    with pytest.warns(RuntimeWarning):
+        wf_nograd = wasserstein_distance(xf.detach(), yf.detach(), p=2.3, q=1.0)
+    with pytest.warns(RuntimeWarning):
+        wf_grad = wasserstein_distance(xf, yf, p=2.3, q=1.0)
+    assert torch.isfinite(wf_grad) and wf_grad.item() == wf_nograd.item()
+    wf_grad.backward()
+    assert torch.isfinite(xf.grad).all() and torch.isfinite(yf.grad).all()
+
+    xh_np = np.zeros((130, 2), dtype=np.float16)
+    yh_np = np.zeros((130, 2), dtype=np.float16)
+    xh_np[0], xh_np[1] = [0.0, 40.0], [60.0, 100.0]
+    yh_np[0], yh_np[1] = [16.0, 40.0], [61.0, 100.0]
+    xh = torch.tensor(xh_np, dtype=torch.float16, requires_grad=True)
+    yh = torch.tensor(yh_np, dtype=torch.float16, requires_grad=True)
+    wh = wasserstein_distance(xh, yh, p=4.4606023, q=1.0, return_pth_power=True)
+    wh.backward()
+    assert torch.isfinite(xh.grad).all() and torch.isfinite(yh.grad).all()
+
+    from torch.autograd import forward_ad as fad
+    with fad.dual_level():
+        xd = fad.make_dual(x.detach(), torch.ones_like(x))
+        with pytest.raises(NotImplementedError):
+            wasserstein_distance(xd, y.detach())

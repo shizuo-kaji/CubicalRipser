@@ -15,6 +15,17 @@ from scipy.spatial.distance import cdist
 def _component_matching(costs):
     """Return an optimal matching. The last row and column hold the diagonal costs."""
     n, m = costs.shape[0] - 1, costs.shape[1] - 1
+    if n and m:
+        first_row = costs[0, :m] < costs[0, m] + costs[n, :m]
+        first_col = costs[:n, 0] < costs[:n, m] + costs[n, 0]
+        if first_row.all() and first_col.all():
+            square = np.zeros((n + m, n + m))
+            square[:n, :m] = costs[:n, :m]
+            square[:n, m:] = costs[:n, m:]
+            square[n:, :m] = costs[n:, :m]
+            r, c = linear_sum_assignment(square)
+            real = (r < n) & (c < m)
+            return r[real], c[real]
     # Points can match only where this is cheaper than sending both to the
     # diagonal. Solving the components of these pairs separately keeps the
     # rounding of long intervals away from short ones.
@@ -81,6 +92,7 @@ def transport_plan(costs, num_iter_max):
         # below. Allow for rounding, since large potentials can cancel.
         u = log["u"]
         v = np.subtract(scaled, u[:, None], out=plan).min(axis=0)
+        del plan
         gap = total - (u @ supply + v @ demand)
         gap += 1e-15 * (np.abs(u) @ supply + np.abs(v) @ demand)
         if gap > 1e-6 * total:

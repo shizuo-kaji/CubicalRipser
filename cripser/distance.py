@@ -109,6 +109,19 @@ def _cost_power(cost: torch.Tensor, exponent: float) -> torch.Tensor:
     return cost.pow(exponent)
 
 
+class _AttachSelectedGrad(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, detached_used, replayed_ground, coeff):
+        ctx.save_for_backward(coeff)
+        return detached_used.clone()
+
+    @staticmethod
+    def backward(ctx, grad_output):
+        coeff, = ctx.saved_tensors
+        grad_ground = torch.where(coeff == 0, 0.0, grad_output.to(coeff.dtype) * coeff)
+        return None, grad_ground, None
+
+
 def _diagonal_only_distance(points, p, q, power):
     if points.shape[1] != 2:
         raise ValueError("Diagonal projection requires point arrays of shape (n, 2).")
@@ -239,45 +252,144 @@ def wasserstein_distance(
             diagonal = torch.cat((x_points[x_diagonal], y_points[y_diagonal]))
             return matched_distance(x_points[ix], y_points[iy], diagonal, p, q, return_pth_power)
 
-    cost_matrix = torch.zeros(
-        (n + 1, m + 1),
-        dtype=common_dtype,
-        device=x_points.device,
-    )
-    # The matrix-multiplication Euclidean kernel subtracts squared absolute
-    # coordinates and can lose the entire distance after a common translation.
-    cost_matrix[:n, :m] = torch.cdist(
-        x_points, y_points, p=float(q), compute_mode="donot_use_mm_for_euclid_dist"
-    )
-    cost_matrix[:n, m] = _distance_to_diagonal(x_points, q=q)
-    cost_matrix[n, :m] = _distance_to_diagonal(y_points, q=q)
-    cost_matrix = _cost_power(cost_matrix, p)
-    if wide:
-        # A zero cost is valid only at identical endpoints or on the diagonal.
-        # Solving with a nonfinite matrix can produce a spurious zero result.
-        zero = cost_matrix[:n, :m] == 0
-        lost = ((zero & (x_points[:, None, 0] != y_points[:, 0])).any()
-                | (zero & (x_points[:, None, 1] != y_points[:, 1])).any()
-                | ((cost_matrix[:n, m] == 0) & (x_points[:, 0] != x_points[:, 1])).any()
-                | ((cost_matrix[n, :m] == 0) & (y_points[:, 0] != y_points[:, 1])).any())
-        if bool(lost | ~torch.isfinite(cost_matrix).all()):
-            raise FloatingPointError(
-                "The transport costs exceed the available precision and the optimal "
-                "matching could not be verified at these coordinate scales."
-            )
-        warnings.warn(
-            "Transport costs span a wide range. The matching and its gradients "
-            "may be inaccurate.", RuntimeWarning, stacklevel=2,
+    need_grad = torch.is_grad_enabled() and (x_points.requires_grad or y_points.requires_grad)
+    # Keep direct dense differentiation on small or O(n + m) narrow matrices to
+    # avoid replay indexing overhead when dense autograd storage is already tiny.
+    if need_grad and (n * m <= 16384 or min(n, m) <= 2):
+        cost_matrix = torch.zeros(
+            (n + 1, m + 1),
+            dtype=common_dtype,
+            device=x_points.device,
         )
+        cost_matrix[:n, :m] = torch.cdist(
+            x_points, y_points, p=float(q), compute_mode="donot_use_mm_for_euclid_dist"
+        )
+        cost_matrix[:n, m] = _distance_to_diagonal(x_points, q=q)
+        cost_matrix[n, :m] = _distance_to_diagonal(y_points, q=q)
+        cost_matrix = _cost_power(cost_matrix, p)
+        if wide:
+            zero = cost_matrix[:n, :m] == 0
+            lost = ((zero & (x_points[:, None, 0] != y_points[:, 0])).any()
+                    | (zero & (x_points[:, None, 1] != y_points[:, 1])).any()
+                    | ((cost_matrix[:n, m] == 0) & (x_points[:, 0] != x_points[:, 1])).any()
+                    | ((cost_matrix[n, :m] == 0) & (y_points[:, 0] != y_points[:, 1])).any())
+            if bool(lost | ~torch.isfinite(cost_matrix).all()):
+                raise FloatingPointError(
+                    "The transport costs exceed the available precision and the optimal "
+                    "matching could not be verified at these coordinate scales."
+                )
+            warnings.warn(
+                "Transport costs span a wide range. The matching and its gradients "
+                "may be inaccurate.", RuntimeWarning, stacklevel=2,
+            )
+        rows_np, cols_np, mass_np = transport_plan(
+            cost_matrix.detach().cpu().resolve_neg().numpy(), int(num_iter_max)
+        )
+        rows = torch.as_tensor(rows_np, device=cost_matrix.device)
+        cols = torch.as_tensor(cols_np, device=cost_matrix.device)
+        used = cost_matrix[rows, cols].to(device="cpu", dtype=torch.float64)
+        distance_p = (used @ torch.as_tensor(mass_np)).to(cost_matrix)
+        return distance_p if return_pth_power else _cost_power(distance_p, 1.0 / p)
 
-    rows, cols, mass = transport_plan(
-        cost_matrix.detach().cpu().resolve_neg().numpy(), int(num_iter_max)
-    )
-    # The plan is constant near the input, so gradients pass through its costs.
+    # Pass x_points and y_points directly under torch.no_grad() so reverse-mode
+    # graph construction is disabled while forward-mode dual tensors still raise
+    # cdist's NotImplementedError instead of silently dropping tangents.
+    with torch.no_grad():
+        ground_matrix = torch.zeros(
+            (n + 1, m + 1),
+            dtype=common_dtype,
+            device=x_points.device,
+        )
+        # The matrix-multiplication Euclidean kernel subtracts squared absolute
+        # coordinates and can lose the entire distance after a common translation.
+        ground_matrix[:n, :m] = torch.cdist(
+            x_points, y_points, p=float(q), compute_mode="donot_use_mm_for_euclid_dist"
+        )
+        ground_matrix[:n, m] = _distance_to_diagonal(x_points, q=q)
+        ground_matrix[n, :m] = _distance_to_diagonal(y_points, q=q)
+        keep_ground_for_pow = need_grad and p not in (1.0, 2.0)
+        cost_matrix = _cost_power(ground_matrix, p)
+        if not keep_ground_for_pow:
+            del ground_matrix
+        if wide:
+            # A zero cost is valid only at identical endpoints or on the diagonal.
+            # Solving with a nonfinite matrix can produce a spurious zero result.
+            zero = cost_matrix[:n, :m] == 0
+            lost = ((zero & (x_points[:, None, 0] != y_points[:, 0])).any()
+                    | (zero & (x_points[:, None, 1] != y_points[:, 1])).any()
+                    | ((cost_matrix[:n, m] == 0) & (x_points[:, 0] != x_points[:, 1])).any()
+                    | ((cost_matrix[n, :m] == 0) & (y_points[:, 0] != y_points[:, 1])).any())
+            if bool(lost | ~torch.isfinite(cost_matrix).all()):
+                raise FloatingPointError(
+                    "The transport costs exceed the available precision and the optimal "
+                    "matching could not be verified at these coordinate scales."
+                )
+            warnings.warn(
+                "Transport costs span a wide range. The matching and its gradients "
+                "may be inaccurate.", RuntimeWarning, stacklevel=2,
+            )
+
+        rows_np, cols_np, mass_np = transport_plan(
+            cost_matrix.cpu().resolve_neg().numpy(), int(num_iter_max)
+        )
+        rows = torch.as_tensor(rows_np, device=x_points.device, dtype=torch.long)
+        cols = torch.as_tensor(cols_np, device=x_points.device, dtype=torch.long)
+        detached_used = cost_matrix[rows, cols]
+        del cost_matrix
+
+        selected_coeff = None
+        if keep_ground_for_pow:
+            if p < 1.0:
+                zmask = ground_matrix == 0
+                deriv = ground_matrix.masked_fill(zmask, 1.0).pow(p - 1.0).masked_fill(zmask, 0.0)
+            else:
+                deriv = ground_matrix.pow(p - 1.0)
+            selected_coeff = p * deriv[rows, cols]
+            del ground_matrix, deriv
+
+    # The plan is constant near the input, so gradients pass only through its
+    # selected O(n + m) active entries instead of the dense (n + 1) x (m + 1) matrix.
+    if need_grad:
+        real = (rows < n) & (cols < m)
+        x_diag = (rows < n) & (cols == m)
+        y_diag = (rows == n) & (cols < m)
+        parts = []
+        positions = []
+        if bool(real.any()):
+            real_ground = torch.cdist(
+                x_points[rows[real], None, :],
+                y_points[cols[real], None, :],
+                p=float(q),
+                compute_mode="donot_use_mm_for_euclid_dist",
+            ).reshape(-1)
+            parts.append(real_ground)
+            positions.append(real.nonzero()[:, 0])
+        if bool(x_diag.any()):
+            x_d = (_distance_to_diagonal(x_points, q=q)[rows[x_diag]]
+                   if q < 1.0 else _distance_to_diagonal(x_points[rows[x_diag]], q=q))
+            parts.append(x_d)
+            positions.append(x_diag.nonzero()[:, 0])
+        if bool(y_diag.any()):
+            y_d = (_distance_to_diagonal(y_points, q=q)[cols[y_diag]]
+                   if q < 1.0 else _distance_to_diagonal(y_points[cols[y_diag]], q=q))
+            parts.append(y_d)
+            positions.append(y_diag.nonzero()[:, 0])
+        anchor = x_points[:0].sum() + y_points[:0].sum()
+        replayed_ground = detached_used.new_zeros(len(rows)) + anchor
+        if parts:
+            replayed_ground = replayed_ground.index_copy(0, torch.cat(positions), torch.cat(parts))
+        if p == 1.0:
+            selected_coeff = torch.ones_like(detached_used)
+            selected_coeff = selected_coeff.masked_fill((rows == n) & (cols == m), 0.0)
+        elif p == 2.0:
+            selected_coeff = 2.0 * replayed_ground.detach()
+        used_val = _AttachSelectedGrad.apply(detached_used, replayed_ground, selected_coeff)
+    else:
+        used_val = detached_used
+
     # Sum in float64 on the CPU, which also serves devices without float64.
-    rows, cols = (torch.as_tensor(idx, device=cost_matrix.device) for idx in (rows, cols))
-    used = cost_matrix[rows, cols].to(device="cpu", dtype=torch.float64)
-    distance_p = (used @ torch.as_tensor(mass)).to(cost_matrix)
+    used = used_val.to(device="cpu", dtype=torch.float64)
+    distance_p = (used @ torch.as_tensor(mass_np)).to(dtype=common_dtype, device=x_points.device)
     return distance_p if return_pth_power else _cost_power(distance_p, 1.0 / p)
 
 
