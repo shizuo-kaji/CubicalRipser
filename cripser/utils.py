@@ -24,7 +24,7 @@ import os
 import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, Iterable, List, Sequence, Sized, Tuple, Union
+from typing import TYPE_CHECKING, Any, Iterable, List, Literal, Sequence, Sized, Tuple, Union, overload
 from itertools import product
 
 import numpy as np
@@ -103,6 +103,7 @@ def dual_embedding(arr: ArrayLike) -> np.ndarray:
 _DIRECT_DTYPES = tuple(map(np.dtype, (np.float32, np.uint8, np.int16, np.uint16, np.int32)))
 
 
+@overload
 def compute_ph(
     arr: np.ndarray,
     *,
@@ -112,13 +113,88 @@ def compute_ph(
     embedded: bool = False,
     periodic: bool | Sequence[bool] = False,
     location: str = "yes",
-    representatives: bool = False,
+    representatives: Literal[False] = False,
     n_threads: int = 0,
     threshold: float | None = None,
     inf_cutoff: bool = True,
     critical: bool = True,
     coeff: int = 2,
-) -> np.ndarray | tuple[np.ndarray, list[list[list[int]]]]:
+) -> np.ndarray: ...
+
+
+@overload
+def compute_ph(
+    arr: np.ndarray,
+    *,
+    filtration: str = "V",
+    maxdim: int = 3,
+    top_dim: bool = False,
+    embedded: bool = False,
+    periodic: bool | Sequence[bool] = False,
+    location: str = "yes",
+    representatives: Literal[True],
+    n_threads: int = 0,
+    threshold: float | None = None,
+    inf_cutoff: bool = True,
+    critical: bool = True,
+    coeff: int = 2,
+) -> tuple[np.ndarray, list[list[list[int]]]]: ...
+
+
+@overload
+def compute_ph(
+    arr: np.ndarray,
+    *,
+    filtration: str = "V",
+    maxdim: int = 3,
+    top_dim: bool = False,
+    embedded: bool = False,
+    periodic: bool | Sequence[bool] = False,
+    location: str = "yes",
+    representatives: Literal["array"],
+    n_threads: int = 0,
+    threshold: float | None = None,
+    inf_cutoff: bool = True,
+    critical: bool = True,
+    coeff: int = 2,
+) -> tuple[np.ndarray, list[np.ndarray]]: ...
+
+
+@overload
+def compute_ph(
+    arr: np.ndarray,
+    *,
+    filtration: str = "V",
+    maxdim: int = 3,
+    top_dim: bool = False,
+    embedded: bool = False,
+    periodic: bool | Sequence[bool] = False,
+    location: str = "yes",
+    representatives: bool | Literal["array"] = False,
+    n_threads: int = 0,
+    threshold: float | None = None,
+    inf_cutoff: bool = True,
+    critical: bool = True,
+    coeff: int = 2,
+) -> np.ndarray | tuple[np.ndarray, list[list[list[int]]]] | tuple[np.ndarray, list[np.ndarray]]: ...
+
+
+def compute_ph(
+    arr: np.ndarray,
+    *,
+    filtration: str = "V",
+    maxdim: int = 3,
+    top_dim: bool = False,
+    embedded: bool = False,
+    periodic: bool | Sequence[bool] = False,
+    location: str = "yes",
+    representatives: bool | Literal["array"] = False,
+    n_threads: int = 0,
+    threshold: float | None = None,
+    inf_cutoff: bool = True,
+    critical: bool = True,
+    coeff: int = 2,
+) -> np.ndarray | tuple[np.ndarray, list[list[list[int]]]] | tuple[np.ndarray, list[np.ndarray]]:
     """Compute persistent homology using `cripser` or `tcripser`.
 
     Parameters
@@ -131,10 +207,10 @@ def compute_ph(
       of the torus); otherwise it is capped at ``arr.ndim - 1``. With
       ``embedded``, only the axes that are not periodic are padded; ``top_dim``
       uses the duality of the torus
-    - representatives: if ``True``, also return F₂ homology-cycle
+    - representatives: if ``True`` or ``"array"``, also return F₂ homology-cycle
       representatives. Each generator is matched to a row by dimension, birth
-      and death (``-0.0`` and ``0.0`` alike). This option is incompatible with
-      ``top_dim=True``.
+      and death (``-0.0`` and ``0.0`` alike). This option requires axes of at most
+      32760, ``coeff=2``, and ``top_dim=False``.
     - n_threads: worker count. ``0`` (default) uses every core (limited by
       ``CRIPSER_NUM_THREADS``, read once per process; small inputs use
       fewer); a positive count is an upper bound, and ``1``, one thread, is
@@ -156,12 +232,12 @@ def compute_ph(
     - coeff: compute with coefficients in F_p for this prime p (below 2^31;
       default 2). Only 3D/4D input depends on it: for 1D and 2D input, H0,
       and the top dimension of input that is not a 3- or 4-torus, every p
-      gives the same output. Not supported with ``representatives=True``.
+      gives the same output. Not supported with ``representatives=True`` or ``"array"``.
 
     Returns
     - Normally, an np.ndarray of shape (n, 9) (or (n,11) in 4D case):
       [dim, birth, death, b_x, b_y, b_z, d_x, d_y, d_z].  With
-      ``representatives=True``, return ``(pairs, cycles)``.  ``cycles[i]`` is
+      ``representatives=True`` or ``representatives="array"``, return ``(pairs, cycles)``.  ``cycles[i]`` is
       a generator at birth. If intervals have the same dimension and endpoints,
       their cycles can be assigned to rows with different spatial locations.
       Each cell gives its grid anchor and orientation as ``[x, y, z, cell_type]``
@@ -200,9 +276,6 @@ def compute_ph(
         out = computePH_T(arr, **kwargs)
     else:
         out = computePH(arr, **kwargs)
-    if representatives:
-        out, cycles = out
-        return out, cycles
     return out
 
 

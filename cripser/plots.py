@@ -190,7 +190,7 @@ def plot_features(
     ph: "Table",
     *,
     top: int | None = 10,
-    cycles: Sequence[Sequence[Sequence[int]]] | None = None,
+    cycles: Sequence[Sequence[Sequence[int]] | np.ndarray] | None = None,
     filtration: str = "V",
     embedded: bool = False,
     periodic: bool | Sequence[bool] = False,

@@ -10,6 +10,8 @@ __version__: str
 _source_digest: str
 
 _Cycles = list[list[list[int]]]
+_ArrayCycles = list[np.ndarray]
+_Representatives = bool | Literal["array"]
 
 @overload
 def computePH(
@@ -35,10 +37,24 @@ def computePH(
 @overload
 def computePH(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
-    location: str = "yes", representatives: bool = False, n_threads: int = 0,
+    location: str = "yes", *, representatives: Literal["array"], n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
     coeff: int = 2, inf_cutoff: bool = False,
-) -> np.ndarray | tuple[np.ndarray, _Cycles]: ...
+) -> tuple[np.ndarray, _ArrayCycles]: ...
+@overload
+def computePH(
+    arr: np.ndarray, maxdim: int, top_dim: bool, embedded: bool,
+    location: str, representatives: Literal["array"], n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2, inf_cutoff: bool = False,
+) -> tuple[np.ndarray, _ArrayCycles]: ...
+@overload
+def computePH(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", representatives: _Representatives = False, n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2, inf_cutoff: bool = False,
+) -> np.ndarray | tuple[np.ndarray, _Cycles] | tuple[np.ndarray, _ArrayCycles]: ...
 
 @overload
 def computePH_T(
@@ -64,10 +80,24 @@ def computePH_T(
 @overload
 def computePH_T(
     arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
-    location: str = "yes", representatives: bool = False, n_threads: int = 0,
+    location: str = "yes", *, representatives: Literal["array"], n_threads: int = 0,
     threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
     coeff: int = 2, inf_cutoff: bool = False,
-) -> np.ndarray | tuple[np.ndarray, _Cycles]: ...
+) -> tuple[np.ndarray, _ArrayCycles]: ...
+@overload
+def computePH_T(
+    arr: np.ndarray, maxdim: int, top_dim: bool, embedded: bool,
+    location: str, representatives: Literal["array"], n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2, inf_cutoff: bool = False,
+) -> tuple[np.ndarray, _ArrayCycles]: ...
+@overload
+def computePH_T(
+    arr: np.ndarray, maxdim: int = 3, top_dim: bool = False, embedded: bool = False,
+    location: str = "yes", representatives: _Representatives = False, n_threads: int = 0,
+    threshold: float = ..., periodic: bool | Sequence[bool] = False, critical: bool = True,
+    coeff: int = 2, inf_cutoff: bool = False,
+) -> np.ndarray | tuple[np.ndarray, _Cycles] | tuple[np.ndarray, _ArrayCycles]: ...
 
 def computeZigzag(
     masks: np.ndarray, tconstruction: bool = False, union_connect: bool = False,

@@ -111,24 +111,42 @@ private:
     const bool was_on;
 };
 
+enum class RepMode : uint8_t { None = 0, List = 1, Array = 2 };
+
+RepMode parse_representatives(nb::handle h) {
+    if (h.ptr() == Py_False) return RepMode::None;
+    if (h.ptr() == Py_True) return RepMode::List;
+    if (PyUnicode_Check(h.ptr())) {
+        const int cmp = PyUnicode_CompareWithASCIIString(h.ptr(), "array");
+        if (cmp == 0) return RepMode::Array;
+        if (PyErr_Occurred()) throw nb::python_error();
+        throw std::invalid_argument(
+            "representatives must be False, True, or 'array'");
+    }
+    throw nb::type_error(
+        "representatives must be False, True, or 'array'");
+}
+
 // Persistent homology of `img` under the requested construction.
 template <typename Input>
 nb::object computePH(
     bool tconstruction, nb::ndarray<const Input, nb::any_contig, nb::device::cpu> img,
-    int maxdim, bool top_dim, bool embedded, bool representatives,
+    int maxdim, bool top_dim, bool embedded, nb::handle representatives_arg,
     int n_threads, double threshold, nb::handle periodic, bool critical,
     int64_t coeff, bool inf_cutoff)
 {
+    const RepMode rep_mode = parse_representatives(representatives_arg);
+    const bool representatives = (rep_mode != RepMode::None);
     if (representatives && top_dim) {
         throw std::invalid_argument(
-            "representatives=True is not supported with top_dim=True; "
+            "representatives is not supported with top_dim=True; "
             "top_dim uses an Alexander-duality shortcut rather than direct homology");
     }
     Config config;
     config.modulus = checked_modulus(coeff);
     if (representatives && config.modulus != 2) {
         throw std::invalid_argument(
-            "representatives=True is supported with coeff=2 only");
+            "representatives is supported with coeff=2 only");
     }
     config.tconstruction = tconstruction;
     config.representatives = representatives;
@@ -192,15 +210,15 @@ nb::object computePH(
     // `img` alive, so `img_ptr` stays valid.  The GIL is re-acquired before
     // any Python object is created below.
     Persistence persistence{{}, InputCoordinates(dcg)};
-    std::vector<CycleRepresentative> representative_cycles;
+    PackedRepresentativeCycles packed_reps;
     std::unique_ptr<double[]> data;
     size_t rows = 0;
     without_gil([&](cubicalripser::Interrupt *interrupt) {
         config.interrupt = interrupt;
         persistence = compute_persistence(dcg, img_ptr, fortran_order, config);
         if (representatives) {
-            representative_cycles = compute_homology_representatives(&dcg, config);
-            dcg.release_values();
+            packed_reps = compute_packed_representatives(
+                &dcg, config, persistence.pairs, rep_mode == RepMode::Array);
         }
         rows = persistence.pairs.size();
         if (rows > std::numeric_limits<size_t>::max() / sizeof(double) / num_column) {
@@ -209,9 +227,7 @@ nb::object computePH(
         data.reset(new double[rows * num_column]);
         write_pair_rows(persistence, 0, rows, data.get(), num_column,
                         inf_cutoff, n_threads, interrupt);
-        if (!representatives) {
-            std::vector<WritePairs>().swap(persistence.pairs);
-        }
+        std::vector<WritePairs>().swap(persistence.pairs);
         return true;
     }); // GIL re-acquired here
     config.interrupt = nullptr;
@@ -225,112 +241,98 @@ nb::object computePH(
     if (!representatives) {
         return nb::cast(result);
     }
-
-    const std::vector<WritePairs> &writepairs = persistence.pairs;
-
-    struct RepresentativeKey {
-        uint8_t dim;
-        uint64_t birth;
-        uint64_t death;
-
-        bool operator==(const RepresentativeKey &other) const {
-            return dim == other.dim && birth == other.birth && death == other.death;
-        }
-    };
-    struct RepresentativeKeyHash {
-        size_t operator()(const RepresentativeKey &key) const {
-            const uint64_t mixed = key.birth ^ (key.death + 0x9e3779b97f4a7c15ULL +
-                                                 (key.birth << 6U) + (key.birth >> 2U));
-            return std::hash<uint64_t>{}(mixed ^ (static_cast<uint64_t>(key.dim) << 56U));
-        }
-    };
-    const auto double_bits = [](double value) {
-        uint64_t bits = 0;
-        std::memcpy(&bits, &value, sizeof(bits));
-        return bits;
-    };
-    // The two reductions may give a value of zero different signs: they take
-    // a cell's birth from its vertices (V) or top cells (T) in different
-    // orders, and the PH reports a class whose dual root is a cell at the
-    // threshold with that cell's value (-0.0 when the threshold is 0.0, as for
-    // a zero pixel embedded).
-    const auto value_bits = [&double_bits](double value) {
-        return double_bits(value == 0.0 ? 0.0 : value);
-    };
-
-    // Multiple intervals can have equal endpoints.  Keep each group in its
-    // reduction order and consume one cycle per ordinary output row, thereby
-    // preserving the established persistence-table order for the public API.
-    // A row takes the next cycle with the same endpoints bit for bit, and
-    // only when none is left the next one equal in value.
-    struct CycleGroup {
-        std::vector<size_t> cycles;
-        size_t next = 0;
-    };
-    using CycleGroups =
-        std::unordered_map<RepresentativeKey, CycleGroup, RepresentativeKeyHash>;
-    CycleGroups exact_groups;
-    CycleGroups value_groups;
-    exact_groups.reserve(representative_cycles.size());
-    for (size_t i = 0; i < representative_cycles.size(); ++i) {
-        const auto &cycle = representative_cycles[i];
-        exact_groups[{cycle.dim, double_bits(cycle.birth), double_bits(cycle.death)}]
-            .cycles.push_back(i);
-        value_groups[{cycle.dim, value_bits(cycle.birth), value_bits(cycle.death)}]
-            .cycles.push_back(i);
+    if (rows == 0u) {
+        return nb::make_tuple(nb::cast(result), list_of_length(0));
     }
-    std::vector<bool> taken(representative_cycles.size(), false);
-    static constexpr size_t kNone = static_cast<size_t>(-1);
-    const auto take = [&taken](CycleGroups &groups, const RepresentativeKey &key) -> size_t {
-        const auto found = groups.find(key);
-        if (found == groups.end()) return kNone;
-        CycleGroup &group = found->second;
-        while (group.next < group.cycles.size() && taken[group.cycles[group.next]])
-            ++group.next;
-        if (group.next == group.cycles.size()) return kNone;
-        const size_t i = group.cycles[group.next++];
-        taken[i] = true;
-        return i;
+    if (rows > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
+        throw std::length_error("representatives: too many cycles");
+    }
+
+    if (rep_mode == RepMode::Array) {
+        nb::object python_cycles = list_of_length(static_cast<Py_ssize_t>(rows));
+        const size_t total_cells = packed_reps.offsets[rows];
+        if (total_cells > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
+            throw std::length_error("representatives: too many cycle cells");
+        }
+        nb::capsule cell_owner(
+            packed_reps.cells.get(),
+            [](void *p) noexcept { delete[] static_cast<int32_t *>(p); });
+        int32_t *const cell_ptr = packed_reps.cells.release();
+        const size_t cell_shape[2] = {total_cells, packed_reps.cols};
+        using CellArray = nb::ndarray<nb::numpy, int32_t, nb::ndim<2>>;
+        nb::object base_arr = nb::cast(CellArray(cell_ptr, 2, cell_shape, cell_owner));
+        for (size_t r = 0; r < rows; ++r) {
+            if (((r + 1u) & 0xffffu) == 0u && PyErr_CheckSignals() != 0)
+                throw nb::python_error();
+            PyObject *view = PySequence_GetSlice(
+                base_arr.ptr(),
+                static_cast<Py_ssize_t>(packed_reps.offsets[r]),
+                static_cast<Py_ssize_t>(packed_reps.offsets[r + 1u]));
+            if (view == nullptr) throw nb::python_error();
+            set_item(python_cycles, static_cast<Py_ssize_t>(r), nb::steal(view));
+        }
+        return nb::make_tuple(nb::cast(result), std::move(python_cycles));
+    }
+
+    const int32_t max_cached = static_cast<int32_t>(
+        std::max({dcg.ax, dcg.ay, dcg.az, dcg.aw, uint32_t{16}}));
+    std::vector<nb::object> int_cache(static_cast<size_t>(max_cached) + 1u);
+    for (int32_t v = 0; v <= max_cached; ++v) {
+        PyObject *obj = PyLong_FromLong(static_cast<long>(v));
+        if (obj == nullptr) throw nb::python_error();
+        int_cache[static_cast<size_t>(v)] = nb::steal(obj);
+    }
+    const auto cached_int = [&](int32_t v) -> nb::object {
+        if (v >= 0 && v <= max_cached) {
+            return nb::borrow(int_cache[static_cast<size_t>(v)]);
+        }
+        PyObject *obj = PyLong_FromLong(static_cast<long>(v));
+        if (obj == nullptr) throw nb::python_error();
+        return nb::steal(obj);
     };
 
     // None of the new lists is garbage, and the garbage collector would go
-    // through all of them again and again.
+    // through all of them again and again.  Release each 4-MiB page of packed
+    // cells back to the OS as soon as all rows referencing it are built.
     const NoGarbageCollection paused;
-    nb::list python_cycles;
-    size_t made = 0; // cells
-    for (const auto &pair : writepairs) {
-        size_t i = take(exact_groups,
-                        {pair.dim, double_bits(pair.birth), double_bits(pair.death)});
-        if (i == kNone) {
-            i = take(value_groups,
-                     {pair.dim, value_bits(pair.birth), value_bits(pair.death)});
-        }
-        if (i == kNone) {
-            throw std::runtime_error(
-                "representatives: direct homology reduction did not reproduce a persistence interval");
-        }
-
-        const auto &cycle = representative_cycles[i];
-        nb::object python_chain = list_of_length(static_cast<Py_ssize_t>(cycle.cells.size()));
-        Py_ssize_t at = 0;
-        for (const Cube &cell : cycle.cells) {
+    nb::object python_cycles = list_of_length(static_cast<Py_ssize_t>(rows));
+    const size_t cols = packed_reps.cols;
+    const bool four_d = (cols == 5u);
+    size_t freed_pages = 0;
+    size_t made = 0;
+    for (size_t r = 0; r < rows; ++r) {
+        const size_t s0 = packed_reps.offsets[r];
+        const size_t s1 = packed_reps.offsets[r + 1u];
+        const size_t len = s1 - s0;
+        nb::object python_chain = list_of_length(static_cast<Py_ssize_t>(len));
+        for (size_t i = 0; i < len; ++i) {
             // A signal whose handler raises, as that of Ctrl-C, ends this too.
-            if ((++made & 0xffff) == 0 && PyErr_CheckSignals() != 0)
+            if ((++made & 0xffffu) == 0u && PyErr_CheckSignals() != 0)
                 throw nb::python_error();
-            // Lists keep the variable ambient dimension simple while remaining
-            // directly usable as ``np.asarray(cycle, dtype=np.uint32)``.
-            // They are made at their final length: there can be millions.
-            const long entries[5] = {static_cast<long>(cell.x()), static_cast<long>(cell.y()),
-                                     static_cast<long>(cell.z()),
-                                     static_cast<long>(dcg.dim == 4 ? cell.w() : cell.m()),
-                                     static_cast<long>(cell.m())};
-            nb::object encoded_cell = list_of_length(dcg.dim == 4 ? 5 : 4);
-            for (Py_ssize_t a = 0; a < (dcg.dim == 4 ? 5 : 4); ++a)
-                set_item(encoded_cell, a, nb::steal(PyLong_FromLong(entries[a])));
-            set_item(python_chain, at++, std::move(encoded_cell));
+            const size_t pos = s0 + i;
+            const uint64_t idx =
+                packed_reps.packed_pages[pos >> PackedRepresentativeCycles::kPageShift]
+                                        [pos & PackedRepresentativeCycles::kPageMask];
+            const int32_t entries[5] = {
+                static_cast<int32_t>(idx & 0x7fffu),
+                static_cast<int32_t>((idx >> 15) & 0x7fffu),
+                static_cast<int32_t>((idx >> 30) & 0x7fffu),
+                static_cast<int32_t>(four_d ? ((idx >> 45) & 0x7fffu)
+                                            : ((idx >> 60) & 0xfu)),
+                static_cast<int32_t>((idx >> 60) & 0xfu),
+            };
+            nb::object encoded_cell = list_of_length(static_cast<Py_ssize_t>(cols));
+            for (size_t a = 0; a < cols; ++a)
+                set_item(encoded_cell, static_cast<Py_ssize_t>(a), cached_int(entries[a]));
+            set_item(python_chain, static_cast<Py_ssize_t>(i), std::move(encoded_cell));
         }
-        python_cycles.append(std::move(python_chain));
+        set_item(python_cycles, static_cast<Py_ssize_t>(r), std::move(python_chain));
+        const size_t done_pages = s1 >> PackedRepresentativeCycles::kPageShift;
+        while (freed_pages < done_pages) {
+            packed_reps.packed_pages[freed_pages++].reset();
+        }
     }
+    packed_reps.packed_pages.clear();
 
     return nb::make_tuple(nb::cast(result), std::move(python_cycles));
 }
@@ -339,7 +341,7 @@ nb::object computePH(
 template <bool TConstruction, typename Input>
 nb::object computePH_construction(
     nb::ndarray<const Input, nb::any_contig, nb::device::cpu> img, int maxdim, bool top_dim,
-    bool embedded, const std::string & /*location*/, bool representatives,
+    bool embedded, const std::string & /*location*/, nb::handle representatives,
     int n_threads, double threshold, nb::handle periodic, bool critical,
     int64_t coeff, bool inf_cutoff)
 {

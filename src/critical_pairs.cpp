@@ -937,13 +937,15 @@ struct CriticalPairs::Impl {
   std::unique_ptr<std::atomic<uint32_t>[]> owner;
   size_t owner_size = 0;
 
+  std::vector<Cube> *const creators_dim2;
+
   Impl(DenseCubicalGrids &grid, std::vector<WritePairs> *out, std::vector<CellPair> *cells,
-       int maxdim)
+       int maxdim, std::vector<Cube> *creators2 = nullptr)
       : g(grid), pairs(out), config(*grid.config), maxdim(maxdim), cells_out(cells),
         reversal(cells != nullptr ? kReversed : 0), top(grid.dim),
         periodic(static_cast<uint8_t>(config.periodic & ((1u << grid.dim) - 1u))),
         tables(make_tables(grid, periodic, cells != nullptr)), tb(tables[0]),
-        base(grid.dense->data()) {
+        base(grid.dense->data()), creators_dim2(creators2) {
     for (int a = 0; a < 4; ++a)
       stride[a] = grid.stride(a);
     padded = static_cast<size_t>(g.ax + 2) * static_cast<size_t>(stride[0]);
@@ -1812,6 +1814,11 @@ void CriticalPairs::Impl::assemble(uint8_t dim) {
   columns.clear();
   columns.swap(cells);
   std::vector<Cube>().swap(cells);
+  if (creators_dim2 != nullptr && dim == 2) {
+    creators_dim2->resize(columns.size());
+    for (size_t i = 0; i < columns.size(); ++i)
+      (*creators_dim2)[i] = plain(columns[i]);
+  }
 }
 
 // The reduction of ComputePairs::reduce_columns over the critical cells.
@@ -2395,8 +2402,9 @@ bool CriticalPairs::supports(const DenseCubicalGrids &dcg) {
 CriticalPairs::CriticalPairs(DenseCubicalGrids &dcg, std::vector<WritePairs> &pairs)
     : impl(std::make_unique<Impl>(dcg, &pairs, nullptr, dcg.config->maxdim)) {}
 
-CriticalPairs::CriticalPairs(DenseCubicalGrids &dcg, std::vector<CellPair> &pairs, int maxdim)
-    : impl(std::make_unique<Impl>(dcg, nullptr, &pairs, maxdim)) {}
+CriticalPairs::CriticalPairs(DenseCubicalGrids &dcg, std::vector<CellPair> &pairs, int maxdim,
+                             std::vector<Cube> *creators_dim2)
+    : impl(std::make_unique<Impl>(dcg, nullptr, &pairs, maxdim, creators_dim2)) {}
 
 CriticalPairs::~CriticalPairs() = default;
 

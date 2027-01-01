@@ -4,11 +4,19 @@
 
 ## Compute and select cycles
 
-Pass `representatives=True` to either Python computation API to obtain
-`(pairs, cycles)`. Each `cycles[i]` is a generator at birth for the dimension
-and interval in `pairs[i]`. For example, an H₀ cycle is a vertex of the newly
-born component. At a merger, that vertex becomes part of the surviving
-component. Keep the same indices when filtering or sorting the two outputs.
+Pass `representatives=True` or `representatives="array"` to either Python
+computation API to obtain `(pairs, cycles)`. Each `cycles[i]` is a generator at
+birth for the dimension and interval in `pairs[i]`. For example, an H₀ cycle is
+a vertex of the newly born component. At a merger, that vertex becomes part of
+the surviving component. Keep the same indices when filtering or sorting the
+two outputs.
+
+With `representatives=True`, each `cycles[i]` is a list of cells (`list[list[int]]`).
+With `representatives="array"`, each `cycles[i]` is a zero-copy `int32` NumPy
+array view of shape `(n_cells, 4)` (or `(n_cells, 5)` in 4D) into one shared
+cell buffer, which takes much less time and memory on large or noisy inputs.
+Keeping one view keeps the shared buffer alive; call `.copy()` on selected
+cycles to release the rest.
 
 The two reductions match rows by dimension, birth and death. For example,
 two disjoint rings can both have the H₁ interval `[0, 1)`. Either ring's cycle
@@ -47,8 +55,9 @@ x-edge from `(x, y)` to `(x + 1, y)`, and type 1 means a y-edge from `(x, y)` to
 index of a periodic axis that spans the axis reaches index 0: an x-edge at
 `(n - 1, y)` joins `(n - 1, y)` to `(0, y)`.
 
-Convert a chain to an array with `np.asarray(cycles[i], dtype=np.uint32)` if
-convenient. A representative is a homology cycle, not a unique or necessarily
+Convert a list chain to an array with `np.asarray(cycles[i], dtype=np.uint32)`
+if convenient, or pass `representatives="array"` to receive `int32` arrays
+directly. A representative is a homology cycle, not a unique or necessarily
 shortest geometric outline. Where a new edge splits a hole in two, both loops
 through that edge represent the new interval. The one returned can go around the
 part that fills in later, and then does not contain the destroyer of the interval.
@@ -105,10 +114,12 @@ edge that creates the class. Those of the top dimension surround the top cells
 on one side of an edge of the dual spanning tree. Only H₂ of 4D input needs a
 matrix reduction.
 
-Building the returned Python lists often takes most of the time. The cycles
-of a noisy input can contain many times more cells than the input has voxels
+Building the returned Python lists with `representatives=True` often takes most
+of the time; `representatives="array"` avoids those lists. The cycles of a
+noisy input can contain many times more cells than the input has voxels
 ([benchmarks](benchmarks.md#representative-cycles)).
 
-The option is disabled by default, and then costs nothing.
-`representatives=True` cannot be combined with `top_dim=True`, which uses a
-separate Alexander-duality shortcut. The C++ CLI does not expose this option.
+The option is disabled by default, and then costs nothing. Neither
+`representatives=True` nor `representatives="array"` can be combined with
+`top_dim=True` (which uses a separate Alexander-duality shortcut) or `coeff != 2`,
+and every axis must be at most 32760. The C++ CLI does not expose this option.

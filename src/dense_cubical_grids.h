@@ -319,7 +319,7 @@ public:
 
 	// True when no Cube is built for this grid: the 1D/2D path uses its own
 	// 31-bit packing, so the 15-bit Cube encoding does not bound it, unless
-	// compute_homology_representatives() builds Cubes for every cell.
+	// compute_packed_representatives() builds Cubes for every cell.
 	bool usesPlanarFastPath() const {
 		return takes2dPath() && !config->representatives;
 	}

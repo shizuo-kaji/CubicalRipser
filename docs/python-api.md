@@ -45,12 +45,12 @@ cripser.compute_ph(
 | `embedded` | Compute with the embedded Alexander-dual convention; changes signs and coordinate interpretation. Periodic axes are not padded. |
 | `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). |
 | `location` | Compatibility argument. The current Python binding always returns coordinate columns, even with `"none"`. |
-| `representatives` | If true, return `(pairs, cycles)`; incompatible with `top_dim=True`. |
+| `representatives` | If `True` or `"array"`, return `(pairs, cycles)` (as nested lists or `int32` NumPy array views); incompatible with `top_dim=True`. |
 | `n_threads` | Worker count: 0 (default) uses every core, 1 one thread. See [parallelism](#parallelism). |
 | `threshold` | Compute only the subcomplex of cells with filtration value below `threshold`, as the CLI [`--threshold`](cli.md#options) does. Classes still alive at `threshold` have death `threshold` and no destroyer. `None` (default) or `np.inf` means no threshold. |
 | `inf_cutoff` | Boolean switch: convert deaths ≥ `np.finfo(np.float64).max / 2` to `np.inf`. Set false to keep raw values. |
 | `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells); if false, reduce every cell, with the matrix reduction on one thread. The output is the same. |
-| `coeff` | Compute with coefficients in F_p for this prime p below 2³¹; default 2. Only 3D/4D input can depend on it. Not with `representatives=True`. See [coefficient fields](concepts.md#coefficient-fields). |
+| `coeff` | Compute with coefficients in F_p for this prime p below 2³¹; default 2. Only 3D/4D input can depend on it. Not with `representatives=True` or `"array"`. See [coefficient fields](concepts.md#coefficient-fields). |
 
 ### Input shape and memory layout
 
@@ -65,7 +65,7 @@ cripser.compute_ph(
   The computation and the output use `float64` for every dtype, so integers
   beyond ±2⁵³ are rounded. Keep the input unchanged while the calculation is
   running, including from other threads.
-- For 3D/4D input, 2D input with `representatives=True`, and
+- For 3D/4D input, 1D/2D input with `representatives=True` or `"array"`, and
   1D input with a periodic axis, each axis must be at most **32760**. These
   paths use packed 15-bit coordinates and reject larger axes with `ValueError`.
 - Other 1D/2D computations, including 2D input with `top_dim=True` or periodic
@@ -100,9 +100,10 @@ np.save("ph.npy", ph)
 np.savetxt("ph.csv", ph, delimiter=",")
 ```
 
-With `representatives=True`, `cycles[i]` in the returned `(pairs, cycles)`
-is matched to `pairs[i]` by dimension, birth and death. Repeated intervals
-can have different spatial locations. See [representative cycles](cycles.md).
+With `representatives=True` or `representatives="array"`, `cycles[i]` in the
+returned `(pairs, cycles)` is matched to `pairs[i]` by dimension, birth and
+death. Repeated intervals can have different spatial locations. See
+[representative cycles](cycles.md).
 
 ## Several arrays
 
@@ -220,7 +221,7 @@ What runs in parallel:
 | `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut) (3D and 4D) | Copy into the grid, scans and sorts | Union-find (2D `top_dim=True` takes the 2D path above) |
 | [`euler_curve`](analysis.md#euler-characteristic-curves) | All | Nothing |
 | [`betti_numbers`](#betti-numbers-of-a-mask) (1D–3D) | Row and plane scans, Euler characteristic | Boundary seam merges |
-| Cycles of `representatives=True` | One cycle at a time | Spanning trees, their sorts, and in 4D the reduction for H₂ |
+| Cycles of `representatives=True` or `"array"` | Cell enumeration and sorts, cycle extraction (and in 4D H₂ cycle reconstruction and `"array"` decoding) | Spanning-tree union-find sweeps, and in 4D the reduction of destroying squares |
 
 More threads help 3D and 4D input most
 ([benchmarks](benchmarks.md#images-and-volumes)).

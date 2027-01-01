@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+**New**
+
+- `compute_ph(..., representatives="array")` returns
+  [representative cycles](cycles.md) as zero-copy `int32` NumPy array views
+  into one contiguous buffer.
+
 **Changed**
 
 - [`top_dim=True`](concepts.md#top-dimensional-shortcut) on 2D input returns the
@@ -29,6 +35,8 @@
   `betti_curve`, `persistence_statistics`, `fit_persistence_image`, `fit_curves`)
   take less time and memory on large diagrams, and differentiable persistence
   images retain less autograd memory.
+- [Representative cycles](cycles.md) (`representatives=True` and
+  `representatives="array"`) take less time and memory, especially on 4D input.
 
 ## v0.1.1
 

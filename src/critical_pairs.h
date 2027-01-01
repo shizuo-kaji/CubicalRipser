@@ -44,7 +44,8 @@ public:
   // The same computation with equal births ordered by increasing packed
   // index, the order of representatives.cpp.  Gives the pairs of dimension 1
   // to maxdim whose two births differ.
-  CriticalPairs(DenseCubicalGrids &dcg, std::vector<CellPair> &pairs, int maxdim);
+  CriticalPairs(DenseCubicalGrids &dcg, std::vector<CellPair> &pairs, int maxdim,
+                std::vector<Cube> *creators_dim2 = nullptr);
   ~CriticalPairs();
 
   // H_0.  Scans the grid for the dimensions up to config.maxdim.  False,

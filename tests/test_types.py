@@ -20,7 +20,7 @@ def test_stub_matches_the_extension():
                     if isinstance(node, ast.FunctionDef) and node.name == name]
         assert declared, name
         # Every parameter can be given by position in some variant.
-        assert not name.startswith("computePH") or sum(not args.kwonlyargs for args in declared) == 3
+        assert not name.startswith("computePH") or sum(not args.kwonlyargs for args in declared) == 4
         for signature, _, _ in getattr(cripser._cripser, name).__nb_signature__:
             parameters = re.findall(r"(\w+): (?=\w)", re.sub(r"\[[^]]*\]", "", signature))
             for args in declared:

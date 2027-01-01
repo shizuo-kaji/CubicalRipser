@@ -12,25 +12,35 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "config.h"
-#include "cube.h"
+#include "write_pairs.h"
 
 class DenseCubicalGrids;
 
-struct CycleRepresentative {
-  uint8_t dim;
-  double birth;
-  double death;
-  std::vector<Cube> cells;
+// Compact representative cycles matched 1-to-1 to the rows of `pairs`.
+// - When `want_int32_table` is true (`representatives="array"`), `cells` holds
+//   one contiguous `(total_cells, cols)` `int32_t` table (`[x, y, z, type]` or
+//   `[x, y, z, w, type]`).
+// - When `want_int32_table` is false (`representatives=True`), `packed_pages`
+//   holds 4-MiB pages of packed 64-bit `Cube::index` words so each page can be
+//   freed back to the OS as Python list construction consumes it.
+struct PackedRepresentativeCycles {
+  static constexpr size_t kPageShift = 19; // 524,288 cells = 4 MiB per page
+  static constexpr size_t kPageSize = size_t{1} << kPageShift;
+  static constexpr size_t kPageMask = kPageSize - 1u;
+
+  size_t cols = 4;
+  std::vector<size_t> offsets;
+  std::unique_ptr<int32_t[]> cells;
+  std::vector<std::unique_ptr<uint64_t[]>> packed_pages;
 };
 
-// A cycle for every class through config.maxdim: first those that die, by the
-// cell that ends them, then the others by the cell that creates them, in the
-// order of the filtration.  The cells of a cycle are in that order too, so
-// the last one creates the class.
-std::vector<CycleRepresentative>
-compute_homology_representatives(DenseCubicalGrids *dcg,
-                                 const Config &config);
+PackedRepresentativeCycles
+compute_packed_representatives(DenseCubicalGrids *dcg, const Config &config,
+                               const std::vector<WritePairs> &pairs,
+                               bool want_int32_table = true);
