@@ -84,6 +84,7 @@ if(BUILD_PYTHON)
         src/betti_numbers.cpp
         src/euler_curve.cpp
         src/representatives.cpp
+        src/vectorization.cpp
         src/zigzag.cpp
         src/zigzag_reduction.cpp
         src/zigzag_runs.cpp

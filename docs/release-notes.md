@@ -24,6 +24,11 @@
 - [`wasserstein_distance`](torch.md#wasserstein-distance) and
   [`WassersteinLoss`](torch.md#wasserstein-loss) differentiate only the matched
   pairs on large diagrams, reducing backward time and retained autograd memory.
+- [Vectorizations and summary curves](analysis.md#which-vectorization)
+  (`persistence_image`, `persistence_landscape`, `create_PH_histogram_volume`,
+  `betti_curve`, `persistence_statistics`, `fit_persistence_image`, `fit_curves`)
+  take less time and memory on large diagrams, and differentiable persistence
+  images retain less autograd memory.
 
 ## v0.1.1
 

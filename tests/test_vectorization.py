@@ -266,3 +266,141 @@ def test_histogram_of_a_tensor():
     volume.sum().backward()
     counted = torch.isfinite(ph[:, 2]).double()
     np.testing.assert_array_equal(ph.grad[:, 1:3], torch.stack([-counted, counted], dim=1))
+def test_persistence_image_threads_and_multichunk_autograd(monkeypatch):
+    rng = np.random.default_rng(11)
+    n = 70000
+    births = rng.uniform(-1.0, 1.0, n)
+    lifes = rng.uniform(0.0, 1.5, n)
+    bc = np.linspace(-1.0, 1.0, 16)
+    lc = np.linspace(0.0, 1.5, 16)
+    ob1 = np.empty((n, 16), dtype=np.float64)
+    ol1 = np.empty((n, 16), dtype=np.float64)
+    cripser._cripser.persistenceImageFactors(births, lifes, bc, lc, 0.25, 1.5, ob1, ol1, 1)
+    for nt in (0, 2, 5):
+        ob = np.empty((n, 16), dtype=np.float64)
+        ol = np.empty((n, 16), dtype=np.float64)
+        cripser._cripser.persistenceImageFactors(births, lifes, bc, lc, 0.25, 1.5, ob, ol, nt)
+        np.testing.assert_array_equal(ob, ob1)
+        np.testing.assert_array_equal(ol, ol1)
+
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(vectorization, "_PI_CHUNK", 4)
+    raw = np.column_stack([
+        rng.integers(0, 2, 11).astype(np.float64),
+        rng.uniform(0.1, 0.8, 11),
+        rng.uniform(0.9, 1.6, 11),
+    ])
+    settings = fit_persistence_image(raw)
+    dims_t = torch.tensor(raw[:, :1], dtype=torch.float64)
+    pairs_t = torch.tensor(raw[:, 1:], dtype=torch.float64, requires_grad=True)
+
+    for power in (0.0, 0.5, 1.0, 1.5, 2.0):
+        fn = lambda x: persistence_image(
+            torch.cat([dims_t, x], dim=1),
+            n_life_bins=3, n_birth_bins=4, weight_power=power, **settings,
+        )
+        assert torch.autograd.gradcheck(fn, (pairs_t,))
+        if power not in (0.5,):  # fractional power has singular 2nd derivative near 0 only
+            assert torch.autograd.gradgradcheck(fn, (pairs_t,))
+
+    # Forward-mode AD and torch.func.grad across chunk boundaries.
+    fn_15 = lambda x: persistence_image(
+        torch.cat([dims_t, x], dim=1),
+        n_life_bins=3, n_birth_bins=4, weight_power=1.5, **settings,
+    )
+    tangent = torch.randn_like(pairs_t)
+    with torch.autograd.forward_ad.dual_level():
+        dual_in = torch.autograd.forward_ad.make_dual(pairs_t.detach(), tangent)
+        _, jvp_out = torch.autograd.forward_ad.unpack_dual(fn_15(dual_in))
+    eps = 1e-7
+    with torch.no_grad():
+        fd_jvp = (fn_15(pairs_t.detach() + eps * tangent) - fn_15(pairs_t.detach() - eps * tangent)) / (2 * eps)
+    np.testing.assert_allclose(jvp_out.numpy(), fd_jvp.numpy(), rtol=1e-6, atol=1e-6)
+
+    scalar_fn = lambda x: fn_15(x).square().sum()
+    func_grad = torch.func.grad(scalar_fn)(pairs_t.detach())
+    jac_fwd = torch.func.jacfwd(scalar_fn)(pairs_t.detach())
+    hess = torch.func.hessian(scalar_fn)(pairs_t.detach())
+    out = fn_15(pairs_t)
+    eg_grad, = torch.autograd.grad(out.square().sum(), pairs_t)
+    np.testing.assert_allclose(func_grad.numpy(), eg_grad.numpy(), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(jac_fwd.numpy(), eg_grad.numpy(), rtol=1e-12, atol=1e-12)
+    assert torch.isfinite(hess).all()
+
+    # Overlap guard on native factor buffers.
+    shared = np.arange(8, dtype=np.float64)
+    with pytest.raises(ValueError, match="overlap"):
+        cripser._cripser.persistenceImageFactors(
+            shared[:4], np.ones(4), np.zeros(1), np.zeros(1), 1.0, 1.0,
+            shared[1:5, None], np.empty((4, 1)), 1,
+        )
+
+    # Extreme float32 scale stability in backward and JVP, and out-of-int64 dimension parity.
+    a = 1e19
+    ext_x = torch.tensor([[0.0, 0.0, a]] * 9, dtype=torch.float32, requires_grad=True)
+    ext_im = persistence_image(
+        ext_x, birth_range=(2 * a, 2.1 * a), life_range=(a, 2 * a), sigma=a,
+        weight_power=2.0, homology_dims=(0,), n_birth_bins=16, n_life_bins=1,
+    )
+    ext_im.sum().backward()
+    assert torch.isfinite(ext_x.grad).all()
+
+    tiny_s = torch.tensor([[0.0, 0.0, 1.0]] * 9, dtype=torch.float32)
+    with torch.autograd.forward_ad.dual_level():
+        dual_tiny = torch.autograd.forward_ad.make_dual(tiny_s, torch.zeros_like(tiny_s))
+        _, jvp_tiny = torch.autograd.forward_ad.unpack_dual(
+            persistence_image(
+                dual_tiny, birth_range=(0.0, 1.0), life_range=(0.0, 1.0),
+                sigma=1e-22, n_birth_bins=2, n_life_bins=2,
+            )
+        )
+    assert torch.isfinite(jvp_tiny).all() and not jvp_tiny.any()
+
+    huge_dim = np.array([[1e20, 0.0, 1.0], [0.0, 2.0, 3.0]])
+    im_np, meta_np = persistence_image(huge_dim, return_metadata=True)
+    im_th, meta_th = persistence_image(torch.tensor(huge_dim), return_metadata=True)
+    assert meta_np["homology_dims"] == meta_th["homology_dims"] == (0,)
+    assert meta_np["n_counted_pairs"] == meta_th["n_counted_pairs"] == 1
+    np.testing.assert_allclose(im_np, im_th.numpy(), rtol=1e-6)
+
+    # Saved autograd memory does not grow with bin count (n_life_bins * n_birth_bins).
+    big_ph = torch.tensor(
+        np.column_stack([np.zeros(256), births[:256], births[:256] + lifes[:256]]),
+        dtype=torch.float64, requires_grad=True,
+    )
+    saved_4 = []
+    with torch.autograd.graph.saved_tensors_hooks(
+        lambda t: (saved_4.append(t.untyped_storage().nbytes()), t)[1], lambda t: t
+    ):
+        _ = persistence_image(big_ph, n_life_bins=4, n_birth_bins=4, birth_range=(-1, 1), life_range=(0, 2))
+    saved_64 = []
+    with torch.autograd.graph.saved_tensors_hooks(
+        lambda t: (saved_64.append(t.untyped_storage().nbytes()), t)[1], lambda t: t
+    ):
+        _ = persistence_image(big_ph, n_life_bins=64, n_birth_bins=64, birth_range=(-1, 1), life_range=(0, 2))
+    # Only the 1D centers grow (+960 bytes), not (256, 64, 64) matrices.
+    assert sum(saved_64) - sum(saved_4) < 4096
+
+
+@KINDS
+def test_histogram_dense_and_sparse_paths_agree(kind, monkeypatch):
+    table = np.tile(cripser.compute_ph(FIELD), (128, 1))
+    assert len(table) >= 4096
+    ph = as_input(table, kind)
+    monkeypatch.setattr(vectorization, "_TABLE_CHUNK", 19)
+    for settings in (
+        {"stride": 2},
+        {"stride": 2, "weight_power": 1.5},
+        {"location": ("death", "birth"), "homology_dims": (2, 0), "weight_power": 1.2},
+    ):
+        dense = create_PH_histogram_volume(
+            ph, reference_volume=np.zeros((5, 9, 6)), dtype=np.float64,
+            birth_range=(-2.0, 2.0), life_range=(0.0, 2.0), **settings,
+        )
+        with monkeypatch.context() as mp:
+            mp.setattr(vectorization, "_HISTOGRAM_DENSE_MAX_SLOTS", 1)
+            sparse = create_PH_histogram_volume(
+                ph, reference_volume=np.zeros((5, 9, 6)), dtype=np.float64,
+                birth_range=(-2.0, 2.0), life_range=(0.0, 2.0), **settings,
+            )
+        np.testing.assert_allclose(np.asarray(dense), np.asarray(sparse), rtol=1e-13, atol=1e-13)

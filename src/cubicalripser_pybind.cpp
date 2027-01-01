@@ -34,6 +34,7 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "persistence.h"
 #include "python_interrupt.h"
 #include "representatives.h"
+#include "vectorization.h"
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -347,9 +348,11 @@ nb::object computePH_construction(
                      coeff, inf_cutoff);
 }
 
-// Arrays of any memory layout, for the Euler characteristic curve.
+// Arrays of any memory layout, for the Euler characteristic curve and vectorizations.
 template <typename Input> using StridedInput = nb::ndarray<const Input, nb::device::cpu>;
+using Strided1D = nb::ndarray<const double, nb::ndim<1>, nb::device::cpu>;
 using Grid1D = nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+using Mutable2D = nb::ndarray<double, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
 
 template <typename Input>
 EulerImage<Input> euler_image(const StridedInput<Input> &img, bool tconstruction,
@@ -475,6 +478,124 @@ nb::object bettiNumbers(StridedInput<uint8_t> masks, int spatial_dims,
     return nb::cast(nb::ndarray<nb::numpy, int64_t>(data, lead + 1u, out_shape, owner));
 }
 
+void persistenceImageFactors(Strided1D births, Strided1D lifetimes,
+                             Grid1D birth_centers, Grid1D life_centers,
+                             double sigma, double weight_power,
+                             Mutable2D out_birth, Mutable2D out_life,
+                             int n_threads) {
+    const auto check_aligned = [](const void *ptr) {
+        if (reinterpret_cast<std::uintptr_t>(ptr) % alignof(double)) {
+            throw std::invalid_argument("persistenceImageFactors requires aligned double arrays");
+        }
+    };
+    check_aligned(births.data());
+    check_aligned(lifetimes.data());
+    check_aligned(birth_centers.data());
+    check_aligned(life_centers.data());
+    check_aligned(out_birth.data());
+    check_aligned(out_life.data());
+    const size_t count = births.shape(0);
+    if (lifetimes.shape(0) != count) {
+        throw std::invalid_argument("births and lifetimes must have the same length");
+    }
+    if (out_birth.shape(0) < count || out_birth.shape(1) != birth_centers.shape(0)) {
+        throw std::invalid_argument("out_birth shape does not match (count, n_birth_bins)");
+    }
+    if (out_life.shape(0) < count || out_life.shape(1) != life_centers.shape(0)) {
+        throw std::invalid_argument("out_life shape does not match (count, n_life_bins)");
+    }
+    if (!(sigma > 0.0)) {
+        throw std::invalid_argument("sigma must be positive");
+    }
+    if (!(weight_power >= 0.0)) {
+        throw std::invalid_argument("weight_power must be non-negative");
+    }
+    if (count > 0u && birth_centers.shape(0) > 0u && life_centers.shape(0) > 0u) {
+        const auto span_1d = [](const double *ptr, size_t n, int64_t stride) {
+            const int64_t last = static_cast<int64_t>(n - 1u) * stride;
+            const double *lo = last < 0 ? (ptr + last) : ptr;
+            const double *hi = (last < 0 ? ptr : (ptr + last)) + 1;
+            return std::pair<std::uintptr_t, std::uintptr_t>(
+                reinterpret_cast<std::uintptr_t>(lo),
+                reinterpret_cast<std::uintptr_t>(hi));
+        };
+        const auto span_2d = [](const double *ptr, size_t rows, size_t cols) {
+            return std::pair<std::uintptr_t, std::uintptr_t>(
+                reinterpret_cast<std::uintptr_t>(ptr),
+                reinterpret_cast<std::uintptr_t>(ptr + rows * cols));
+        };
+        const auto overlaps = [](const auto &a, const auto &b) {
+            return a.first < b.second && b.first < a.second;
+        };
+        const auto ob_span = span_2d(out_birth.data(), count, birth_centers.shape(0));
+        const auto ol_span = span_2d(out_life.data(), count, life_centers.shape(0));
+        const std::pair<std::uintptr_t, std::uintptr_t> in_spans[4] = {
+            span_1d(births.data(), count, births.stride(0)),
+            span_1d(lifetimes.data(), count, lifetimes.stride(0)),
+            span_1d(birth_centers.data(), birth_centers.shape(0), 1),
+            span_1d(life_centers.data(), life_centers.shape(0), 1),
+        };
+        if (overlaps(ob_span, ol_span)) {
+            throw std::invalid_argument(
+                "persistenceImageFactors output buffers must not overlap");
+        }
+        for (const auto &in_s : in_spans) {
+            if (overlaps(ob_span, in_s) || overlaps(ol_span, in_s)) {
+                throw std::invalid_argument(
+                    "persistenceImageFactors output buffers must not overlap inputs");
+            }
+        }
+    }
+    without_gil([&](cubicalripser::Interrupt *interrupt) {
+        persistence_image_factors(
+            births.data(), births.stride(0),
+            lifetimes.data(), lifetimes.stride(0), count,
+            birth_centers.data(), birth_centers.shape(0),
+            life_centers.data(), life_centers.shape(0),
+            sigma, weight_power,
+            out_birth.data(), out_life.data(),
+            n_threads, interrupt);
+        return true;
+    });
+}
+
+nb::object landscapeCandidates(Strided1D dims, Strided1D births, Strided1D deaths,
+                               int64_t target_dim, double inf_cutoff,
+                               Grid1D centers, int64_t n_layers, int n_threads) {
+    const auto check_aligned = [](const void *ptr) {
+        if (reinterpret_cast<std::uintptr_t>(ptr) % alignof(double)) {
+            throw std::invalid_argument("landscapeCandidates requires aligned double arrays");
+        }
+    };
+    check_aligned(dims.data());
+    check_aligned(births.data());
+    check_aligned(deaths.data());
+    check_aligned(centers.data());
+    const size_t count = dims.shape(0);
+    if (births.shape(0) != count || deaths.shape(0) != count) {
+        throw std::invalid_argument("dims, births and deaths must have the same length");
+    }
+    if (n_layers < 1) {
+        throw std::invalid_argument("n_layers must be >= 1");
+    }
+    const std::vector<int64_t> rows = without_gil([&](cubicalripser::Interrupt *interrupt) {
+        return landscape_candidates(
+            dims.data(), dims.stride(0),
+            births.data(), births.stride(0),
+            deaths.data(), deaths.stride(0),
+            count, target_dim, inf_cutoff,
+            centers.data(), centers.shape(0),
+            static_cast<size_t>(n_layers), n_threads, interrupt);
+    });
+    int64_t *data = new int64_t[rows.empty() ? 1u : rows.size()];
+    if (!rows.empty()) {
+        std::copy(rows.begin(), rows.end(), data);
+    }
+    nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<int64_t *>(p); });
+    const size_t shape[1] = {rows.size()};
+    return nb::cast(nb::ndarray<nb::numpy, int64_t, nb::ndim<1>>(data, 1, shape, owner));
+}
+
 unsigned long main_thread = 0;
 
 } // namespace
@@ -535,6 +656,21 @@ NB_MODULE(_cripser, m) {
           nb::arg("masks").noconvert(), nb::arg("spatial_dims") = 2,
           nb::arg("tconstruction") = true, nb::arg("maxdim") = 2,
           nb::arg("n_threads") = 0);
+
+    m.def("persistenceImageFactors", &persistenceImageFactors,
+          "Separable Gaussian and lifetime-weight factors for a persistence-image block",
+          nb::arg("births").noconvert(), nb::arg("lifetimes").noconvert(),
+          nb::arg("birth_centers").noconvert(), nb::arg("life_centers").noconvert(),
+          nb::arg("sigma"), nb::arg("weight_power"),
+          nb::arg("out_birth").noconvert(), nb::arg("out_life").noconvert(),
+          nb::arg("n_threads") = 0);
+
+    m.def("landscapeCandidates", &landscapeCandidates,
+          "Candidate row indices for top persistence-landscape layers across centers",
+          nb::arg("dims").noconvert(), nb::arg("births").noconvert(),
+          nb::arg("deaths").noconvert(), nb::arg("target_dim"),
+          nb::arg("inf_cutoff"), nb::arg("centers").noconvert(),
+          nb::arg("n_layers"), nb::arg("n_threads") = 0);
 
 #ifdef VERSION_INFO
     m.attr("__version__") = VERSION_INFO;

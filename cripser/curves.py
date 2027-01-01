@@ -12,11 +12,14 @@ from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
 import numpy as np
 
-from ._cripser import eulerCurve  # type: ignore
-from .utils import _INF_CUTOFF, _is_tensor, _numpy_table
+from ._cripser import eulerCurve, landscapeCandidates  # type: ignore
+from .utils import _INF_CUTOFF, _is_tensor
 from .vectorization import (
+    _TABLE_CHUNK,
     _default_dims_from_numpy,
-    _parse_numpy_table,
+    _dim_mask,
+    _in_dims_mask,
+    _numpy_table_3col,
     _resolve_torch_float_dtype,
     _sums_at,
     _validate_homology_dims,
@@ -40,14 +43,25 @@ PERSISTENCE_STATISTICS = tuple(
 
 
 def _split_table(ph: "PHTable", homology_dims: Sequence[int] | None):
-    """The table without its gradient, the homology dimensions, and the rows of each."""
-    table = _numpy_table(ph)
-    dims_raw, dims, _, _, finite = _parse_numpy_table(table)
+    """The 3-column table without its gradient, and the selected homology dimensions."""
+    table = _numpy_table_3col(ph)
     selected = _validate_homology_dims(
-        homology_dims, default_dims=_default_dims_from_numpy(dims_raw)
+        homology_dims,
+        default_dims=() if homology_dims is not None else _default_dims_from_numpy(table[:, 0]),
     )
-    usable = np.isfinite(dims_raw) & ~np.isnan(table[:, 1]) & ~np.isnan(table[:, 2])
-    return table, selected, [usable & (dims == dim) for dim in selected], finite
+    return table, selected
+
+
+def _usable_dim_mask(table: np.ndarray, dim: int) -> np.ndarray:
+    return _dim_mask(table[:, 0], dim) & ~np.isnan(table[:, 1]) & ~np.isnan(table[:, 2])
+
+
+def _finite_dim_mask(table: np.ndarray, dim: int) -> np.ndarray:
+    return (
+        _dim_mask(table[:, 0], dim)
+        & (np.abs(table[:, 1]) < _INF_CUTOFF)
+        & (np.abs(table[:, 2]) < _INF_CUTOFF)
+    )
 
 
 def _take(ph: "PHTable", table: np.ndarray, rows: np.ndarray, column: int):
@@ -81,11 +95,26 @@ def _range_of(low: float, high: float) -> tuple[float, float]:
     return (low, high) if low < high else (low - 0.5, high + 0.5)
 
 
-def _curve_range(table: np.ndarray, rows: np.ndarray) -> tuple[float, float] | None:
-    """The smallest and the largest finite birth or death."""
-    ends = table[rows, 1:3]
-    ends = ends[np.abs(ends) < _INF_CUTOFF]
-    return (float(ends.min()), float(ends.max())) if ends.size else None
+def _curve_range_dims(table: np.ndarray, dims: tuple[int, ...]) -> tuple[float, float] | None:
+    """The smallest and the largest finite birth or death across `dims`."""
+    low = np.inf
+    high = -np.inf
+    n = table.shape[0]
+    for start in range(0, n, _TABLE_CHUNK):
+        blk = table[start:min(n, start + _TABLE_CHUNK)]
+        usable = _in_dims_mask(blk[:, 0], dims) & ~np.isnan(blk[:, 1]) & ~np.isnan(blk[:, 2])
+        if not np.any(usable):
+            continue
+        ends = blk[usable, 1:3]
+        ends = ends[np.abs(ends) < _INF_CUTOFF]
+        if ends.size:
+            b_lo = float(ends.min())
+            b_hi = float(ends.max())
+            if b_lo < low:
+                low = b_lo
+            if b_hi > high:
+                high = b_hi
+    return (low, high) if low <= high else None
 
 
 def _edges(value_range: tuple[float, float], n_bins: int) -> np.ndarray:
@@ -104,13 +133,58 @@ def _centers(edges: np.ndarray) -> np.ndarray:
     return 0.5 * edges[:-1] + 0.5 * edges[1:]  # The sum of two edges could overflow.
 
 
-def _table_edges(table, rows, value_range, n_bins: int) -> np.ndarray:
+def _table_edges(table: np.ndarray, dims: tuple[int, ...], value_range, n_bins: int) -> np.ndarray:
     if value_range is None:
-        value_range = _curve_range(table, np.any(rows, axis=0))
+        value_range = _curve_range_dims(table, dims)
         if value_range is None:
             raise ValueError("No finite PH pairs available to estimate the range of a curve.")
         value_range = _range_of(*value_range)
     return _edges(value_range, n_bins)
+
+
+def _grid_searchsorted(grid: np.ndarray, values: np.ndarray, *, side: str) -> np.ndarray:
+    """Exact `np.searchsorted(grid, values, side=side)` accelerated on large uniform grids."""
+    m = grid.size
+    n = values.size
+    if m < 32 or n < 65536:
+        return np.searchsorted(grid, values, side=side)
+    g0 = float(grid[0])
+    gm = float(grid[-1])
+    scale = (m - 1) / (gm - g0)
+    if not np.isfinite(scale) or scale <= 0.0:
+        return np.searchsorted(grid, values, side=side)
+    out = np.empty(n, dtype=np.int64)
+    chunk = 65536
+    for start in range(0, n, chunk):
+        stop = min(n, start + chunk)
+        v_blk = values[start:stop]
+        idx = out[start:stop]
+        with np.errstate(over="ignore", invalid="ignore"):
+            scaled = (v_blk - g0) * scale
+        in_span = (scaled >= 0.0) & (scaled < float(m - 1))
+        idx[in_span] = scaled[in_span].astype(np.int64) + 1
+        if side == "right":
+            idx[~in_span] = np.where(v_blk[~in_span] < g0, 0, m)
+            mid = (idx > 0) & (idx < m)
+            ok = np.empty(v_blk.size, dtype=bool)
+            ok[~mid] = np.where(idx[~mid] == 0, v_blk[~mid] < g0, v_blk[~mid] >= gm)
+            if np.any(mid):
+                im = idx[mid]
+                vm = v_blk[mid]
+                ok[mid] = (grid[im - 1] <= vm) & (vm < grid[im])
+        else:
+            idx[~in_span] = np.where(v_blk[~in_span] <= g0, 0, m)
+            mid = (idx > 0) & (idx < m)
+            ok = np.empty(v_blk.size, dtype=bool)
+            ok[~mid] = np.where(idx[~mid] == 0, v_blk[~mid] <= g0, v_blk[~mid] > gm)
+            if np.any(mid):
+                im = idx[mid]
+                vm = v_blk[mid]
+                ok[mid] = (grid[im - 1] < vm) & (vm <= grid[im])
+        if not ok.all():
+            bad = ~ok
+            idx[bad] = np.searchsorted(grid, v_blk[bad], side=side)
+    return out
 
 
 def fit_curves(
@@ -143,18 +217,72 @@ def fit_curves(
         diagrams = [diagrams]
     selected = None if homology_dims is None else _validate_homology_dims(homology_dims, default_dims=())
     found: set[int] = set()
-    ranges = []
+    seen_small = 0
+    low = np.inf
+    high = -np.inf
+    has_range = False
     for ph in diagrams:
-        table, dims, rows, _ = _split_table(ph, selected)
-        found.update(dim for dim, mask in zip(dims, rows) if mask.any())
-        limits = _curve_range(table, np.any(rows, axis=0))
-        if limits is not None:
-            ranges.append(limits)
-    if not ranges:
+        if _is_tensor(ph):
+            if not ph.is_floating_point():
+                raise TypeError(f"Expected floating-point PH tensor, got dtype {ph.dtype}.")
+            if ph.ndim != 2 or ph.shape[1] < 3:
+                raise ValueError("`ph` must be a 2D array with at least 3 columns.")
+            n = int(ph.shape[0])
+            source_is_sliceable = True
+        elif isinstance(ph, np.ndarray):
+            if ph.ndim != 2 or ph.shape[1] < 3:
+                raise ValueError("`ph` must be a 2D array with at least 3 columns.")
+            n = int(ph.shape[0])
+            source_is_sliceable = True
+        else:
+            ph = _numpy_table_3col(ph)
+            n = int(ph.shape[0])
+            source_is_sliceable = False
+        for start in range(0, n, _TABLE_CHUNK):
+            stop = min(n, start + _TABLE_CHUNK)
+            if source_is_sliceable:
+                blk = _numpy_table_3col(ph[start:stop, :3])
+            else:
+                blk = ph[start:stop]
+            not_nan = ~np.isnan(blk[:, 1]) & ~np.isnan(blk[:, 2])
+            if selected is None:
+                usable = (
+                    (blk[:, 0] >= -9223372036854775808.0)
+                    & (blk[:, 0] < 9223372036854775808.0)
+                    & not_nan
+                )
+                if not np.any(usable):
+                    continue
+                vals = blk[usable, 0].astype(np.int64)
+                v_lo, v_hi = int(vals.min()), int(vals.max())
+                if 0 <= v_lo and v_hi < 64:
+                    for d in np.flatnonzero(np.bincount(vals)).tolist():
+                        seen_small |= 1 << d
+                else:
+                    found.update(np.unique(vals).tolist())
+            else:
+                usable = _in_dims_mask(blk[:, 0], selected) & not_nan
+                if not np.any(usable):
+                    continue
+            ends = blk[usable, 1:3]
+            ends = ends[np.abs(ends) < _INF_CUTOFF]
+            if ends.size:
+                b_lo = float(ends.min())
+                b_hi = float(ends.max())
+                if b_lo < low:
+                    low = b_lo
+                if b_hi > high:
+                    high = b_hi
+                has_range = True
+    if not has_range:
         raise ValueError("No finite PH pairs available to estimate the range of a curve.")
+    if selected is None:
+        for d in range(64):
+            if (seen_small >> d) & 1:
+                found.add(d)
     return {
         "homology_dims": tuple(sorted(found)) if selected is None else selected,
-        "value_range": _range_of(min(low for low, _ in ranges), max(high for _, high in ranges)),
+        "value_range": _range_of(low, high),
     }
 
 
@@ -194,23 +322,23 @@ def betti_curve(
     - curves:
       Array or tensor of shape `(len(homology_dims), n_bins)`.
     """
-    table, _, rows, _ = _split_table(ph, homology_dims)
-    edges = _table_edges(table, rows, value_range, n_bins)
+    table, selected = _split_table(ph, homology_dims)
+    edges = _table_edges(table, selected, value_range, n_bins)
     centers = _centers(edges)
     channels = []
-    for mask in rows:
-        of_dim = np.flatnonzero(mask)
+    for dim in selected:
+        of_dim = np.flatnonzero(_usable_dim_mask(table, dim))
         level = np.zeros(n_bins, dtype=np.int64)
         partial = []
         for column, sign in ((1, 1), (2, -1)):
             ends = table[of_dim, column]
             # An endpoint counts in full from bin `first` on, and in part in the one before.
             if average:
-                first = np.searchsorted(edges, ends, side="right")
+                first = _grid_searchsorted(edges, ends, side="right")
                 inside = (first > 0) & (first <= n_bins)
                 partial.append((sign, of_dim[inside], column, first[inside]))
             else:
-                first = np.searchsorted(centers, ends, side="left")
+                first = _grid_searchsorted(centers, ends, side="left")
             level += sign * np.cumsum(np.bincount(first, minlength=n_bins + 2)[:n_bins])
         curve = _constant(level.astype(np.float64), _take(ph, table, of_dim[:0], 1))
         for sign, at, column, first in partial:
@@ -285,17 +413,71 @@ def persistence_landscape(
       Array or tensor of shape `(len(homology_dims), n_layers, n_bins)`. For a tensor
       it is differentiable; each entry depends on one interval.
     """
+    n_bins = int(n_bins)
+    n_layers = int(n_layers)
     if n_layers < 1:
         raise ValueError("`n_layers` must be >= 1.")
-    table, _, rows, finite = _split_table(ph, homology_dims)
-    edges = _table_edges(table, rows, value_range, n_bins)
+    table, selected = _split_table(ph, homology_dims)
+    edges = _table_edges(table, selected, value_range, n_bins)
     centers = _centers(edges)
+    use_fast = (
+        _LANDSCAPE_BLOCKS == (256, 4096)
+        and n_layers <= 64
+        and (n_bins + 1) * (n_layers + 1) <= 32768
+        and table.shape[0] > max(4096, 4 * (n_bins + 1) * (n_layers + 1))
+        and bool(np.all(np.diff(centers) > 0))
+    )
+    if use_fast and (
+        not table.flags.aligned
+        or any(s % table.itemsize != 0 for s in table.strides)
+    ):
+        table = table.copy()
+    if _is_tensor(ph):
+        import torch
+
+        need_exact_ties = bool(
+            ph.requires_grad
+            or torch.autograd.forward_ad.unpack_dual(ph).tangent is not None
+        )
+    else:
+        need_exact_ties = False
     channels = []
-    for mask in rows:
-        of_dim = np.flatnonzero(mask & finite)
-        chosen = _landscape_rows(table[of_dim, 1], table[of_dim, 2], centers, n_layers).reshape(-1)
-        filled = np.flatnonzero(chosen >= 0)
-        at = of_dim[chosen[filled]]
+    for dim in selected:
+        at: np.ndarray | None = None
+        filled: np.ndarray | None = None
+        if use_fast and -(1 << 63) <= dim < (1 << 63):
+            cand = landscapeCandidates(
+                table[:, 0], table[:, 1], table[:, 2],
+                int(dim), _INF_CUTOFF, centers, n_layers,
+            )
+            if cand.size == 0:
+                filled = cand
+                at = cand
+            elif not need_exact_ties:
+                chosen_c = _landscape_rows(table[cand, 1], table[cand, 2], centers, n_layers).reshape(-1)
+                filled = np.flatnonzero(chosen_c >= 0)
+                at = cand[chosen_c[filled]]
+            else:
+                chosen_k1 = _landscape_rows(table[cand, 1], table[cand, 2], centers, n_layers + 1)
+                valid_k1 = chosen_k1 >= 0
+                safe_idx = np.where(valid_k1, chosen_k1, 0)
+                b_k1 = table[cand[safe_idx], 1]
+                d_k1 = table[cand[safe_idx], 2]
+                heights = np.where(
+                    valid_k1,
+                    np.minimum(centers[None, :] - b_k1, d_k1 - centers[None, :]),
+                    0.0,
+                )
+                has_tie = bool(np.any((heights[:-1] > 0.0) & (heights[:-1] == heights[1:])))
+                if not has_tie:
+                    chosen_c = chosen_k1[:n_layers].reshape(-1)
+                    filled = np.flatnonzero(chosen_c >= 0)
+                    at = cand[chosen_c[filled]]
+        if at is None or filled is None:
+            of_dim = np.flatnonzero(_finite_dim_mask(table, dim))
+            chosen = _landscape_rows(table[of_dim, 1], table[of_dim, 2], centers, n_layers).reshape(-1)
+            filled = np.flatnonzero(chosen >= 0)
+            at = of_dim[chosen[filled]]
         births, deaths = _take(ph, table, at, 1), _take(ph, table, at, 2)
         t = _constant(centers[filled % n_bins], births)
         if _is_tensor(ph):
@@ -312,54 +494,118 @@ def persistence_landscape(
 _LEVELS = np.array([0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0])
 
 
-def _statistics(births, deaths, births_np: np.ndarray, deaths_np: np.ndarray, lib: Any):
-    """The statistics of one dimension; the last two arguments are the values as arrays."""
+def _statistics_numpy(births_np: np.ndarray, deaths_np: np.ndarray) -> np.ndarray:
+    """The 40 summary statistics of one dimension for a NumPy PH table."""
     count = births_np.size
+    position = _LEVELS * (count - 1)
+    low = np.floor(position).astype(np.int64)
+    high = np.minimum(low + 1, count - 1)
+    frac = position - low
+    kth = np.unique(np.concatenate([low, high]))
 
-    def quantities(b, d, stack):
-        return stack([b, d, 0.5 * (b + d), d - b])
+    out = np.empty(len(PERSISTENCE_STATISTICS), dtype=np.float64)
+    scratch = np.empty(count, dtype=np.float64)
+    lifetime_max = 0.0
+    lifetime_sum = 0.0
+    entropy = 0.0
 
-    # Which intervals the quantiles lie between needs no gradient.
-    values_np = quantities(births_np, deaths_np, np.stack)
+    for idx in range(4):
+        if idx == 0:
+            q = births_np
+        elif idx == 1:
+            q = deaths_np
+        elif idx == 2:
+            q = 0.5 * (births_np + deaths_np)
+        else:
+            q = deaths_np - births_np
+
+        np.copyto(scratch, q)
+        scratch.partition(kth)
+        lower = scratch[low]
+        least, p10, p25, median, p75, p90, most = lower + frac * (scratch[high] - lower)
+        mean = float(q.mean())
+        span_val = float(most - least)
+        if span_val > 0.0:
+            np.subtract(q, mean, out=scratch)
+            scratch /= span_val
+            scratch *= scratch
+            std = span_val * float(np.sqrt(scratch.mean()))
+        else:
+            std = 0.0
+        base = idx * 9
+        out[base:base + 9] = (
+            mean, std, median, p75 - p25, span_val, p10, p25, p75, p90
+        )
+        if idx == 3:
+            lifetime_max = float(most)
+            lifetime_sum = float(q.sum())
+            positive = q[q > 1e-30 * lifetime_sum]
+            shares = positive / positive.sum()
+            entropy = float(-(shares * np.log(shares)).sum())
+
+    out[36] = float(count)
+    out[37] = entropy
+    out[38] = lifetime_max
+    out[39] = lifetime_sum
+    return out
+
+
+def _statistics_torch(births, deaths, births_np: np.ndarray, deaths_np: np.ndarray, torch_mod: Any):
+    """The 40 differentiable statistics of one dimension for a torch PH tensor."""
+    count = births_np.size
     position = _LEVELS * (count - 1)
     low = np.floor(position).astype(np.int64)
     high = np.minimum(low + 1, count - 1)
     kth = np.unique(np.concatenate([low, high]))
-    ranked = np.argpartition(values_np, kth, axis=1)
-    span = np.diff(np.take_along_axis(values_np, ranked[:, [0, -1]], axis=1))
-    varied = _constant((span[:, 0] > 0).astype(np.float64), births)
-    span = _constant(np.where(span > 0, span, 1.0), births)
 
-    values = quantities(births, deaths, lib.stack)
+    low_idx = np.empty((4, low.size), dtype=np.int64)
+    high_idx = np.empty((4, high.size), dtype=np.int64)
+    span_np = np.empty((4, 1), dtype=np.float64)
+    positive: np.ndarray | None = None
+    for idx in range(4):
+        if idx == 0:
+            q_np = births_np
+        elif idx == 1:
+            q_np = deaths_np
+        elif idx == 2:
+            q_np = 0.5 * (births_np + deaths_np)
+        else:
+            q_np = deaths_np - births_np
+            positive = np.flatnonzero(q_np > 1e-30 * q_np.sum())
+        part = np.argpartition(q_np, kth)
+        low_idx[idx] = part[low]
+        high_idx[idx] = part[high]
+        span_np[idx, 0] = q_np[part[-1]] - q_np[part[0]]
+
+    varied = _constant((span_np[:, 0] > 0).astype(np.float64), births)
+    span = _constant(np.where(span_np > 0, span_np, 1.0), births)
+
+    values = torch_mod.stack([births, deaths, 0.5 * (births + deaths), deaths - births])
     flat = values.reshape(-1)
     offset = count * np.arange(4)[:, None]
-
-    def at(ranks):
-        index = ranked[:, ranks] + offset
-        return flat[index if lib is np else lib.from_numpy(index).to(device=births.device)]
-
-    lower = at(low)
+    lower = flat[torch_mod.from_numpy(low_idx + offset).to(device=births.device)]
+    upper = flat[torch_mod.from_numpy(high_idx + offset).to(device=births.device)]
     least, p10, p25, median, p75, p90, most = (
-        lower + _constant(position - low, births) * (at(high) - lower)
+        lower + _constant(position - low, births) * (upper - lower)
     ).T
     mean = values.mean(1)
     # The square root has no derivative at 0, for equal values. In units of the
     # span the squares neither underflow nor overflow.
     squares = ((values - mean[:, None]) / span) ** 2
-    std = varied * span[:, 0] * lib.sqrt(squares.mean(1) + (1.0 - varied))
-    summary = lib.stack(
+    std = varied * span[:, 0] * torch_mod.sqrt(squares.mean(1) + (1.0 - varied))
+    summary = torch_mod.stack(
         [mean, std, median, p75 - p25, most - least, p10, p25, p75, p90]).T.reshape(-1)
 
     # A share this small adds nothing, and could become 0, without a logarithm.
-    positive = np.flatnonzero(values_np[3] > 1e-30 * values_np[3].sum())
+    assert positive is not None
     if positive.size < count:
-        lifetimes = values[3][positive if lib is np else lib.from_numpy(positive).to(births.device)]
+        lifetimes = values[3][torch_mod.from_numpy(positive).to(births.device)]
     else:
         lifetimes = values[3]
     shares = lifetimes / lifetimes.sum()
-    entropy = -(shares * lib.log(shares)).sum()
+    entropy = -(shares * torch_mod.log(shares)).sum()
     number = _constant(np.array(float(count)), births)
-    return lib.hstack([summary, lib.stack([number, entropy, most[3], values[3].sum()])])
+    return torch_mod.hstack([summary, torch_mod.stack([number, entropy, most[3], values[3].sum()])])
 
 
 def persistence_statistics(
@@ -394,21 +640,30 @@ def persistence_statistics(
       without finite intervals. For a tensor it is differentiable, except the number
       of intervals.
     """
-    table, _, rows, finite = _split_table(ph, homology_dims)
-    lib: Any = np
-    if _is_tensor(ph):
-        import torch as lib
+    table, selected = _split_table(ph, homology_dims)
+    is_torch = _is_tensor(ph)
+    torch_mod: Any = None
+    if is_torch:
+        import torch as torch_mod
     channels = []
-    for mask in rows:
-        of_dim = np.flatnonzero(mask & finite)
-        births, deaths = _take(ph, table, of_dim, 1), _take(ph, table, of_dim, 2)
+    for dim in selected:
+        of_dim = np.flatnonzero(_finite_dim_mask(table, dim))
         if of_dim.size == 0:
-            # The empty sum keeps a tensor connected to `ph`.
+            if is_torch:
+                births = _take(ph, table, of_dim, 1)
+                # The empty sum keeps a tensor connected to `ph`.
+                channels.append(
+                    _constant(np.zeros(len(PERSISTENCE_STATISTICS)), births) + births.sum()
+                )
+            else:
+                channels.append(np.zeros(len(PERSISTENCE_STATISTICS), dtype=np.float64))
+        elif is_torch:
+            births, deaths = _take(ph, table, of_dim, 1), _take(ph, table, of_dim, 2)
             channels.append(
-                _constant(np.zeros(len(PERSISTENCE_STATISTICS)), births) + births.sum())
+                _statistics_torch(births, deaths, table[of_dim, 1], table[of_dim, 2], torch_mod)
+            )
         else:
-            channels.append(
-                _statistics(births, deaths, table[of_dim, 1], table[of_dim, 2], lib))
+            channels.append(_statistics_numpy(table[of_dim, 1], table[of_dim, 2]))
     return _stack(channels, ph, dtype)
 
 

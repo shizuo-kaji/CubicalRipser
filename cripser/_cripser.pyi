@@ -88,3 +88,17 @@ def bettiNumbers(
     masks: np.ndarray | Any, spatial_dims: int = 2, tconstruction: bool = True,
     maxdim: int = 2, n_threads: int = 0,
 ) -> np.ndarray: ...
+
+def persistenceImageFactors(
+    births: np.ndarray, lifetimes: np.ndarray,
+    birth_centers: np.ndarray, life_centers: np.ndarray,
+    sigma: float, weight_power: float,
+    out_birth: np.ndarray, out_life: np.ndarray,
+    n_threads: int = 0,
+) -> None: ...
+
+def landscapeCandidates(
+    dims: np.ndarray, births: np.ndarray, deaths: np.ndarray,
+    target_dim: int, inf_cutoff: float, centers: np.ndarray,
+    n_layers: int, n_threads: int = 0,
+) -> np.ndarray: ...

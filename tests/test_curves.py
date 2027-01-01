@@ -426,3 +426,106 @@ def test_euler_transform_of_small_and_invalid_masks():
         for mask in (np.ones((3, 3)), np.zeros((3, 3))):
             with pytest.raises(ValueError):
                 cripser.euler_transform(mask, **option)
+
+
+def test_fast_landscape_and_grid_lookup_match_reference(monkeypatch):
+    field = datasets.uniform_noise((128, 128), seed=7)
+    table = cripser.compute_ph(field, maxdim=1)
+    assert len(table) > 4096
+
+    # Exact float64 landscape equality between crossing-group C++ filter and block fallback.
+    opts = dict(homology_dims=(0, 1), value_range=(-2.2, 2.3), n_bins=32, n_layers=8, dtype=np.float64)
+    fast = cripser.persistence_landscape(table, **opts)
+    with monkeypatch.context() as mp:
+        mp.setattr(curves, "_LANDSCAPE_BLOCKS", (256, 4095))
+        ref = cripser.persistence_landscape(table, **opts)
+    np.testing.assert_array_equal(fast, ref)
+
+    # Multi-worker (>65536 rows) and negative-stride thread-count independence of candidate selection.
+    edges, centers = _bins(value_range=(-2.2, 2.3), n_bins=32)
+    big = np.tile(table[:, :3], (16, 1))
+    assert len(big) > 65536
+    for view in (big, big[::-1]):
+        c1 = cripser._cripser.landscapeCandidates(
+            view[:, 0], view[:, 1], view[:, 2], 0, cripser.utils._INF_CUTOFF, centers, 8, 1
+        )
+        for nt in (0, 2, 5):
+            cn = cripser._cripser.landscapeCandidates(
+                view[:, 0], view[:, 1], view[:, 2], 0, cripser.utils._INF_CUTOFF, centers, 8, nt
+            )
+            np.testing.assert_array_equal(cn, c1)
+
+    # Unaligned buffers, packed record views, collapsed ULP centers, and out-of-int64 dimensions.
+    raw_buf = bytearray(len(table) * 24 + 1)
+    unaligned = np.ndarray((len(table), 3), dtype=np.float64, buffer=raw_buf, offset=1)
+    unaligned[:] = table[:, :3]
+    np.testing.assert_array_equal(cripser.persistence_landscape(unaligned, **opts), ref)
+
+    packed_dtype = np.dtype([("pad", np.uint8), ("v", np.float64, (3,))], align=False)
+    packed = np.empty(len(table), dtype=packed_dtype)
+    packed["v"] = table[:, :3]
+    np.testing.assert_array_equal(cripser.persistence_landscape(packed["v"], **opts), ref)
+
+    u = np.spacing(1.0)
+    ulp_table = np.tile([0.0, 0.0, 2.0], (4097, 1))
+    np.testing.assert_array_equal(
+        cripser.persistence_landscape(ulp_table, n_bins=2, n_layers=1, value_range=(1 + u, 1 + 3 * u)),
+        [[[1.0, 1.0]]],
+    )
+    assert not cripser.persistence_landscape(
+        ulp_table, homology_dims=(1 << 63,), n_bins=2, n_layers=1, value_range=(0.0, 1.0)
+    ).any()
+
+    # Exact arithmetic bin lookup on >=65536 endpoints across >=32 bins (including exact edges and infinities).
+    augmented = np.vstack([
+        big,
+        np.column_stack([np.zeros(len(edges)), edges, edges + 0.1]),
+        np.column_stack([np.zeros(len(centers)), centers - 0.1, centers]),
+        [[0.0, -np.inf, np.inf], [1.0, -1e308, 1e308]],
+    ])
+    for side, grid in (("right", edges), ("left", centers)):
+        np.testing.assert_array_equal(
+            curves._grid_searchsorted(grid, augmented[:, 1], side=side),
+            np.searchsorted(grid, augmented[:, 1], side=side),
+        )
+        np.testing.assert_array_equal(
+            curves._grid_searchsorted(grid, augmented[:, 2], side=side),
+            np.searchsorted(grid, augmented[:, 2], side=side),
+        )
+
+    # Chunked fit_curves across small chunk boundaries and out-of-int64 dimensions.
+    fitted_default = cripser.fit_curves([table])
+    with monkeypatch.context() as mp:
+        mp.setattr(curves, "_TABLE_CHUNK", 127)
+        assert cripser.fit_curves([table]) == fitted_default
+        assert cripser.fit_curves([table], homology_dims=(1, 0)) == cripser.fit_curves(
+            table, homology_dims=(1, 0)
+        )
+    huge_dim = np.array([[1e20, 0.0, 1.0], [0.0, 2.0, 3.0]])
+    assert cripser.fit_curves(huge_dim) == {"homology_dims": (0,), "value_range": (2.0, 3.0)}
+
+    # Tied positive tent heights on a >4096-row tensor route reverse and forward AD identically.
+    torch = pytest.importorskip("torch")
+    tied_np = np.vstack([table[:, :3], [[0.0, -0.5, 0.5], [0.0, -0.5, 0.5], [1.0, -0.4, 0.6]]])
+    ph_fast = torch.tensor(tied_np, dtype=torch.float64, requires_grad=True)
+    loss_fast = (cripser.persistence_landscape(ph_fast, n_bins=16, n_layers=4, value_range=(-2.0, 2.0)) ** 2).sum()
+    loss_fast.backward()
+
+    ph_ref = torch.tensor(tied_np, dtype=torch.float64, requires_grad=True)
+    with monkeypatch.context() as mp:
+        mp.setattr(curves, "_LANDSCAPE_BLOCKS", (256, 4095))
+        loss_ref = (cripser.persistence_landscape(ph_ref, n_bins=16, n_layers=4, value_range=(-2.0, 2.0)) ** 2).sum()
+        loss_ref.backward()
+    np.testing.assert_array_equal(ph_fast.grad.numpy(), ph_ref.grad.numpy())
+
+    # Forward-mode AD on a requires_grad=False dual tensor with ties agrees with reverse-mode AD.
+    base_dual = torch.tensor([[0.0, 0.0, 2.0]], dtype=torch.float64).repeat(4097, 1)
+    base_dual[-1, 2] = 3.0
+    tang = torch.zeros_like(base_dual)
+    tang[-1, 1] = 1.0
+    with torch.autograd.forward_ad.dual_level():
+        dual_ph = torch.autograd.forward_ad.make_dual(base_dual, tang)
+        _, jvp_val = torch.autograd.forward_ad.unpack_dual(
+            cripser.persistence_landscape(dual_ph, n_bins=1, n_layers=1, value_range=(0.0, 1.0))
+        )
+    assert float(jvp_val.item()) == -1.0
