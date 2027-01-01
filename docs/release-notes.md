@@ -2,6 +2,19 @@
 
 [Manual](README.md) · [Installation](installation.md) · [Benchmarks](benchmarks.md)
 
+## Unreleased
+
+**Changed**
+
+- [`top_dim=True`](concepts.md#top-dimensional-shortcut) on 2D input returns the
+  H₁ rows of the ordinary computation in the same order and accepts axes longer
+  than 32760.
+
+**Faster**, with the same output ([benchmarks](benchmarks.md))
+
+- [`top_dim=True`](concepts.md#top-dimensional-shortcut) on 2D input takes less
+  time and memory.
+
 ## v0.1.1
 
 **New**

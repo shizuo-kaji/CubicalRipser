@@ -272,13 +272,13 @@ public:
 	}
 
 	// True when the 1D/2D path (compute_PH_2d in ph_2d.cpp) computes this
-	// grid: 1D or 2D input, by union-find (top_dim of 2D input uses the
-	// duality instead), except 1D input with a periodic axis, which the
-	// general algorithm computes.
+	// grid: 1D or 2D input, except 1D input with a periodic axis, which the
+	// general algorithm computes.  For 2D input, top_dim (ALEXANDER) takes
+	// the H_1-only dual sweep of ph_2d.cpp as well.
 	bool takes2dPath() const {
 		return dim <= 2 && az == 1 && aw == 1 &&
 		       (config->periodic == 0 || dim == 2) &&
-		       config->method == LINKFIND;
+		       (config->method == LINKFIND || dim == 2);
 	}
 
 	// True when no Cube is built for this grid: the 1D/2D path uses its own

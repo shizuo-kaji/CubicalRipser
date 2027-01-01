@@ -26,6 +26,8 @@ def _run(run_cli_process, tmp_path, arr, filtration, options):
     ((520, 510), ["--periodic"]),
     ((1450, 1440), []),
     ((900, 890), ["--maxdim", "0"]),
+    ((1450, 1440), ["--top_dim"]),
+    ((1450, 1440), ["--top_dim", "--periodic"]),
     ((1450, 1440), ["--periodic"]),
     ((64, 63, 66), []),
     ((64, 63, 66), ["--no-critical", "--maxdim", "0"]),

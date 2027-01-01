@@ -63,9 +63,8 @@ Persistence compute(const Input *values, size_t count, const size_t *shape,
     config.critical_cells = (opts.flags & CRIPSER_NO_CRITICAL) == 0;
     if (opts.flags & CRIPSER_TOP_DIM) config.method = ALEXANDER;
     // Give C callers a range status for packed cell coordinates. Long
-    // time series and ordinary planar images use their own wider encoding.
-    const bool packed = ndim >= 3 || (ndim == 1 && config.periodic) ||
-        (ndim == 2 && config.method == ALEXANDER && axes[0] > 1 && axes[1] > 1);
+    // time series and planar images use their own wider encoding.
+    const bool packed = ndim >= 3 || (ndim == 1 && config.periodic);
     if (packed && *std::max_element(axes, axes + ndim) > CUBE_MAX_AXIS)
         throw std::length_error("axis exceeds the maximum packed cell coordinate");
     DenseCubicalGrids grid(config, static_cast<uint8_t>(ndim),

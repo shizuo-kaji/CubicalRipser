@@ -203,6 +203,11 @@ def test_c_api_shape_limits_before_reading_data(c_api):
         ((-1,), None),
         ((side * 2, side * 2), None),  # input bytes overflow size_t
         ((side, side), _options(embedded=True)),  # padded grid only
+        ((46341, 46341), None),  # > 2^31 - 2 vertices
+        ((46341, 46341), _options(top_dim=True)),
+        ((46340, 46340), _options(filtration="T")),
+        ((46340, 46340), _options(embedded=True)),
+        ((46340, 46340), _options(top_dim=True, embedded=True)),
         ((32761, 2, 2), None),
         # 1290^3 fits in int32 but the sum of all four padded strides does not.
         ((2, 1288, 1288, 1288), None),
@@ -215,16 +220,23 @@ def test_c_api_shape_limits_before_reading_data(c_api):
         assert out.error and not out.data
 
     if ct.sizeof(ct.c_size_t) == 8:
-        # One element shorter on each of the last three axes fits the
-        # stencil. Only the deliberately tiny buffer prevents computation.
-        dims = (ct.c_size_t * 4)(2, 1287, 1287, 1287)
-        out = Result()
-        assert c_api.compute(values, 1, dims, 4, None, out) == INVALID_ARGUMENT
-        assert b"count" in out.error
+        # One element shorter fits the vertex / stencil bound; only the
+        # deliberately tiny buffer prevents computation.
+        for shape, opts in [
+            ((46340, 46340), None),
+            ((46340, 46340), _options(top_dim=True)),
+            ((2, 1287, 1287, 1287), None),
+        ]:
+            dims = (ct.c_size_t * len(shape))(*shape)
+            out = Result()
+            assert c_api.compute(values, 1, dims, len(shape), opts, out) == INVALID_ARGUMENT
+            assert b"count" in out.error
 
 
 def test_c_api_long_planar_axis(c_api):
-    _compare(c_api, np.zeros((32761, 2), dtype=c_api.scalar), None)
+    arr = np.zeros((32761, 2), dtype=c_api.scalar)
+    _compare(c_api, arr, None)
+    _compare(c_api, arr, _options(top_dim=True), top_dim=True)
 
 
 def test_c_api_reports_core_errors(c_api):

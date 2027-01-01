@@ -19,7 +19,7 @@ import cripser
 # copy into the grid, in tiles from Fortran order.
 @pytest.mark.parametrize("shapes, options", [
     ([(300000,), (512, 512)], [{}]),
-    ([(512, 512)], [{"periodic": True}]),
+    ([(512, 512)], [{"periodic": True}, {"top_dim": True}, {"top_dim": True, "periodic": True}]),
     ([(52, 51, 54), (3, 210, 215), (19, 20, 18, 21)],
      [{"top_dim": True, **more} for more in ({}, {"embedded": True}, {"threshold": 0.95}, {"periodic": True})]),
     ([(70, 31, 66), (2, 300, 200), (300, 200, 2), (18, 17, 20, 19)],
@@ -44,10 +44,12 @@ def test_output_does_not_depend_on_threads(compute_ph_raw, shapes, options):
 # machine of four cores or more, and with enough values for them.
 def test_2d_sweeps_in_tiles(compute_ph_raw):
     arr = np.random.default_rng(0).integers(100, size=(1450, 1440), dtype=np.int16)
-    for kwargs in ({}, {"maxdim": 0}, {"threshold": 97}, {"embedded": True}, {"periodic": True, "maxdim": 2},
+    for kwargs in ({}, {"maxdim": 0}, {"top_dim": True}, {"top_dim": True, "periodic": True},
+                   {"threshold": 97}, {"embedded": True}, {"periodic": True, "maxdim": 2},
                    {"periodic": (True, False)}, {"periodic": (False, True)}):
         expected = compute_ph_raw(arr, n_threads=1, **kwargs)
-        np.testing.assert_array_equal(compute_ph_raw(arr, n_threads=4, **kwargs), expected, err_msg=str(kwargs))
+        got = compute_ph_raw(arr, n_threads=4, **kwargs)
+        assert got.shape == expected.shape and got.tobytes() == expected.tobytes(), str(kwargs)
 
 
 def test_subnormal_numbers_are_the_same_to_every_worker(compute_ph_raw):

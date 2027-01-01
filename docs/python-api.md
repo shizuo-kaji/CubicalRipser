@@ -65,11 +65,11 @@ cripser.compute_ph(
   The computation and the output use `float64` for every dtype, so integers
   beyond ±2⁵³ are rounded. Keep the input unchanged while the calculation is
   running, including from other threads.
-- For 3D/4D input, 2D input with `top_dim=True` or `representatives=True`, and
+- For 3D/4D input, 2D input with `representatives=True`, and
   1D input with a periodic axis, each axis must be at most **32760**. These
   paths use packed 15-bit coordinates and reject larger axes with `ValueError`.
-- Other 1D/2D computations, including 2D input with periodic axes, use wider
-  coordinate encoding and do not have that axis limit.
+- Other 1D/2D computations, including 2D input with `top_dim=True` or periodic
+  axes, use wider coordinate encoding and do not have that axis limit.
 - In 4D, the sum of the padded grid strides in elements must fit in a signed
   32-bit offset. With `top_dim=True` the check allows room for either the
   original or the dual grid. A fully periodic top-dimension computation
@@ -217,7 +217,7 @@ What runs in parallel:
 | 1D and 2D input (not periodic 1D) | Copy into the grid, scans, sorts and, for large input with much detail, the union-find sweeps | Other union-find sweeps; 2D H₀ and H₁ run on two threads even with `n_threads=1` |
 | 3D and 4D input, [from critical cells](cli.md#computation-from-critical-cells) | Copy into the grid, scans, sorts and the matrix reduction | H₀ and top-dimension union-finds |
 | Reduction of every cell: `critical=False`, periodic 1D input | Copy into the grid, scan and sort of the edges for H₀ | Union-find and matrix reduction |
-| `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut) | Copy into the grid, scans and sorts | Union-find |
+| `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut) (3D and 4D) | Copy into the grid, scans and sorts | Union-find (2D `top_dim=True` takes the 2D path above) |
 | [`euler_curve`](analysis.md#euler-characteristic-curves) | All | Nothing |
 | Cycles of `representatives=True` | One cycle at a time | Spanning trees, their sorts, and in 4D the reduction for H₂ |
 

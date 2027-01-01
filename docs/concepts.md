@@ -106,21 +106,21 @@ constructions and with or without `embedded`; `maxdim` is ignored.
 By Alexander duality, the top-dimensional classes of one construction
 correspond to the H₀ classes of the other construction with the embedding
 flipped, with `(birth, death)` mapped to `(-death, -birth)`. These are computed
-by union-find, which takes less time and memory than reducing every cell. For
-3D/4D input, four or more workers find them
+by union-find, which takes less time and memory than reducing every cell. For 2D input, `top_dim=True` runs only the H₁ dual sweep of the dedicated 2D
+algorithm and returns the H₁ rows of the ordinary computation without building
+the H₀ union-find.
+For 3D/4D input, four or more workers find them
 [from the critical cells](cli.md#computation-from-critical-cells) of the dual,
 in less time and memory than every dimension takes; the output is the same for
-any worker count. For 2D input the default computation of both dimensions,
-which uses the same duality for H₁, can take less time than the shortcut.
-An input with an axis of length 1, or with a value of `-inf` or `-DBL_MAX`
-(`+inf` or `DBL_MAX` with `embedded`), is computed in full and the top
-dimension kept: the dual cannot represent such values. With
-[periodic boundaries](#periodic-boundaries), the same union-find computes the
-top dimension by the duality of the torus.
+any worker count. An input with an axis of length 1, or with a value of `-inf`
+or `-DBL_MAX` (`+inf` or `DBL_MAX` with `embedded`), is computed in full for
+3D/4D input and the top dimension kept: the dual cannot represent such values.
+With [periodic boundaries](#periodic-boundaries), the same union-find computes
+the top dimension by the duality of the torus.
 
-Creator and destroyer locations follow the conventions below, but with tied
-values they can differ from those of the ordinary computation. `top_dim`
-cannot be combined with representative cycles.
+Creator and destroyer locations follow the conventions below; for 3D and 4D
+input with tied values they can differ from those of the ordinary computation.
+`top_dim` cannot be combined with representative cycles.
 
 ## Periodic boundaries
 

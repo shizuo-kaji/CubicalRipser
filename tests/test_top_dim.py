@@ -15,12 +15,16 @@ from helpers import BIG, intervals, periodic_axes
 
 
 def _check(arr, **options):
-    """top_dim against the full computation, whose top dimension is returned."""
+    """top_dim against the top dimension of the full computation, whose top dimension is returned."""
     top = compute_ph(arr, top_dim=True, **options)
     full = compute_ph(arr, maxdim=arr.ndim, **options)
+    expected = full[full[:, 0] == arr.ndim - 1]
     assert np.all(top[:, 0] == arr.ndim - 1)
-    assert intervals(top) == intervals(full, arr.ndim - 1), (arr.tolist(), options)
-    return full[full[:, 0] == arr.ndim - 1]
+    if arr.ndim == 2:
+        assert top.shape == expected.shape and top.tobytes() == expected.tobytes(), (arr.tolist(), options)
+    else:
+        assert intervals(top) == intervals(full, arr.ndim - 1), (arr.tolist(), options)
+    return expected
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
@@ -42,6 +46,13 @@ def test_top_dim_is_the_top_dimension(filtration, shape):
 def test_top_dim_of_1d_input_is_the_ordinary_computation():
     arr = np.random.default_rng(1).random(50)
     np.testing.assert_array_equal(compute_ph(arr, top_dim=True), compute_ph(arr))
+    img = np.random.default_rng(2).random((12, 15))
+    for filtration in ("V", "T"):
+        expected = compute_ph(img, filtration=filtration, periodic=True, maxdim=2)
+        expected = expected[expected[:, 0] == 1]
+        for maxdim in (0, 1, 2, 256):
+            got = compute_ph(img, filtration=filtration, periodic=True, top_dim=True, maxdim=maxdim)
+            assert got.shape == expected.shape and got.tobytes() == expected.tobytes()
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])

@@ -48,12 +48,13 @@ assert len(cripser.computePH(noise((8, 8, 8))))
     ("noise((144, 144, 144))", "cripser.computePH(data, n_threads=1, coeff=3, periodic=True)", 0.2),
     ("noise((80, 80, 80))", "cripser.computePH(data, critical=False)", 0.2),
     ("noise((4000, 4000))", "cripser.computePH(data, n_threads=1)", 0.2),
+    ("noise((4000, 4000))", "cripser.computePH(data, top_dim=True, embedded=True, n_threads=1)", 0.2),
     ("noise((1000, 1000))", "cripser.computePH(data, representatives=True)", 0.2),
     ("noise((1000, 1000))", "cripser.computePH(data, representatives=True)", 1.2),
     ("noise((60, 60, 60)) < 0.5", "cripser.compute_zigzag(data)", 0.2),
     ("np.broadcast_to(noise(1), (4000, 1000, 1000))",
      "cripser.euler_curve(data, value_range=(0, 1))", 0.2),
-], ids=["3D", "3D periodic", "every cell", "2D", "representatives", "lists", "zigzag", "Euler curve"])
+], ids=["3D", "3D periodic", "every cell", "2D", "2D top_dim", "representatives", "lists", "zigzag", "Euler curve"])
 def test_interrupt(data, call, delay):
     out = subprocess.run([sys.executable, "-c", SCRIPT.format(data=data, call=call, delay=delay)],
                          capture_output=True, text=True, timeout=120)

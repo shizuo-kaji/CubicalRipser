@@ -18,7 +18,7 @@ from helpers import BIG
 # (40000, 2, 2) segfaulted, and (34000, 2, 2) silently reported a clamped
 # coordinate (33000 came back as 32767) instead of failing.
 def test_oversized_axis_is_rejected(compute_ph_raw):
-    for shape, options in [((40000, 2, 2), {}), ((34000, 2, 2), {}), ((40000, 3), {"top_dim": True}),
+    for shape, options in [((40000, 2, 2), {}), ((34000, 2, 2), {}),
                            ((40000, 3), {"representatives": True})]:
         with pytest.raises(ValueError, match="exceeds the maximum"):
             compute_ph_raw(np.zeros(shape), **options)
@@ -28,7 +28,14 @@ def test_oversized_axis_is_rejected(compute_ph_raw):
 # wider packing: a long 1D time series is a documented use case.
 def test_long_axes_of_planar_input(compute_ph_raw):
     for shape in ((200000,), (40000, 3)):
-        assert len(compute_ph_raw(np.random.default_rng(0).random(shape), maxdim=1))
+        full = compute_ph_raw(np.random.default_rng(0).random(shape), maxdim=1)
+        assert len(full)
+        if len(shape) == 2:
+            arr = np.random.default_rng(0).random(shape)
+            full_arr = compute_ph_raw(arr, maxdim=1)
+            top = compute_ph_raw(arr, top_dim=True)
+            expected = full_arr[full_arr[:, 0] == 1]
+            assert top.shape == expected.shape and top.tobytes() == expected.tobytes()
 
 
 def test_empty_axis_is_rejected(compute_ph_raw):

@@ -281,30 +281,38 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
   config.maxdim = std::min(config.maxdim, static_cast<int>(dcg.max_homology_dim()));
   StageTimer timer(config);
   bool top_only = false;
+  bool planar_h1_only = false;
   if (config.method == ALEXANDER) {
-    const uint32_t shape[4] = {dcg.ax, dcg.ay, dcg.az, dcg.aw};
-    const uint8_t all_axes = static_cast<uint8_t>((1u << dcg.dim) - 1u);
-    // On the 3- and 4-torus, the classes of the torus come from winding
-    // parities, which are F_2 (winding_rank_jumps).  On the 2-torus their
-    // rank is the same over every field, and with an axis that is not
-    // periodic the outside carries every winding.
-    const bool torus_over_f2 =
-        config.modulus == 2 || dcg.dim < 3 || (config.periodic & all_axes) != all_axes;
-    if (dcg.dim > 1 &&
-        std::all_of(shape, shape + dcg.dim, [](uint32_t n) { return n > 1; }) &&
-        torus_over_f2 &&
-        !enters_at_or_below_minus_dbl_max(dcg, values, config.embedded)) {
-      Persistence result = top_dimension(dcg, values, fortran_order, config, timer);
-      timer.report("Top dimension");
-      return result;
+    if (dcg.dim == 2) {
+      // 2D H_1 is computed directly by the dual square sweep in ph_2d.cpp,
+      // matching the H_1 rows of the ordinary 2D computation byte for byte.
+      config.method = LINKFIND;
+      config.maxdim = 1;
+      planar_h1_only = true;
+    } else {
+      const uint32_t shape[4] = {dcg.ax, dcg.ay, dcg.az, dcg.aw};
+      const uint8_t all_axes = static_cast<uint8_t>((1u << dcg.dim) - 1u);
+      // On the 3- and 4-torus, the classes of the torus come from winding
+      // parities, which are F_2 (winding_rank_jumps).  With an axis that is not
+      // periodic the outside carries every winding.
+      const bool torus_over_f2 =
+          config.modulus == 2 || (config.periodic & all_axes) != all_axes;
+      if (dcg.dim > 2 &&
+          std::all_of(shape, shape + dcg.dim, [](uint32_t n) { return n > 1; }) &&
+          torus_over_f2 &&
+          !enters_at_or_below_minus_dbl_max(dcg, values, config.embedded)) {
+        Persistence result = top_dimension(dcg, values, fortran_order, config, timer);
+        timer.report("Top dimension");
+        return result;
+      }
+      // The duality needs the input to span all d axes, and values above
+      // -DBL_MAX.  For 1D input, with an axis of length 1, with a value at
+      // -DBL_MAX or -inf, and for the 3- and 4-torus over F_p, compute every
+      // dimension and keep the top one.
+      config.method = LINKFIND;
+      config.maxdim = static_cast<uint8_t>(dcg.dim - 1);
+      top_only = true;
     }
-    // The duality needs the input to span all d axes, and values above
-    // -DBL_MAX.  For 1D input, with an axis of length 1, with a value at
-    // -DBL_MAX or -inf, and for the 3- and 4-torus over F_p, compute every
-    // dimension and keep the top one.
-    config.method = LINKFIND;
-    config.maxdim = static_cast<uint8_t>(dcg.dim - 1);
-    top_only = true;
   }
 
   dcg.gridFromArray(values, fortran_order);
@@ -314,8 +322,8 @@ Persistence compute_persistence(DenseCubicalGrids &dcg, const Input *values,
   if (dcg.takes2dPath()) {
     // 1D and 2D: dedicated union-find path for H_0 and H_1 (and H_2 of the
     // 2-torus); 1D input with a periodic axis takes the general path.
-    compute_PH_2d(&dcg, pairs, config);
-    timer.report("Computation");
+    compute_PH_2d(&dcg, pairs, config, planar_h1_only);
+    timer.report(planar_h1_only ? "Top dimension" : "Computation");
   } else if (critical_cells(dcg, pairs, config, timer)) {
     // Done: 3D/4D input, from the cells in no apparent pair.
   } else {

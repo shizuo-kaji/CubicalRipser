@@ -25,9 +25,21 @@ DenseCubicalGrids::DenseCubicalGrids(Config& _config, uint8_t d, uint32_t x, uin
     // padded allocation and every signed CellStencil offset. This must
     // also cover embedded planar inputs, whose axes may exceed CUBE_MAX_AXIS.
     const uint32_t axes[4] = {x, y, z, w};
-    const bool dual = config->method == ALEXANDER && dim > 1 &&
+    const bool dual = config->method == ALEXANDER && dim > 2 &&
         std::all_of(axes, axes + dim, [](uint32_t n) { return n > 1; });
-    if (usesPlanarFastPath() && !config->embedded && !dual) return;
+    if (usesPlanarFastPath()) {
+        const uint64_t px = static_cast<uint64_t>(x) + (hasFrame(0, x, config->embedded) ? 2u : 0u);
+        const uint64_t py = dim == 1 ? 1ULL
+                                     : static_cast<uint64_t>(y) + (hasFrame(1, y, config->embedded) ? 2u : 0u);
+        const uint64_t vx = px + ((tconstruction_ && !periodic(0)) ? 1u : 0u);
+        const uint64_t vy = dim == 1 ? 1ULL
+                                     : py + ((tconstruction_ && !periodic(1)) ? 1u : 0u);
+        if (px > 0 && py > SIZE_MAX / sizeof(double) / px)
+            throw std::length_error("planar grid size overflows size_t");
+        if (vx > 0 && vy > ((UINT32_MAX - 2ULL) / 2ULL) / vx)
+            throw std::length_error("input too large for the 1D/2D computation (at most 2^31 - 2 vertices)");
+        if (!config->embedded && !dual) return;
+    }
 
     // A top-dimension call can take either the original or the dual
     // grid, depending on the values. Allow room for either embedding.
