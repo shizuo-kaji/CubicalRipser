@@ -20,6 +20,8 @@ def _run(run_cli_process, tmp_path, arr, filtration, options):
 # workers too (worker_count in dense_cubical_grids.h and persistence.cpp), and
 # the largest images for the 2D sweeps in tiles (tiled_sweeps_pay in ph_2d.cpp).
 @pytest.mark.parametrize("shape, options", [
+    ((600001,), []),
+    ((600001,), ["--embedded"]),
     ((520, 510), []),
     ((520, 510), ["--maxdim", "0"]),
     ((520, 510), ["--embedded"]),

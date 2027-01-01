@@ -85,7 +85,36 @@ public:
 	uint32_t ax, ay, az, aw;
     uint32_t axy, axyz;
 	std::unique_ptr<NDArray<double>> dense;
-    std::vector<double> planar_fastpath_dense;
+	// Contiguous 1D/2D double buffer allocated without zero-initialization,
+	// since fillValues writes every element across worker blocks.
+	class PlanarBuffer {
+	private:
+		std::unique_ptr<double[]> data_;
+		size_t size_{0};
+
+	public:
+		const double *data() const noexcept { return data_.get(); }
+		double *data() noexcept { return data_.get(); }
+		size_t size() const noexcept { return size_; }
+		bool empty() const noexcept { return size_ == 0; }
+
+		void allocate(size_t n) {
+			data_.reset(n ? new double[n] : nullptr);
+			size_ = n;
+		}
+
+		void clear() noexcept {
+			data_.reset();
+			size_ = 0;
+		}
+
+		void swap(PlanarBuffer &other) noexcept {
+			data_.swap(other.data_);
+			std::swap(size_, other.size_);
+		}
+	};
+
+    PlanarBuffer planar_fastpath_dense;
 
 	// Birth evaluation over `dense` (see cubical_cells.h), set up by
 	// build_birth_stencils() once the padded array exists.
@@ -118,7 +147,7 @@ public:
 	void release_values() noexcept {
 		birth_base_ = nullptr;
 		dense.reset();
-		std::vector<double>().swap(planar_fastpath_dense);
+		planar_fastpath_dense.clear();
 	}
 
     // Overloaded constructor allowing explicit shape initialization
@@ -370,7 +399,7 @@ private:
             const uint32_t Q = Y + 2u * fy;
             const size_t planar_size =
                 static_cast<size_t>(P) * static_cast<size_t>(Q);
-            planar_fastpath_dense.resize(planar_size);
+            planar_fastpath_dense.allocate(planar_size);
 
             std::atomic<bool> any_nan{false};
             const unsigned workers = cubicalripser::worker_count(

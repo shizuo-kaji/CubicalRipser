@@ -12,9 +12,10 @@
 
 **Faster**, with the same output ([benchmarks](benchmarks.md))
 
-- 2D input with [`top_dim=True`](concepts.md#top-dimensional-shortcut), and 1D
-  and 2D input with [`embedded=True`](concepts.md#alexander-duality-and-embedding),
-  take less time and memory.
+- 1D input without periodic axes, 2D input with
+  [`top_dim=True`](concepts.md#top-dimensional-shortcut), and 1D and 2D input
+  with [`embedded=True`](concepts.md#alexander-duality-and-embedding) take less
+  time and memory.
 - Large 2D, 3D and 4D computations release intermediate buffers earlier and
   build the output table in parallel.
 

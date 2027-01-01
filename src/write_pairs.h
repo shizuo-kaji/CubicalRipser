@@ -30,6 +30,10 @@ public:
 	uint32_t birth_x,birth_y,birth_z,birth_w;
 	uint32_t death_x,death_y,death_z,death_w;
 
+	// User-provided empty default constructor so std::vector<WritePairs>::resize(n)
+	// leaves slots uninitialized when parallel workers immediately overwrite every element.
+	WritePairs() noexcept {}
+
 	WritePairs(uint8_t _dim, double _birth, double _death, uint32_t _birth_x,uint32_t _birth_y,uint32_t _birth_z, uint32_t _birth_w, uint32_t _death_x,uint32_t _death_y,uint32_t _death_z, uint32_t _death_w)
 	    : dim(_dim), birth(_birth), death(_death),
 	      birth_x(_birth_x), birth_y(_birth_y), birth_z(_birth_z), birth_w(_birth_w),

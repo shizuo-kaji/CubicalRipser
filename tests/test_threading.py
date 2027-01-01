@@ -56,6 +56,119 @@ def test_2d_sweeps_in_tiles(compute_ph_raw):
         assert got.shape == expected.shape and got.tobytes() == expected.tobytes(), str(kwargs)
 
 
+def _elder_rule_1d_oracle(arr: np.ndarray, filtration: str, threshold: float) -> np.ndarray:
+    """Brute-force 1D H0 elder-rule reference matching V/T and signed-zero sort order."""
+    p = np.asarray(arr, dtype=np.float64)
+    n = p.size
+    tcon = filtration == "T"
+    vh = n + 1 if tcon else n
+    ne = n if tcon else max(n - 1, 0)
+
+    def vbirth(v: int) -> float:
+        if not tcon:
+            return float(p[v])
+        m = threshold
+        if v > 0 and p[v - 1] < m:
+            m = float(p[v - 1])
+        if v < n and p[v] < m:
+            m = float(p[v])
+        return m
+
+    def vpix(v: int, b: float) -> int:
+        if not tcon:
+            return v
+        if v < n and p[v] == b:
+            return v
+        if v > 0 and p[v - 1] == b:
+            return v - 1
+        return 0 if v == 0 else v - 1
+
+    def ebirth(e: int) -> float:
+        if tcon:
+            return float(p[e])
+        # Match C++ std::max(a, b) which returns a when !(a < b), preserving signed zero.
+        return float(p[e + 1]) if p[e] < p[e + 1] else float(p[e])
+
+    def epix(e: int) -> int:
+        if tcon:
+            return e
+        return e if p[e] >= p[e + 1] else e + 1
+
+    edges = [(e, ebirth(e)) for e in range(ne) if ebirth(e) < threshold]
+    small_int = all(
+        dt >= 0.0 and dt <= 65535.0 and float(int(dt)) == dt for _, dt in edges
+    )
+
+    def ekey(dt: float) -> int:
+        u = int(np.float64(dt).view(np.uint64))
+        if small_int and u == (1 << 63):
+            u = 0
+        return (u ^ 0xFFFFFFFFFFFFFFFF) if (u >> 63) else (u | (1 << 63))
+
+    edges.sort(key=lambda it: (ekey(it[1]), it[0]))
+    parent = list(range(vh))
+    vb = [vbirth(v) for v in range(vh)]
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    finite_rows = []
+    for e, dt in edges:
+        ru, rv = find(e), find(e + 1)
+        if ru == rv:
+            continue
+        if vb[ru] < vb[rv] or (vb[ru] == vb[rv] and ru < rv):
+            older, younger = ru, rv
+        else:
+            older, younger = rv, ru
+        parent[younger] = older
+        if vb[younger] != dt:
+            finite_rows.append(
+                [0.0, vb[younger], dt, float(vpix(younger, vb[younger])), 0.0, 0.0,
+                 float(epix(e)), 0.0, 0.0]
+            )
+    ess_death = np.inf if threshold >= np.finfo(np.float64).max / 2.0 else threshold
+    ess_rows = [
+        [0.0, vb[v], ess_death, float(vpix(v, vb[v])), 0.0, 0.0, -1.0, -1.0, -1.0]
+        for v in range(vh)
+        if parent[v] == v and vb[v] < threshold
+    ]
+    rows = finite_rows + ess_rows
+    return np.asarray(rows, dtype=np.float64) if rows else np.empty((0, 9), dtype=np.float64)
+
+
+def test_1d_parallel_chunks_with_ties_signed_zeros_and_oscillation(compute_ph_raw):
+    rng = np.random.default_rng(17)
+    for arr in (
+        np.array([-1.0, +0.0, -0.0, -1.0]),
+        np.array([+0.0, -1.0, +0.0, -0.0, -1.0, 65536.0]),
+        np.array([-0.0, +0.0, -0.0, +0.0, 255.0]),
+        rng.choice([-2.0, -0.0, 0.0, 1.0, 3.0], size=45),
+    ):
+        for filt in ("V", "T"):
+            for thr in (None, 1.0, 0.0):
+                kw = {} if thr is None else {"threshold": thr}
+                ref_thr = np.finfo(np.float64).max if thr is None else thr
+                want = _elder_rule_1d_oracle(arr, filt, ref_thr)
+                got = cripser.compute_ph(arr, filtration=filt, n_threads=1, **kw)
+                assert got.shape == want.shape and got.tobytes() == want.tobytes(), (filt, thr)
+
+    n = 600001
+    ties = rng.choice([-2.0, -0.0, 0.0, 1.0, 3.0, np.inf], size=n)
+    t = np.arange(n, dtype=np.float64)
+    damped = np.where((t.astype(np.int64) & 1) == 0, 1.0 - t / n, -1.0 + t / n)
+    growing = damped[::-1].copy()
+    for arr in (ties, damped, growing):
+        for kwargs in ({}, {"threshold": 1.0}, {"embedded": True}):
+            expected = compute_ph_raw(arr, n_threads=1, **kwargs)
+            for nt in (2, 4, 0):
+                got = compute_ph_raw(arr, n_threads=nt, **kwargs)
+                assert got.shape == expected.shape and got.tobytes() == expected.tobytes(), (nt, kwargs)
+
+
 def test_subnormal_numbers_are_the_same_to_every_worker(compute_ph_raw):
     torch = pytest.importorskip("torch")
     for shape in ((400, 400), (70, 70, 70)):
