@@ -124,8 +124,6 @@ constexpr int kMaxNeighbors = 8;
 // array.  Position 0 holds padding and stands for the cells outside the
 // complex.
 constexpr uint32_t kOutside = 0;
-// Position 1 holds padding too: a link to it leads outside the complex.
-constexpr uint32_t kOutsideLink = 1;
 constexpr uint32_t kNoCell = std::numeric_limits<uint32_t>::max();
 
 // A cofacet or facet of a cell.
@@ -364,6 +362,24 @@ inline unsigned highest_bit(uint64_t x) {
 #endif
 }
 
+// The position of the lowest bit of x, which is not zero.
+inline unsigned lowest_bit(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+  return static_cast<unsigned>(__builtin_ctzll(x));
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+  unsigned long at;
+  _BitScanForward64(&at, x);
+  return static_cast<unsigned>(at);
+#else
+  unsigned at = 0;
+  while ((x & 1u) == 0u) {
+    x >>= 1;
+    ++at;
+  }
+  return at;
+#endif
+}
+
 // Asks for the memory at p ahead of its use.
 inline void prefetch(const void *p) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -427,6 +443,7 @@ public:
     if (r != kNoCell)
       prefetch(&cells[r]);
   }
+  void release() { slots.reset(); }
 
 private:
   size_t home(uint64_t key) const {
@@ -475,6 +492,59 @@ public:
     for (int k = depth - 1; k >= 0; --k)
       at = (at << 6) | highest_bit(level[k][at]);
     return static_cast<uint32_t>(at);
+  }
+
+  // Emits all members in descending order and clears the tree in one pass.
+  template <typename Emit> void drain_descending(Emit &&emit) {
+    uint64_t top_word = level[depth - 1][0];
+    if (top_word == 0)
+      return;
+    level[depth - 1][0] = 0;
+    if (depth == 1) {
+      do {
+        const unsigned b = highest_bit(top_word);
+        top_word ^= uint64_t{1} << b;
+        emit(static_cast<uint32_t>(b));
+      } while (top_word != 0);
+      return;
+    }
+    uint64_t words[6];
+    size_t indices[6];
+    int k = depth - 1;
+    words[k] = top_word;
+    indices[k] = 0;
+    for (;;) {
+      if (k == 1) {
+        uint64_t w1 = words[1];
+        const size_t base1 = indices[1] << 6;
+        do {
+          const unsigned b1 = highest_bit(w1);
+          w1 ^= uint64_t{1} << b1;
+          const size_t idx0 = base1 | b1;
+          uint64_t w0 = level[0][idx0];
+          level[0][idx0] = 0;
+          const uint32_t base0 = static_cast<uint32_t>(idx0 << 6);
+          do {
+            const unsigned b0 = highest_bit(w0);
+            w0 ^= uint64_t{1} << b0;
+            emit(base0 | b0);
+          } while (w0 != 0);
+        } while (w1 != 0);
+        k = 2;
+        while (k < depth && words[k] == 0)
+          ++k;
+        if (k >= depth)
+          break;
+      } else {
+        const unsigned bk = highest_bit(words[k]);
+        words[k] ^= uint64_t{1} << bk;
+        const size_t child = (indices[k] << 6) | bk;
+        --k;
+        words[k] = level[k][child];
+        level[k][child] = 0;
+        indices[k] = child;
+      }
+    }
   }
 
 private:
@@ -580,12 +650,19 @@ public:
     return page == kNoCell ? 0u : pool[(static_cast<size_t>(page) << kShift) | (row & kMask)];
   }
 
-  // Sets every coefficient to 0.
-  void clear() {
+  // Reads and zeroes a live row's coefficient during drain.
+  uint32_t take_and_zero(uint32_t row) {
+    const uint32_t page = pages[row >> kShift];
+    Coef &slot = pool[(static_cast<size_t>(page) << kShift) | (row & kMask)];
+    const uint32_t c = slot;
+    slot = Coef{0};
+    return c;
+  }
+
+  // Recycles pages when every coefficient in them is already 0.
+  void release_zeroed_pages() {
     for (const uint32_t at : taken) {
-      const uint32_t page = pages[at];
-      std::fill_n(pool.begin() + (static_cast<std::ptrdiff_t>(page) << kShift), kPage, Coef{0});
-      spare.push_back(page);
+      spare.push_back(pages[at]);
       pages[at] = kNoCell;
     }
     taken.clear();
@@ -622,6 +699,9 @@ public:
   // The factor by which a column whose pivot, row, has coefficient c cancels
   // row here.
   uint32_t cancel_factor(uint32_t, uint32_t) const { return 1u; }
+  void drain(std::vector<uint32_t> &ranks, std::vector<uint32_t> &) {
+    drain_descending([&ranks](uint32_t r) { ranks.push_back(r); });
+  }
   // After the column is emptied.
   void forget() {}
 };
@@ -643,14 +723,19 @@ public:
     if (was != (x != 0))
       tree.toggle(row);
   }
-  // Takes out a row that is in, whose coefficient is then read no more.
-  void toggle(uint32_t row) { tree.toggle(row); }
   uint32_t max() const { return tree.max(); }
   uint32_t coef(uint32_t row) const { return coefs.get(row); }
   uint32_t cancel_factor(uint32_t row, uint32_t c) const {
     return f.mul(f.neg(coef(row)), f.inv(c));
   }
-  void forget() { coefs.clear(); }
+  void drain(std::vector<uint32_t> &ranks, std::vector<uint32_t> &out_coefs) {
+    tree.drain_descending([this, &ranks, &out_coefs](uint32_t r) {
+      ranks.push_back(r);
+      out_coefs.push_back(coefs.take_and_zero(r));
+    });
+    coefs.release_zeroed_pages();
+  }
+  void forget() { coefs.release_zeroed_pages(); }
 
 private:
   BitTree tree;
@@ -894,33 +979,36 @@ struct CriticalPairs::Impl {
   const double *const base;
   int64_t stride[4];
   size_t padded; // at least the length of the padded array
+  std::array<int64_t, 18> dir_delta{};
+  static_assert(sizeof(std::atomic<uint8_t>) == 1,
+                "compact direction arrays require lock-free 1-byte atomics");
 
-  // Apparent pairs among the cells of dimension 1 to pair_dim, as one byte
-  // per position and dimension: bit m of up[k] marks the k-cell of type m
-  // paired with a cofacet (for the facets of the top cells also one that
-  // merges two components), of down[k] one paired with a facet.
+  // Apparent pairs among the cells of dimension 1 to pair_dim.  For
+  // k == 1 and k == top - 1 (at most 4 types), up[k] packs both masks into
+  // one byte per position (low nibble: paired with a cofacet, or merging in
+  // build_forest; high nibble: paired with a facet).  In 4D, k == 2 has 6
+  // types and uses up[2] and down[2] as separate bytes.
   uint8_t pair_dim = 0;
   Mask up[5], down[5];
+  bool is_packed_mask(uint8_t k) const { return k == 1 || k + 1 == top; }
   // Critical cells of the listed dimensions from 1, in column order.
   bool listed[5] = {false, false, false, false, false};
   std::vector<Cube> critical[5];
 
-  // parent[v] is the other end of the edge the vertex v is in an apparent
-  // pair with, or v itself for a critical vertex (set below the threshold
-  // only).  After scan(), when padded < kRootTag, critical roots are tagged
-  // with (rank | kRootTag).  The critical vertices are listed by increasing
-  // position.
+  // On large full-rank volumes, vertex_dir[v] holds a 1-byte step code into
+  // dir_delta for a vertex paired with an edge (or 0 otherwise) during scan()
+  // and sort; small, thin or H_0-only inputs write parent[v] directly.
+  std::unique_ptr<uint8_t[]> vertex_dir;
   std::unique_ptr<std::atomic<uint32_t>[]> parent;
   std::vector<uint32_t> critical_vertices;
   uint64_t present = 0;    // vertices below the threshold
   uint32_t first_root = 0; // the root joint_pairs.cpp reports for one component
 
-  // top_parent[t] is the other cofacet of the facet the top cell t is in an
-  // apparent pair with (kOutsideLink when it has none), t itself for a
-  // critical top cell, and kOutside at every other position.  In
-  // build_forest(), when padded < kRootTag, critical roots and kOutside are
-  // tagged with (rank | kRootTag).  The critical top cells are listed by
-  // increasing position.
+  // During scan(), top_dir[t] holds a 1-byte step code into dir_delta for a
+  // top cell paired with a facet, or 0 otherwise.  build_forest() expands it
+  // into top_parent[t] after dimension0() has freed parent, and immediately
+  // frees top_dir.
+  std::unique_ptr<std::atomic<uint8_t>[]> top_dir;
   std::unique_ptr<std::atomic<uint32_t>[]> top_parent;
   std::vector<uint32_t> critical_tops;
   // For each critical facet of the top cells, the top cell its column pairs
@@ -949,6 +1037,20 @@ struct CriticalPairs::Impl {
     for (int a = 0; a < 4; ++a)
       stride[a] = grid.stride(a);
     padded = static_cast<size_t>(g.ax + 2) * static_cast<size_t>(stride[0]);
+    const uint32_t length[4] = {g.ax, g.ay, g.az, g.aw};
+    dir_delta.fill(0);
+    for (int a = 0; a < 4; ++a) {
+      dir_delta[2 + 4 * a + 0] = stride[a];
+      dir_delta[2 + 4 * a + 1] = -stride[a];
+      dir_delta[2 + 4 * a + 2] = (static_cast<int64_t>(length[a]) - 1) * stride[a];
+      dir_delta[2 + 4 * a + 3] = -(static_cast<int64_t>(length[a]) - 1) * stride[a];
+    }
+  }
+
+  static uint8_t vertex_step_code(uint8_t axis, int64_t e_delta, uint8_t first, uint8_t last) {
+    const unsigned sub = e_delta == 0 ? (((last >> axis) & 1u) != 0u ? 3u : 0u)
+                                      : (((first >> axis) & 1u) != 0u ? 2u : 1u);
+    return static_cast<uint8_t>(2u + 4u * axis + sub);
   }
 
   static std::vector<CellTables> make_tables(const DenseCubicalGrids &g, uint8_t periodic,
@@ -1018,11 +1120,64 @@ struct CriticalPairs::Impl {
   void assemble(uint8_t dim);
   template <bool T> void dimension(uint8_t dim);
 
+  static constexpr size_t kTwoPassMinCols = size_t{1} << 16;
+
   // The pairs one thread finds, in one of the two forms.
   struct Found {
     std::vector<WritePairs> pairs;
     std::vector<CellPair> cells;
   };
+  void write_pair_at(size_t idx, uint8_t dim, const Cube &s, const Cube *t) const {
+    if (cells_out != nullptr) {
+      (*cells_out)[idx] = {dim, plain(s), t != nullptr ? plain(*t) : Cube()};
+      return;
+    }
+    const auto b = g.ParentVoxel(dim, s);
+    if (t == nullptr) {
+      (*pairs)[idx] = WritePairs(dim, s.birth, g.threshold, b[0], b[1], b[2], b[3], NO_VOXEL,
+                                 NO_VOXEL, NO_VOXEL, NO_VOXEL);
+      return;
+    }
+    const auto d = g.ParentVoxel(static_cast<uint8_t>(dim + 1), *t);
+    (*pairs)[idx] = WritePairs(dim, s.birth, t->birth, b[0], b[1], b[2], b[3], d[0], d[1], d[2],
+                               d[3]);
+  }
+  size_t max_future_pairs(uint8_t dim, size_t owned_next) const {
+    if (dim >= maxdim)
+      return 0;
+    size_t future = 0;
+    const int last_dim = std::min<int>(maxdim, static_cast<int>(top) - 1);
+    for (int k = static_cast<int>(dim) + 1; k <= last_dim; ++k) {
+      const size_t sz = critical[k].size();
+      if (k == static_cast<int>(dim) + 1)
+        future += sz > owned_next ? (sz - owned_next) : size_t{0};
+      else
+        future += sz;
+    }
+    if (maxdim == top)
+      future += forest_built ? closed_tops.size() : critical_tops.size();
+    return future;
+  }
+  size_t reserve_and_extend_output(size_t add_count, bool is_final, size_t max_future) {
+    auto grow = [add_count, is_final, max_future](auto &vec) -> size_t {
+      const size_t base_idx = vec.size();
+      const size_t need = base_idx + add_count;
+      const size_t max_cap =
+          (max_future > vec.max_size() - need) ? vec.max_size() : (need + max_future);
+      if (is_final) {
+        if (vec.capacity() < max_cap)
+          vec.reserve(max_cap);
+      } else if (vec.capacity() < need) {
+        size_t cap = std::max<size_t>(vec.capacity(), 1024);
+        while (cap < need)
+          cap = (cap > vec.max_size() / 2) ? need : (cap * 2);
+        vec.reserve(std::max(need, std::min(cap, max_cap)));
+      }
+      vec.resize(need);
+      return base_idx;
+    };
+    return cells_out != nullptr ? grow(*cells_out) : grow(*pairs);
+  }
   // Adds the pair of the cells s of dimension dim and t of the next one, or
   // the class of s that never dies when t is null.
   void add(Found &out, uint8_t dim, const Cube &s, const Cube *t) const {
@@ -1041,31 +1196,26 @@ struct CriticalPairs::Impl {
                            d[3]);
   }
   void append(std::vector<Found> &found, ptrdiff_t final_extra = -1) {
+    const size_t extra = final_extra > 0 ? static_cast<size_t>(final_extra) : size_t{0};
     if (cells_out != nullptr) {
-      if (final_extra >= 0) {
-        size_t add_count = 0;
-        for (const Found &part : found)
-          add_count += part.cells.size();
-        const size_t target =
-            cells_out->size() + add_count + static_cast<size_t>(final_extra);
-        if (cells_out->capacity() < target)
-          cells_out->reserve(target);
-      }
+      size_t add_count = 0;
+      for (const Found &part : found)
+        add_count += part.cells.size();
+      const size_t target = cells_out->size() + add_count + extra;
+      if (cells_out->capacity() < target)
+        cells_out->reserve(target);
       for (Found &part : found) {
         cells_out->insert(cells_out->end(), part.cells.begin(), part.cells.end());
         std::vector<CellPair>().swap(part.cells);
       }
       return;
     }
-    if (final_extra >= 0) {
-      size_t add_count = 0;
-      for (const Found &part : found)
-        add_count += part.pairs.size();
-      const size_t target =
-          pairs->size() + add_count + static_cast<size_t>(final_extra);
-      if (pairs->capacity() < target)
-        pairs->reserve(target);
-    }
+    size_t add_count = 0;
+    for (const Found &part : found)
+      add_count += part.pairs.size();
+    const size_t target = pairs->size() + add_count + extra;
+    if (pairs->capacity() < target)
+      pairs->reserve(target);
     for (Found &part : found) {
       pairs->insert(pairs->end(), part.pairs.begin(), part.pairs.end());
       std::vector<WritePairs>().swap(part.pairs);
@@ -1073,8 +1223,9 @@ struct CriticalPairs::Impl {
   }
 };
 
-// Marks the apparent pairs, sets the starting parents and lists the critical
-// cells.  False when the input is left to the reduction of every cell.
+// Marks the apparent pairs, records starting vertex/top links (or compact
+// direction codes) and lists the critical cells.  False when the input is left
+// to the reduction of every cell.
 template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
   const CellTables *const tabs = tables.data();
   const Cells<T, Periodic> cells(g, tabs);
@@ -1095,7 +1246,17 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
     listed[k] = k <= pair_dim;
   const bool top_pairs = pair_dim == top - 1;
 
-  parent.reset(new std::atomic<uint32_t>[padded]);
+  uint8_t missing_axis[4] = {};
+  if (top_pairs) {
+    const uint8_t fd = static_cast<uint8_t>(Top - 1);
+    for (uint8_t m = 0; m < tb.types[fd]; ++m) {
+      const uint8_t axes = cubical_cells::axes_of(Top == 4, fd, m);
+      uint8_t a = 0;
+      while (a < Top && ((axes >> a) & 1u) != 0u)
+        ++a;
+      missing_axis[m] = a;
+    }
+  }
 
   struct Deferred {
     uint32_t position;
@@ -1115,6 +1276,13 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
     uint32_t root = 0;
   };
   const size_t anchors = static_cast<size_t>(g.ax) * g.ay * g.az * g.aw;
+  const bool use_vertex_dir =
+      top_pairs && anchors >= (size_t{1} << 20) && padded <= 2 * anchors;
+  if (use_vertex_dir)
+    vertex_dir.reset(new uint8_t[padded]);
+  else
+    parent.reset(new std::atomic<uint32_t>[padded]);
+
   const unsigned workers = std::min<unsigned>(
       cubicalripser::worker_count(config.num_threads, anchors, size_t{1} << 14),
       g.ax);
@@ -1122,10 +1290,11 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
 
   for (uint8_t k = 1; k <= pair_dim; ++k) {
     up[k].allocate(padded);
-    down[k].allocate(padded);
+    if (!is_packed_mask(k))
+      down[k].allocate(padded);
   }
   if (top_pairs)
-    top_parent.reset(new std::atomic<uint32_t>[padded]);
+    top_dir.reset(new std::atomic<uint8_t>[padded]);
   {
     std::array<uint8_t *, 5> up_init{};
     std::array<uint8_t *, 5> down_init{};
@@ -1134,29 +1303,35 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
       up_init[k] = up[k].data();
       down_init[k] = down[k].data();
     }
-    std::atomic<uint32_t> *const tp = top_parent.get();
+    std::atomic<uint8_t> *const td = top_dir.get();
     cubicalripser::parallel_blocks(
         padded, workers,
-        [up_init, down_init, tp, pd, top_pairs](unsigned, size_t begin, size_t end) {
+        [up_init, down_init, td, pd, top_pairs](unsigned, size_t begin, size_t end) {
           const size_t len = end - begin;
           for (uint8_t k = 1; k <= pd; ++k) {
             std::memset(up_init[k] + begin, 0, len);
-            std::memset(down_init[k] + begin, 0, len);
+            if (down_init[k] != nullptr)
+              std::memset(down_init[k] + begin, 0, len);
           }
           if (top_pairs) {
             for (size_t i = begin; i < end; ++i)
-              tp[i].store(kOutside, std::memory_order_relaxed);
+              std::atomic_init(&td[i], uint8_t{0});
           }
         });
   }
 
   lap("allocate");
+  uint8_t *const v_dirs = vertex_dir.get();
   std::atomic<uint32_t> *const parents = parent.get();
-  std::atomic<uint32_t> *const top_parents = top_parent.get();
-  uint8_t *up_k[5], *down_k[5];
-  for (int k = 0; k < 5; ++k) {
+  std::atomic<uint8_t> *const top_dirs = top_dir.get();
+  uint8_t *up_k[5], *down_k[5], *down_target[5];
+  unsigned down_shift[5] = {};
+  for (uint8_t k = 0; k < 5; ++k) {
     up_k[k] = up[k].data();
     down_k[k] = down[k].data();
+    const bool packed = (k >= 1 && k <= pair_dim) && is_packed_mask(k);
+    down_target[k] = packed ? up_k[k] : down_k[k];
+    down_shift[k] = packed ? 4u : 0u;
   }
   const double *const origin = base;
   const int64_t s0 = stride[0], s1 = stride[1], s2 = stride[2], s3 = stride[3];
@@ -1168,15 +1343,15 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
   const bool wraps_x = Periodic && (periodic & 1) != 0;
   cubicalripser::parallel_blocks(
       static_cast<size_t>(g.ax), workers,
-      [&, parents, top_parents, origin, s0, s1, s2, s3](unsigned worker, size_t x_begin,
-                                                        size_t x_end) {
+      [&, v_dirs, parents, top_dirs, use_vertex_dir, origin, s0, s1, s2, s3](
+          unsigned worker, size_t x_begin, size_t x_end) {
         Output &out = outputs[worker];
         auto mark_down = [&](uint8_t k, uint32_t at, uint8_t type, bool foreign) {
-          const uint8_t bit = static_cast<uint8_t>(1u << type);
+          const uint8_t bit = static_cast<uint8_t>(1u << (type + down_shift[k]));
           if (foreign)
             out.deferred.push_back({at, k, bit});
           else
-            down_k[k][at] |= bit;
+            down_target[k][at] |= bit;
         };
         for (uint32_t x = static_cast<uint32_t>(x_begin); x < x_end; ++x) {
           cubicalripser::check_interrupt(config.interrupt);
@@ -1234,27 +1409,42 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
                         pe, e.type, ends, fb)];
                     if (pe + f.delta == p) {
                       paired = true;
-                      // To the other end: the far one, or the anchor.
-                      const int64_t step =
-                          f.delta == 0 ? far_step(tabs, e, last) : int64_t{0};
-                      parents[q].store(static_cast<uint32_t>(q + e.delta + step),
-                                       std::memory_order_relaxed);
+                      if (use_vertex_dir) {
+                        v_dirs[q] = vertex_step_code(e.type, e.delta, first, last);
+                      } else {
+                        const int64_t step =
+                            f.delta == 0 ? far_step(tabs, e, last) : int64_t{0};
+                        parents[q].store(static_cast<uint32_t>(q + e.delta + step),
+                                         std::memory_order_relaxed);
+                      }
                       mark_down(1, static_cast<uint32_t>(q + e.delta), e.type,
                                 first_slab && e.across_x);
                     }
                   }
                   if (!paired) {
-                    parents[q].store(q, std::memory_order_relaxed);
+                    if (use_vertex_dir)
+                      v_dirs[q] = 0;
+                    else
+                      parents[q].store(q, std::memory_order_relaxed);
                     out.critical_vertices.push_back(q);
                   }
-                } else if (!T) {
-                  continue; // the anchor is a vertex of every cell here
+                } else {
+                  if (use_vertex_dir)
+                    v_dirs[q] = 0;
+                  if (!T)
+                    continue; // the anchor is a vertex of every cell here
                 }
                 auto visit_k = [&](auto k_tag) {
                   constexpr int K = decltype(k_tag)::value;
+                  constexpr bool PackedK = (K == 1 || K + 1 == Top);
                   for (uint8_t m = 0; m < tb.types[K]; ++m) {
-                    if ((down_k[K][q] >> m) & 1u)
-                      continue;
+                    if constexpr (PackedK) {
+                      if ((up_k[K][q] >> (m + 4)) & 1u)
+                        continue;
+                    } else {
+                      if ((down_k[K][q] >> m) & 1u)
+                        continue;
+                    }
                     const double b = cells.template birth_fixed<Top, K>(p, m);
                     if (!(b < threshold))
                       continue;
@@ -1265,12 +1455,12 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
                     const Neighbor &cf = tabs[first].coface[K][m][c];
                     const uint32_t at = static_cast<uint32_t>(q + cf.delta);
                     if constexpr (K + 1 == Top) {
-                      const Neighbor &other = tabs[first].coface[K][m][1 - c];
-                      top_parents[at].store(
-                          cells.template birth_fixed<Top, Top>(p + other.delta, 0) < threshold
-                              ? static_cast<uint32_t>(q + other.delta)
-                              : kOutsideLink,
-                          std::memory_order_relaxed);
+                      const uint8_t a = missing_axis[m];
+                      const bool wrapped = ((first >> a) & 1u) != 0u;
+                      const unsigned sub =
+                          cf.delta == 0 ? (wrapped ? 2u : 1u) : (wrapped ? 3u : 0u);
+                      top_dirs[at].store(static_cast<uint8_t>(2u + 4u * a + sub),
+                                         std::memory_order_relaxed);
                     } else {
                       if (K < pair_dim) {
                         mark_down(static_cast<uint8_t>(K + 1), at, cf.type,
@@ -1292,7 +1482,7 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
       config.interrupt);
   for (Output &out : outputs) {
     for (const Deferred &d : out.deferred)
-      down_k[d.dim][d.position] |= d.bit;
+      down_target[d.dim][d.position] |= d.bit;
     std::vector<Deferred>().swap(out.deferred);
   }
   lap("apparent pairs");
@@ -1300,7 +1490,7 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
   // The critical cells: below the threshold and in no pair.
   cubicalripser::parallel_blocks(
       static_cast<size_t>(g.ax), workers,
-      [&, top_parents, origin, s0, s1, s2, s3](unsigned worker, size_t x_begin, size_t x_end) {
+      [&, top_dirs, origin, s0, s1, s2, s3](unsigned worker, size_t x_begin, size_t x_end) {
         Output &out = outputs[worker];
         for (uint32_t x = static_cast<uint32_t>(x_begin); x < x_end; ++x) {
           cubicalripser::check_interrupt(config.interrupt);
@@ -1315,9 +1505,16 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
                 const uint32_t q = static_cast<uint32_t>(p - origin);
                 auto emit_k = [&](auto k_tag) {
                   constexpr int K = decltype(k_tag)::value;
+                  constexpr bool PackedK = (K == 1 || K + 1 == Top);
                   if (!listed[K])
                     return;
-                  const unsigned taken = up_k[K][q] | down_k[K][q];
+                  unsigned taken;
+                  if constexpr (PackedK) {
+                    const unsigned raw = up_k[K][q];
+                    taken = (raw | (raw >> 4)) & ((1u << tb.types[K]) - 1u);
+                  } else {
+                    taken = up_k[K][q] | down_k[K][q];
+                  }
                   if (taken + 1u == (1u << tb.types[K]))
                     return;
                   for (uint8_t m = 0; m < tb.types[K]; ++m) {
@@ -1333,9 +1530,8 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
                 if constexpr (Top == 4) {
                   emit_k(std::integral_constant<int, 3>{});
                 }
-                if (top_pairs && top_parents[q].load(std::memory_order_relaxed) == kOutside &&
+                if (top_pairs && top_dirs[q].load(std::memory_order_relaxed) == 0 &&
                     cells.template birth_fixed<Top, Top>(p, 0) < threshold) {
-                  top_parents[q].store(q, std::memory_order_relaxed);
                   out.tops.push_back(q);
                 }
               }
@@ -1348,25 +1544,8 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
   down[1].release();
 
   lap("critical cells");
-  for (uint8_t k = 1; k < top; ++k) {
-    if (!listed[k])
-      continue;
-    std::vector<std::vector<Cube> *> parts;
-    size_t count = 0;
-    for (Output &out : outputs) {
-      parts.push_back(&out.cells[k]);
-      count += out.cells[k].size();
-    }
-    sort_columns(parts, cubicalripser::worker_count(config.num_threads, count, size_t{1} << 14),
-                 critical[k]);
-  }
-  lap("sort");
-  // The reduction numbers the cells of one dimension in 31 bits.
-  for (uint8_t k = 1; k < top; ++k) {
-    if (critical[k].size() >= kTailFlag)
-      return false;
-  }
-
+  // Drain worker vertex and top-cell lists into exact-capacity vectors first
+  // so their excess growth capacity is freed before sorting the large Cube lists.
   critical_vertices.clear();
   critical_tops.clear();
   size_t total_cv = 0, total_tops = 0;
@@ -1395,6 +1574,37 @@ template <bool T, bool Periodic, int Top> bool CriticalPairs::Impl::scan() {
       least = &out;
   }
   first_root = least != nullptr ? least->root : 0;
+
+  // Sort listed dimensions in increasing count order so smaller worker vectors
+  // release their excess capacity before the largest destination allocates.
+  std::array<uint8_t, 4> sort_order{};
+  size_t sort_dims = 0;
+  size_t dim_counts[5] = {};
+  for (uint8_t k = 1; k < top; ++k) {
+    if (!listed[k])
+      continue;
+    for (const Output &out : outputs)
+      dim_counts[k] += out.cells[k].size();
+    sort_order[sort_dims++] = k;
+  }
+  std::sort(sort_order.begin(), sort_order.begin() + sort_dims,
+            [&dim_counts](uint8_t a, uint8_t b) { return dim_counts[a] < dim_counts[b]; });
+  for (size_t idx = 0; idx < sort_dims; ++idx) {
+    const uint8_t k = sort_order[idx];
+    std::vector<std::vector<Cube> *> parts;
+    parts.reserve(outputs.size());
+    for (Output &out : outputs)
+      parts.push_back(&out.cells[k]);
+    sort_columns(parts,
+                 cubicalripser::worker_count(config.num_threads, dim_counts[k], size_t{1} << 14),
+                 critical[k]);
+  }
+  lap("sort");
+  // The reduction numbers the cells of one dimension in 31 bits.
+  for (uint8_t k = 1; k < top; ++k) {
+    if (critical[k].size() >= kTailFlag)
+      return false;
+  }
   return true;
 }
 
@@ -1507,7 +1717,66 @@ template <bool T> bool CriticalPairs::Impl::dimension0(std::vector<Cube> *windin
   const size_t vertex_count = critical_vertices.size();
   const unsigned vertex_workers =
       cubicalripser::worker_count(config.num_threads, vertex_count, 4096);
-  if (tag_roots) {
+  const bool need_parent = !critical[1].empty() || windings != nullptr;
+  if (vertex_dir) {
+    if (need_parent) {
+      const size_t anchors = static_cast<size_t>(g.ax) * g.ay * g.az * g.aw;
+      const unsigned decode_workers = std::min<unsigned>(
+          cubicalripser::worker_count(config.num_threads, anchors, size_t{1} << 14),
+          g.ax);
+      parent.reset(new std::atomic<uint32_t>[padded]);
+      std::atomic<uint32_t> *const hang = parent.get();
+      const uint8_t *const vd = vertex_dir.get();
+      const int64_t *const deltas = dir_delta.data();
+      const int64_t s0 = stride[0], s1 = stride[1], s2 = stride[2], s3 = stride[3];
+      const uint32_t w_end = (top == 4) ? g.aw : 1u;
+      cubicalripser::parallel_blocks(
+          static_cast<size_t>(g.ax), decode_workers,
+          [&, hang, vd, deltas, s0, s1, s2, s3, w_end](unsigned, size_t x_begin, size_t x_end) {
+            for (uint32_t x = static_cast<uint32_t>(x_begin); x < x_end; ++x) {
+              cubicalripser::check_interrupt(config.interrupt);
+              const size_t qx = static_cast<size_t>(x + 1) * static_cast<size_t>(s0);
+              for (uint32_t y = 0; y < g.ay; ++y) {
+                const size_t qy = qx + static_cast<size_t>(y + 1) * static_cast<size_t>(s1);
+                for (uint32_t z = 0; z < g.az; ++z) {
+                  const size_t qz = qy + static_cast<size_t>(z + 1) * static_cast<size_t>(s2);
+                  if (top == 4) {
+                    for (uint32_t w = 0; w < w_end; ++w) {
+                      const size_t q = qz + static_cast<size_t>(w + 1) * static_cast<size_t>(s3);
+                      const uint8_t code = vd[q];
+                      if (code >= 2) {
+                        hang[q].store(
+                            static_cast<uint32_t>(static_cast<int64_t>(q) + deltas[code]),
+                            std::memory_order_relaxed);
+                      }
+                    }
+                  } else {
+                    const uint8_t code = vd[qz];
+                    if (code >= 2) {
+                      hang[qz].store(
+                          static_cast<uint32_t>(static_cast<int64_t>(qz) + deltas[code]),
+                          std::memory_order_relaxed);
+                    }
+                  }
+                }
+              }
+            }
+          },
+          config.interrupt);
+      vertex_dir.reset();
+      const uint32_t *const cv = critical_vertices.data();
+      cubicalripser::parallel_blocks(
+          vertex_count, vertex_workers, [hang, cv, tag_roots](unsigned, size_t begin, size_t end) {
+            for (size_t v = begin; v < end; ++v) {
+              const uint32_t pos = cv[v];
+              hang[pos].store(tag_roots ? (static_cast<uint32_t>(v) | kRootTag) : pos,
+                              std::memory_order_relaxed);
+            }
+          });
+    } else {
+      vertex_dir.reset();
+    }
+  } else if (tag_roots && need_parent) {
     // Tag critical roots with their compact rank before find_windings (which
     // must not compress paths) and dimension 0 root lookups.
     std::atomic<uint32_t> *const hang = parent.get();
@@ -1557,7 +1826,10 @@ template <bool T> bool CriticalPairs::Impl::dimension0(std::vector<Cube> *windin
           }
         });
   }
-  parent.reset();
+  if (top == 3 && top_dir)
+    top_parent = std::move(parent);
+  else
+    parent.reset();
   std::vector<double> born(vertex_count);
   std::vector<uint32_t> up_(vertex_count);
   cubicalripser::parallel_blocks(
@@ -1657,23 +1929,55 @@ template <bool T> void CriticalPairs::Impl::build_forest() {
   // roots.  They are numbered by their place in critical_tops, the outside
   // after them, and the two a facet joins are found on all threads.
   const uint32_t outside = static_cast<uint32_t>(critical_tops.size());
-  std::vector<uint32_t> end0(count), end1(count), at(count);
+  if (count == 0) {
+    top_dir.reset();
+    top_parent.reset();
+    closed_tops.insert(closed_tops.end(), critical_tops.begin(), critical_tops.end());
+    std::vector<uint32_t>().swap(critical_tops);
+    lap("top cells' union-find");
+    return;
+  }
+  const bool tag_roots = padded < kRootTag;
+  const unsigned decode_workers =
+      cubicalripser::worker_count(config.num_threads, padded, size_t{1} << 16);
+  if (!top_parent)
+    top_parent.reset(new std::atomic<uint32_t>[padded]);
+  {
+    std::atomic<uint32_t> *const hang = top_parent.get();
+    const std::atomic<uint8_t> *const td = top_dir.get();
+    const int64_t *const deltas = dir_delta.data();
+    const uint32_t outside_val = tag_roots ? (outside | kRootTag) : kOutside;
+    cubicalripser::parallel_blocks(
+        padded, decode_workers,
+        [this, hang, td, deltas, outside_val](unsigned, size_t begin, size_t end) {
+          for (size_t i = begin; i < end; ++i) {
+            if ((i & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const uint8_t code = td[i].load(std::memory_order_relaxed);
+            hang[i].store(
+                code >= 2 ? static_cast<uint32_t>(static_cast<int64_t>(i) + deltas[code])
+                          : outside_val,
+                std::memory_order_relaxed);
+          }
+        },
+        config.interrupt);
+  }
+  top_dir.reset();
+
   std::vector<double> born(outside);
   std::vector<uint64_t> index(outside);
   std::vector<uint32_t> up_(static_cast<size_t>(outside) + 1);
+  std::vector<uint32_t> end0(count), end1(count), at(count);
   {
     std::atomic<uint32_t> *const hang = top_parent.get();
     const std::vector<uint32_t> &numbered = critical_tops;
-    const bool tag_roots = padded < kRootTag;
-    if (tag_roots)
-      hang[kOutside].store(outside | kRootTag, std::memory_order_relaxed);
     cubicalripser::parallel_blocks(
         outside, cubicalripser::worker_count(config.num_threads, outside, 4096),
         [&, hang, tag_roots](unsigned, size_t begin, size_t end) {
           for (size_t t = begin; t < end; ++t) {
             const uint32_t pos = critical_tops[t];
-            if (tag_roots)
-              hang[pos].store(static_cast<uint32_t>(t) | kRootTag, std::memory_order_relaxed);
+            hang[pos].store(tag_roots ? (static_cast<uint32_t>(t) | kRootTag) : pos,
+                            std::memory_order_relaxed);
             born[t] = cells.birth(base + pos, top, 0);
             index[t] = index_at(pos);
             up_[t] = static_cast<uint32_t>(t);
@@ -1710,7 +2014,6 @@ template <bool T> void CriticalPairs::Impl::build_forest() {
         });
   }
   top_parent.reset();
-  top_pivot.assign(count, kNoCell);
   lap("ends of the critical facets");
 
   uint8_t *const merging = up[fd].data();
@@ -1721,8 +2024,10 @@ template <bool T> void CriticalPairs::Impl::build_forest() {
     if (i + kAhead < count)
       prefetch(merging + at[i + kAhead]);
     const uint32_t r[2] = {root_of(up_.data(), end0[i]), root_of(up_.data(), end1[i])};
-    if (r[0] == r[1])
+    if (r[0] == r[1]) {
+      end0[i] = kNoCell;
       continue;
+    }
     // The pivot is the root that comes first: the older one and, of two
     // born together, the one of larger index.
     int dying;
@@ -1736,16 +2041,20 @@ template <bool T> void CriticalPairs::Impl::build_forest() {
       dying = b0 != b1 ? (b0 < b1 ? 0 : 1) : (index[r[0]] > index[r[1]] ? 0 : 1);
     }
     up_[r[dying]] = r[1 - dying];
-    top_pivot[i] = critical_tops[r[dying]];
+    end0[i] = critical_tops[r[dying]];
     merging[at[i]] |= static_cast<uint8_t>(1u << plain(cols[i]).m());
   }
+  std::vector<uint32_t>().swap(end1);
+  std::vector<uint32_t>().swap(at);
   for (uint32_t t = 0; t < outside; ++t) {
     if (up_[t] == t)
       closed_tops.push_back(critical_tops[t]);
   }
   std::vector<uint32_t>().swap(critical_tops);
-  if (maxdim < top - 1)
-    std::vector<uint32_t>().swap(top_pivot);
+  if (maxdim >= top - 1)
+    top_pivot.swap(end0);
+  else
+    std::vector<uint32_t>().swap(end0);
   lap("top cells' union-find");
 }
 
@@ -1762,28 +2071,99 @@ template <bool T> void CriticalPairs::Impl::top_dimension() {
   }
   const unsigned workers =
       cubicalripser::worker_count(config.num_threads, cols.size(), 4096);
-  std::vector<Found> found(workers);
-  cubicalripser::parallel_blocks(
-      cols.size(), workers, [&](unsigned worker, size_t begin, size_t end) {
-        Found &out = found[worker];
-        for (size_t i = begin; i < end; ++i) {
-          const Cube &s = cols[i];
-          if (top_pivot[i] != kNoCell) {
-            const double death = cells.birth(base + top_pivot[i], top, 0);
-            if (s.birth != death) {
-              const Cube t(death, index_at(top_pivot[i]));
-              add(out, fd, s, &t);
+  const size_t extra = maxdim == top ? closed_tops.size() : size_t{0};
+  if (cols.size() >= kTwoPassMinCols) {
+    const size_t n_words = (cols.size() + 63) / 64;
+    std::vector<uint64_t> emit_bits(n_words, 0);
+    std::vector<size_t> counts(workers, 0);
+    cubicalripser::parallel_blocks(
+        n_words, workers,
+        [&](unsigned worker, size_t w_begin, size_t w_end) {
+          size_t cnt = 0;
+          for (size_t w_idx = w_begin; w_idx < w_end; ++w_idx) {
+            if ((w_idx & 0xfffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const size_t base_i = w_idx << 6;
+            const size_t lim = std::min<size_t>(64, cols.size() - base_i);
+            uint64_t mask = 0;
+            for (size_t b = 0; b < lim; ++b) {
+              const size_t i = base_i + b;
+              const Cube &s = cols[i];
+              if (top_pivot[i] != kNoCell) {
+                const double death = cells.birth(base + top_pivot[i], top, 0);
+                if (s.birth != death)
+                  mask |= uint64_t{1} << b;
+              } else if (!owner || owner[i].load(std::memory_order_relaxed) == kNoCell) {
+                mask |= uint64_t{1} << b;
+              }
             }
-          } else if (!owner || owner[i].load(std::memory_order_relaxed) == kNoCell) {
-            // A zero column that the dimension below did not clear.
-            add(out, fd, s, nullptr);
+            emit_bits[w_idx] = mask;
+            if (mask != 0) {
+              for (uint64_t tmp = mask; tmp != 0; tmp &= tmp - 1)
+                ++cnt;
+            }
           }
-        }
-      });
-  owner.reset();
-  std::vector<uint32_t>().swap(top_pivot);
-  std::vector<Cube>().swap(critical[fd]);
-  append(found, maxdim == top ? static_cast<ptrdiff_t>(closed_tops.size()) : 0);
+          counts[worker] = cnt;
+        },
+        config.interrupt);
+    std::vector<size_t> offsets(workers + 1, 0);
+    for (unsigned w = 0; w < workers; ++w)
+      offsets[w + 1] = offsets[w] + counts[w];
+    const size_t base_idx = reserve_and_extend_output(offsets[workers], true, extra);
+    if (offsets[workers] != 0) {
+      cubicalripser::parallel_blocks(
+          n_words, workers,
+          [&](unsigned worker, size_t w_begin, size_t w_end) {
+            size_t cursor = base_idx + offsets[worker];
+            for (size_t w_idx = w_begin; w_idx < w_end; ++w_idx) {
+              if ((w_idx & 0xfffu) == 0u)
+                cubicalripser::check_interrupt(config.interrupt);
+              uint64_t mask = emit_bits[w_idx];
+              const size_t base_i = w_idx << 6;
+              while (mask != 0) {
+                const unsigned b = lowest_bit(mask);
+                mask &= mask - 1;
+                const size_t i = base_i + b;
+                const Cube &s = cols[i];
+                if (top_pivot[i] != kNoCell) {
+                  const double death = cells.birth(base + top_pivot[i], top, 0);
+                  const Cube t(death, index_at(top_pivot[i]));
+                  write_pair_at(cursor++, fd, s, &t);
+                } else {
+                  write_pair_at(cursor++, fd, s, nullptr);
+                }
+              }
+            }
+          },
+          config.interrupt);
+    }
+    owner.reset();
+    std::vector<uint32_t>().swap(top_pivot);
+    std::vector<Cube>().swap(critical[fd]);
+  } else {
+    std::vector<Found> found(workers);
+    cubicalripser::parallel_blocks(
+        cols.size(), workers, [&](unsigned worker, size_t begin, size_t end) {
+          Found &out = found[worker];
+          for (size_t i = begin; i < end; ++i) {
+            const Cube &s = cols[i];
+            if (top_pivot[i] != kNoCell) {
+              const double death = cells.birth(base + top_pivot[i], top, 0);
+              if (s.birth != death) {
+                const Cube t(death, index_at(top_pivot[i]));
+                add(out, fd, s, &t);
+              }
+            } else if (!owner || owner[i].load(std::memory_order_relaxed) == kNoCell) {
+              // A zero column that the dimension below did not clear.
+              add(out, fd, s, nullptr);
+            }
+          }
+        });
+    owner.reset();
+    std::vector<uint32_t>().swap(top_pivot);
+    std::vector<Cube>().swap(critical[fd]);
+    append(found, static_cast<ptrdiff_t>(extra));
+  }
   lap("pairs");
 }
 
@@ -1846,14 +2226,17 @@ void CriticalPairs::Impl::reduce(uint8_t dim) {
     throw std::length_error("too many cells to reduce (at most 2^31 - 1 per dimension)");
   }
   const double threshold = g.threshold;
+  const bool packed_rd = is_packed_mask(rd);
+  const unsigned rd_down_shift = packed_rd ? 4u : 0u;
   const uint8_t *const row_up = up[rd].data();
-  const uint8_t *const row_down = down[rd].data();
+  const uint8_t *const row_down = packed_rd ? up[rd].data() : down[rd].data();
   const double *const origin = base;
 
   // The cofacets of a cell that can be pivots, in the order of the coface
   // table.  Sets has_apparent if any emitted coface is marked in row_down.
-  auto coboundary = [&, row_up, row_down, origin](const Cube &cell, CachedColumn &out,
-                                                   bool &has_apparent) {
+  auto coboundary = [&, row_up, row_down, rd_down_shift, origin](const Cube &cell,
+                                                                 CachedColumn &out,
+                                                                 bool &has_apparent) {
     out.clear();
     has_apparent = false;
     const Cube at = plain(cell);
@@ -1872,16 +2255,17 @@ void CriticalPairs::Impl::reduce(uint8_t dim) {
       const double b = cells.birth(pc, rd, c[i].type);
       if (b < threshold) {
         out.emplace_back(b, cell.index + step[i]);
-        if (row_down[off] & bit)
+        if (row_down[off] & static_cast<uint8_t>(bit << rd_down_shift))
           has_apparent = true;
       }
     }
   };
   // True when the row is in an apparent pair with a facet.
-  auto apparent = [&, row_down, origin](const Cube &row) {
+  auto apparent = [&, row_down, rd_down_shift, origin](const Cube &row) {
     const Cube at = plain(row);
     return ((row_down[g.cell_ptr(at.x(), at.y(), at.z(), at.w()) - origin] >>
-             at.m()) & 1u) != 0u;
+             (at.m() + rd_down_shift)) &
+            1u) != 0u;
   };
   // That facet: the column that owns the row.  Precondition: apparent(row) is
   // true, so the maximum facet birth equals row.birth and the first facet
@@ -1930,7 +2314,7 @@ void CriticalPairs::Impl::reduce(uint8_t dim) {
   std::atomic<uint32_t> *const owners = owner.get();
   {
     // The numbers of the rows that can be pivots.
-    const RankMap rank(rows, row_workers, [&, row_up](const Cube &c) {
+    RankMap rank(rows, row_workers, [&, row_up](const Cube &c) {
       return ((row_up[position(c)] >> plain(c).m()) & 1u) == 0u;
     });
     lap("rows");
@@ -2110,6 +2494,16 @@ void CriticalPairs::Impl::reduce(uint8_t dim) {
       },
       config.interrupt);
   lap("expand");
+  {
+    uint64_t total_cut = 0;
+    for (const Reducer &w : reducers)
+      total_cut += w.cut;
+    if (total_cut == 0) {
+      rank.release();
+      up[rd].release();
+      down[rd].release();
+    }
+  }
 
   next.store(0);
   constexpr size_t kReduceChunk = 128;
@@ -2204,12 +2598,7 @@ void CriticalPairs::Impl::reduce(uint8_t dim) {
           ranks.clear();
           if constexpr (Field::has_coefficients)
             coefs.clear();
-          for (uint32_t r; (r = w.work.max()) != kNoCell; w.work.toggle(r)) {
-            ranks.push_back(r);
-            if constexpr (Field::has_coefficients)
-              coefs.push_back(w.work.coef(r));
-          }
-          w.work.forget();
+          w.work.drain(ranks, coefs);
           const Stored *tail = nullptr;
           if (w.lazy_used) {
             if (w.lazy_active) {
@@ -2344,25 +2733,100 @@ void CriticalPairs::Impl::reduce(uint8_t dim) {
   }
   if (dim == maxdim)
     owner.reset();
-  std::vector<Found> found(workers);
-  cubicalripser::parallel_blocks(
-      ctl_size, workers, [&](unsigned worker, size_t begin, size_t end) {
-        Found &out = found[worker];
-        for (size_t i = begin; i < end; ++i) {
-          const Cube &s = ctr[i];
-          if (low[i] == kNoCell) {
-            if (s.birth != threshold)
-              add(out, dim, s, nullptr);
-          } else if (s.birth != rows[low[i]].birth) {
-            add(out, dim, s, &rows[low[i]]);
+  if (ctl_size >= kTwoPassMinCols) {
+    const size_t n_words = (ctl_size + 63) / 64;
+    std::vector<uint64_t> emit_bits(n_words, 0);
+    std::vector<size_t> counts(workers, 0);
+    std::vector<size_t> owned_counts(workers, 0);
+    cubicalripser::parallel_blocks(
+        n_words, workers,
+        [&](unsigned worker, size_t w_begin, size_t w_end) {
+          size_t cnt = 0, owned = 0;
+          for (size_t w_idx = w_begin; w_idx < w_end; ++w_idx) {
+            if ((w_idx & 0xfffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const size_t base_i = w_idx << 6;
+            const size_t lim = std::min<size_t>(64, ctl_size - base_i);
+            uint64_t mask = 0;
+            for (size_t b = 0; b < lim; ++b) {
+              const size_t i = base_i + b;
+              const uint32_t r = low[i];
+              owned += (r != kNoCell);
+              const bool keep =
+                  (r == kNoCell) ? (ctr[i].birth != threshold) : (ctr[i].birth != rows[r].birth);
+              if (keep)
+                mask |= uint64_t{1} << b;
+            }
+            emit_bits[w_idx] = mask;
+            if (mask != 0) {
+              for (uint64_t tmp = mask; tmp != 0; tmp &= tmp - 1)
+                ++cnt;
+            }
           }
-        }
-      });
-  std::vector<uint32_t>().swap(low);
-  std::vector<Cube>().swap(columns);
-  if (dim == maxdim)
-    std::vector<Cube>().swap(critical[rd]);
-  append(found, dim == maxdim ? 0 : -1);
+          counts[worker] = cnt;
+          owned_counts[worker] = owned;
+        },
+        config.interrupt);
+    std::vector<size_t> offsets(workers + 1, 0);
+    size_t owned_next = 0;
+    for (unsigned w = 0; w < workers; ++w) {
+      offsets[w + 1] = offsets[w] + counts[w];
+      owned_next += owned_counts[w];
+    }
+    const bool is_final = (dim == maxdim);
+    const size_t base_idx = reserve_and_extend_output(
+        offsets[workers], is_final, is_final ? size_t{0} : max_future_pairs(dim, owned_next));
+    if (offsets[workers] != 0) {
+      cubicalripser::parallel_blocks(
+          n_words, workers,
+          [&](unsigned worker, size_t w_begin, size_t w_end) {
+            size_t cursor = base_idx + offsets[worker];
+            for (size_t w_idx = w_begin; w_idx < w_end; ++w_idx) {
+              if ((w_idx & 0xfffu) == 0u)
+                cubicalripser::check_interrupt(config.interrupt);
+              uint64_t mask = emit_bits[w_idx];
+              const size_t base_i = w_idx << 6;
+              while (mask != 0) {
+                const unsigned b = lowest_bit(mask);
+                mask &= mask - 1;
+                const size_t i = base_i + b;
+                const Cube &s = ctr[i];
+                const uint32_t r = low[i];
+                if (r == kNoCell) {
+                  write_pair_at(cursor++, dim, s, nullptr);
+                } else {
+                  write_pair_at(cursor++, dim, s, &rows[r]);
+                }
+              }
+            }
+          },
+          config.interrupt);
+    }
+    std::vector<uint32_t>().swap(low);
+    std::vector<Cube>().swap(columns);
+    if (dim == maxdim)
+      std::vector<Cube>().swap(critical[rd]);
+  } else {
+    std::vector<Found> found(workers);
+    cubicalripser::parallel_blocks(
+        ctl_size, workers, [&](unsigned worker, size_t begin, size_t end) {
+          Found &out = found[worker];
+          for (size_t i = begin; i < end; ++i) {
+            const Cube &s = ctr[i];
+            if (low[i] == kNoCell) {
+              if (s.birth != threshold)
+                add(out, dim, s, nullptr);
+            } else if (s.birth != rows[low[i]].birth) {
+              add(out, dim, s, &rows[low[i]]);
+            }
+          }
+        });
+    std::vector<uint32_t>().swap(low);
+    std::vector<Cube>().swap(columns);
+    if (dim == maxdim)
+      std::vector<Cube>().swap(critical[rd]);
+    append(found, dim == maxdim ? 0 : -1);
+  }
   lap("pairs");
 }
 

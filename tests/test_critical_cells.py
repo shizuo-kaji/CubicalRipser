@@ -117,8 +117,11 @@ def test_critical_on_small_input(filtration):
         (np.zeros((3, 3, 2, 2)), {}),
         (np.ones((4, 4, 4)), {"threshold": 1.0}),  # no cell enters
         (np.arange(24.0).reshape(1, 1, 24) % 5, {}),
+        (np.arange(160.0).reshape(1, 1, 2, 80) % 7, {"maxdim": 0}),
+        ((np.indices((13, 15, 15)).sum(axis=0) % 3 == 2).astype(np.float64), {"threshold": 1.0}),
         (np.arange(64.0).reshape(4, 4, 4) % 3, {"embedded": True}),
         (np.zeros((2, 3, 2)), {"periodic": True}),
+        (np.zeros((2, 2, 2, 2)), {"periodic": True}),
     ]:
         _compare(arr, (1, 0), filtration=filtration, **options)
 

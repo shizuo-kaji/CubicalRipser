@@ -39,6 +39,8 @@ public:
   uint32_t neg(uint32_t a) const { return a == 0 ? 0 : p_ - a; }
   // The inverse of a nonzero a, by the extended Euclidean algorithm.
   uint32_t inv(uint32_t a) const {
+    if (a <= 1u || a == p_ - 1u)
+      return a;
     int64_t r0 = p_, r1 = a, s0 = 0, s1 = 1;
     while (r1 != 0) {
       const int64_t q = r0 / r1;
