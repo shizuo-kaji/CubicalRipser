@@ -145,21 +145,25 @@ The computation follows [FastZigzag](https://arxiv.org/abs/2204.11080)
 cell stays present becomes one cell of an up-down filtration, whose barcode is
 read from the ordinary persistence of its coned filtration.
 
-- Besides the input, memory holds about 6 bytes per cell of one frame's
-  cubical grid (2^d cells per voxel for d spatial axes), about 60 bytes per
-  run, and the columns kept during the reduction.
+- Besides the input, memory holds about 4 bytes per facet cell of one frame's
+  cubical grid (`2^d - 1` facet cells per voxel for `d` spatial axes, or 1 per
+  voxel with `maxdim=0`), about 16–24 bytes per run, bounded temporary
+  run-construction workspace (at most 40 MiB for the parallel history builder,
+  or about 3 bits per grid cell for the streaming builder), and the columns
+  kept during the reduction.
 - Time depends mainly on the number of runs and on the structure of the
   sequence. Masks that change little between frames are fast to process;
   frame-to-frame noise multiplies the runs and the work.
-- A lower `maxdim` leaves intervals out but saves little time: every
-  dimension is still reduced, because what the higher ones find shortens the
-  reduction of the lower ones (clearing).
+- `maxdim=0` builds only vertices and edges and computes H₀ directly without
+  matrix reduction. For `maxdim >= 1`, every dimension is reduced because what
+  the higher ones find shortens the reduction of the lower ones (clearing).
 - For two spatial axes, `exhaustive=True` (default) keeps the reduced columns
-  of the dimension-1 computation exhaustively reduced. This shortens columns
-  that are added many times, which is faster on noisy sequences; on smooth
-  sequences it costs some time, so `exhaustive=False` can be faster there. The
-  option has no effect for one or three spatial axes.
-- The GIL is released during the computation, so independent sequences can
-  be processed with threads as described in [Parallelism](python-api.md#parallelism).
+  of the dimension-1 computation exhaustively reduced. The option has no effect
+  for one or three spatial axes or `maxdim=0`, and the result does not depend
+  on it.
+- Run construction uses worker threads (bounded by `CRIPSER_NUM_THREADS`), and
+  the GIL is released during the computation, so independent sequences can also
+  be processed concurrently as described in
+  [Parallelism](python-api.md#parallelism).
 - Inputs have one to three spatial axes. Representative cycles and the
   command-line programs do not support zigzag persistence.

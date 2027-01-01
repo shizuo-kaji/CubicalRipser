@@ -51,7 +51,7 @@ assert len(cripser.computePH(noise((8, 8, 8))))
     ("noise((4000, 4000))", "cripser.computePH(data, top_dim=True, embedded=True, n_threads=1)", 0.2),
     ("noise((1600, 1600))", "cripser.computePH(data, representatives=True, n_threads=1)", 0.2),
     ("noise((1600, 1600))", "cripser.computePH(data, representatives=True)", 1.0),
-    ("noise((60, 60, 60)) < 0.5", "cripser.compute_zigzag(data)", 0.2),
+    ("noise((60, 320, 320)) < 0.5", "cripser.compute_zigzag(data)", 0.2),
     ("np.broadcast_to(noise(1), (4000, 1000, 1000))",
      "cripser.euler_curve(data, value_range=(0, 1))", 0.2),
     ("np.broadcast_to((noise(1024) < 0.5).view(np.uint8), (8000, 2000, 1024))",

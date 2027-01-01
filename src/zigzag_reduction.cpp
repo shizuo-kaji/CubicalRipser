@@ -7,12 +7,19 @@
 #include "zigzag_reduction.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
-#include <unordered_map>
+#include <utility>
 #include <vector>
+
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_ARM64))
+#include <intrin.h>
+#endif
 
 #include "prime_field.h"
 #include "union_find.h"
@@ -20,610 +27,1170 @@
 namespace {
 
 constexpr uint32_t kNone = std::numeric_limits<uint32_t>::max();
+constexpr uint32_t kEmptyTail = std::numeric_limits<uint32_t>::max() - 1U;
 
-// The reduction is written once for every coefficient field.  A field is a
-// class of coefficients, with the names lazy_column.h uses:
-//
-//   Entry                 a cell (its rank) with its coefficient
-//   Sum, Factor           a sum of coefficients, and what a column is
-//                         multiplied by when it is added
-//   has_coefficients      false over F_2, where an entry is its cell alone
-//   cell(e)               the cell of an entry
-//   term(cell, negative)  the entry of a cell with coefficient 1 or -1
-//   accumulate(s, e)      adds an entry to a sum
-//   nonzero(s), entry(cell, s)
-//                         whether a sum is nonzero, and the entry it makes
-//   factor(e, pivot)      what a column with this pivot is multiplied by to
-//                         cancel e, an entry of the same cell
-//   times(e, factor)      an entry times a factor
-//
-// Entries are ordered by cell.  Over F_2 all of these are the identity, a
-// constant or nothing, so the code compiled for F_2 is that of a reduction
-// over F_2 alone.
+inline unsigned highest_bit64(uint64_t x) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+  return 63U - static_cast<unsigned>(__builtin_clzll(x));
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+  unsigned long idx = 0;
+  _BitScanReverse64(&idx, x);
+  return static_cast<unsigned>(idx);
+#else
+  unsigned idx = 0;
+  while (x >>= 1U)
+    ++idx;
+  return idx;
+#endif
+}
 
-// Coefficients in F_2.  An entry of a column is its cell, and a sum of
-// columns keeps the cells that occur in it an odd number of times.
-struct F2 {
-  typedef uint32_t Entry;
-  typedef unsigned Sum; // the number of occurrences
-  struct Factor {};
-  static constexpr bool has_coefficients = false;
+inline unsigned lowest_bit8(uint8_t x) noexcept {
+  unsigned a = 0;
+  while ((x & (1U << a)) == 0U)
+    ++a;
+  return a;
+}
 
-  explicit F2(uint32_t) {}
-  static uint32_t cell(Entry entry) { return entry; }
-  Entry term(uint32_t cell, bool) const { return cell; }
-  Sum accumulate(Sum sum, Entry) const { return sum + 1; }
-  bool nonzero(Sum sum) const { return (sum & 1U) != 0U; }
-  Entry entry(uint32_t cell, Sum) const { return cell; }
-  Factor factor(Entry, Entry) const { return {}; }
-  Entry times(Entry entry, Factor) const { return entry; }
-};
+inline unsigned highest_bit8(uint8_t x) noexcept {
+  return (x & 4U) != 0U ? 2U : ((x & 2U) != 0U ? 1U : 0U);
+}
 
-// Coefficients in F_p for a prime p other than 2.  An entry is its cell in
-// the high half and its coefficient, in [1, p), in the low half.
-class Fp {
+// Hierarchical 64-ary bitset supporting O(1) toggle and O(1) maximum query.
+class ZigzagBitTree {
 public:
-  typedef uint64_t Entry;
-  typedef uint32_t Sum;
-  typedef uint32_t Factor;
-  static constexpr bool has_coefficients = true;
+  void resize(size_t rows) {
+    depth_ = 0;
+    size_t words = std::max<size_t>(1, (rows + 63U) / 64U);
+    for (;;) {
+      level_[depth_++].assign(words, 0ULL);
+      if (words == 1U)
+        break;
+      words = (words + 63U) / 64U;
+    }
+  }
 
-  explicit Fp(uint32_t p) : f(p) {}
-  static uint32_t cell(Entry entry) {
-    return static_cast<uint32_t>(entry >> 32);
+  void toggle(uint32_t r) noexcept {
+    size_t idx = r;
+    for (unsigned d = 0; d < depth_; ++d) {
+      const size_t w = idx >> 6U;
+      const uint64_t mask = uint64_t{1} << (idx & 63U);
+      const uint64_t prev = level_[d][w];
+      const uint64_t next = prev ^ mask;
+      level_[d][w] = next;
+      if (prev != 0ULL && next != 0ULL)
+        return;
+      idx = w;
+    }
   }
-  Entry term(uint32_t cell, bool negative) const {
-    return entry(cell, negative ? f.minus_one() : 1U);
+
+  uint32_t max() const noexcept {
+    if (depth_ == 0 || level_[depth_ - 1][0] == 0ULL)
+      return kNone;
+    size_t w = 0;
+    for (unsigned d = depth_; d-- > 0;)
+      w = (w << 6U) + highest_bit64(level_[d][w]);
+    return static_cast<uint32_t>(w);
   }
-  Sum accumulate(Sum sum, Entry entry) const { return f.add(sum, coef(entry)); }
-  bool nonzero(Sum sum) const { return sum != 0; }
-  Entry entry(uint32_t cell, Sum sum) const {
-    return static_cast<uint64_t>(cell) << 32 | sum;
-  }
-  Factor factor(Entry entry, Entry pivot) const {
-    return f.mul(f.neg(coef(entry)), f.inv(coef(pivot)));
-  }
-  Entry times(Entry entry, Factor factor) const {
-    return this->entry(cell(entry), f.mul(coef(entry), factor));
+
+  void clear_active() noexcept {
+    for (uint32_t r; (r = max()) != kNone;)
+      toggle(r);
   }
 
 private:
-  PrimeField f;
-
-  static uint32_t coef(Entry entry) { return static_cast<uint32_t>(entry); }
+  std::vector<uint64_t> level_[6];
+  unsigned depth_ = 0;
 };
 
-// The faces of a cell come in pairs along each of its axes, the lower one
-// first (for_each_face_run).  With d[a, a+1] = [a+1] - [a], the boundary of
-// I_1 x ... x I_k gives the upper face along its j-th axis (from 0) the
-// coefficient (-1)^j and the lower one -(-1)^j.  True when the i-th face has
-// coefficient -1.
-inline bool face_is_negative(unsigned i) { return (((i >> 1) ^ i) & 1U) == 0U; }
-
-// Working column as a max-heap with lazy cancellation.  Adding a column
-// only pushes its entries, so a long working column (a cycle being pushed
-// down past many cells) is not copied on every addition.
-template <class Field> class WorkingColumn : private Field {
-  typedef typename Field::Entry Entry;
-
+// Lazy 4096-entry coefficient pages for F_p column accumulation.
+class PagedCoefs {
 public:
-  explicit WorkingColumn(const Field &field) : Field(field) {}
+  static constexpr uint32_t kPageShift = 12;
+  static constexpr uint32_t kPageSize = 1U << kPageShift;
+  static constexpr uint32_t kPageMask = kPageSize - 1U;
 
-  void clear() { heap_.clear(); }
-
-  void add(const std::vector<Entry> &column) {
-    for (Entry entry : column) {
-      heap_.push_back(entry);
-      std::push_heap(heap_.begin(), heap_.end());
-    }
+  void resize(size_t rows) {
+    pages_.clear();
+    pages_.resize((rows + kPageSize - 1U) >> kPageShift);
   }
 
-  // Adds a column times a factor.
-  void add(const std::vector<Entry> &column, typename Field::Factor factor) {
-    for (Entry entry : column) {
-      heap_.push_back(this->times(entry, factor));
-      std::push_heap(heap_.begin(), heap_.end());
-    }
+  uint32_t &at(uint32_t r) {
+    auto &page = pages_[r >> kPageShift];
+    if (!page)
+      page = std::make_unique<uint32_t[]>(kPageSize);
+    return page[r & kPageMask];
   }
 
-  // The largest cell with a nonzero coefficient (over F_2, with odd
-  // multiplicity) as one entry, the pivot; its cell is kNone if the column is
-  // zero.  Cancelled entries above it are discarded.
-  Entry pivot() {
-    while (!heap_.empty()) {
-      const Entry first = heap_.front();
-      const uint32_t cell = Field::cell(first);
-      // Every entry between the top of a heap and an entry of the same cell
-      // is of that cell, so the top is alone unless one of the two below it
-      // shares its cell.
-      const size_t size = heap_.size();
-      if ((size < 2 || Field::cell(heap_[1]) != cell) &&
-          (size < 3 || Field::cell(heap_[2]) != cell))
-        return first;
-      typename Field::Sum sum = 0;
-      do {
-        sum = this->accumulate(sum, pop());
-      } while (!heap_.empty() && Field::cell(heap_.front()) == cell);
-      if (this->nonzero(sum)) {
-        const Entry top = this->entry(cell, sum);
-        heap_.push_back(top);
-        std::push_heap(heap_.begin(), heap_.end());
-        return top;
+  uint32_t get(uint32_t r) const noexcept {
+    const auto &page = pages_[r >> kPageShift];
+    return page ? page[r & kPageMask] : 0U;
+  }
+
+  void zero(uint32_t r) noexcept {
+    auto &page = pages_[r >> kPageShift];
+    if (page)
+      page[r & kPageMask] = 0U;
+  }
+
+private:
+  std::vector<std::unique_ptr<uint32_t[]>> pages_;
+};
+
+// Segmented bump arena storing reduced non-empty column tails as 4-word-aligned
+// uint32_t blocks, addressed by 32-bit ((chunk_id << 14) | (offset >> 2))
+// handles up to 64 GiB per dimension, with progressive chunk growth from 4 KiB
+// to 256 KiB so small inputs do not pay a large initial allocation.
+class TailArena {
+public:
+  static constexpr size_t kMinChunkWords = size_t{1} << 10; // 1,024 words = 4 KiB
+  static constexpr size_t kMaxChunkWords = size_t{1} << 16; // 65,536 words = 256 KiB
+  static constexpr uint32_t kMaxChunks = (1U << 18U) - 4U;
+
+  uint32_t allocate(size_t words, uint32_t **out_ptr) {
+    const size_t aligned = (words + 3U) & ~size_t{3};
+    if (aligned > kMaxChunkWords) {
+      if (chunks_.size() >= kMaxChunks)
+        throw std::length_error("zigzag: reduced column arena overflow");
+      const uint32_t cid = static_cast<uint32_t>(chunks_.size());
+      chunks_.push_back(std::unique_ptr<uint32_t[]>(new uint32_t[aligned]));
+      *out_ptr = chunks_.back().get();
+      return cid << 14U;
+    }
+    if (active_chunk_ == kNone || used_ + aligned > cap_) {
+      if (chunks_.size() >= kMaxChunks)
+        throw std::length_error("zigzag: reduced column arena overflow");
+      const size_t next_cap =
+          std::min<size_t>(kMaxChunkWords,
+                           std::max<size_t>(aligned, next_chunk_words_));
+      next_chunk_words_ = std::min<size_t>(kMaxChunkWords, next_cap * 4U);
+      active_chunk_ = static_cast<uint32_t>(chunks_.size());
+      chunks_.push_back(std::unique_ptr<uint32_t[]>(new uint32_t[next_cap]));
+      used_ = 0;
+      cap_ = next_cap;
+    }
+    const uint32_t handle =
+        (active_chunk_ << 14U) | static_cast<uint32_t>(used_ >> 2U);
+    *out_ptr = chunks_[active_chunk_].get() + used_;
+    used_ += aligned;
+    return handle;
+  }
+
+  const uint32_t *ptr(uint32_t handle) const noexcept {
+    return chunks_[handle >> 14U].get() + ((handle & 0x3fffU) << 2U);
+  }
+
+private:
+  std::vector<std::unique_ptr<uint32_t[]>> chunks_;
+  uint32_t active_chunk_ = kNone;
+  size_t used_ = 0;
+  size_t cap_ = 0;
+  size_t next_chunk_words_ = kMinChunkWords;
+};
+
+struct CompactBitset {
+  std::vector<uint64_t> words;
+
+  void assign_zero(size_t n) { words.assign((n + 63U) / 64U, 0ULL); }
+  bool test(uint32_t i) const noexcept {
+    return ((words[i >> 6U] >> (i & 63U)) & 1ULL) != 0ULL;
+  }
+  void set(uint32_t i) noexcept {
+    words[i >> 6U] |= (uint64_t{1} << (i & 63U));
+  }
+};
+
+// Direct mapper from FastZigzag coned pairs to surviving ZigzagIntervals
+// (Dey-Hou, Propositions 19 and 15).
+class IntervalEmitter {
+public:
+  IntervalEmitter(const ZigzagRunTable &table, const ZigzagMasks &masks,
+                  bool tconstruction, int top_dim,
+                  std::vector<ZigzagInterval> &out)
+      : table_(table), masks_(masks), tconstruction_(tconstruction),
+        top_dim_(top_dim),
+        last_position_(2 * static_cast<int64_t>(masks.frames) - 2),
+        out_(out) {}
+
+  void emit(int coned_dim, uint32_t birth_run, bool birth_cone,
+            uint32_t death_run, bool death_cone) {
+    struct Event {
+      uint32_t run;
+      bool addition;
+    };
+    auto position = [&](const Event &e) -> int64_t {
+      return e.addition ? static_cast<int64_t>(table_.run_start(e.run))
+                        : static_cast<int64_t>(table_.run_end(e.run)) + 1;
+    };
+
+    int dim = coned_dim;
+    Event creator{birth_run, true};
+    Event destroyer{death_run, true};
+    if (!birth_cone && !death_cone) {
+      // Ordinary: closed-open.
+    } else if (!birth_cone) {
+      // Extended: closed-closed, or open-open one dimension lower when the
+      // deletion precedes the addition in the input zigzag.
+      destroyer.addition = false;
+      if (position(creator) > position(destroyer)) {
+        std::swap(creator, destroyer);
+        --dim;
       }
+    } else {
+      // Relative: open-closed one dimension lower, roles swapped.
+      creator = {death_run, false};
+      destroyer = {birth_run, false};
+      --dim;
     }
-    return this->entry(kNone, 0);
-  }
+    if (dim < 0)
+      throw std::logic_error("zigzag: negative interval dimension");
+    if (dim > top_dim_)
+      return;
+    const int64_t birth = position(creator);
+    const int64_t death = position(destroyer) - 1;
+    if (birth > death)
+      return;
 
-  // Removes the entry just returned by pivot().
-  void remove_pivot() { pop(); }
-
-  // The reduced column in increasing order; leaves the working column empty.
-  void drain(std::vector<Entry> &out) {
-    out.clear();
-    for (Entry entry = pivot(); Field::cell(entry) != kNone; entry = pivot()) {
-      remove_pivot();
-      out.push_back(entry);
+    ZigzagInterval interval;
+    interval.dim = static_cast<uint8_t>(dim);
+    interval.birth = static_cast<uint32_t>(birth);
+    interval.death = static_cast<uint32_t>(death);
+    anchor_voxel(creator.run, interval.birth_voxel);
+    if (death == last_position_) {
+      std::fill(interval.death_voxel, interval.death_voxel + 3, int32_t{-1});
+    } else {
+      anchor_voxel(destroyer.run, interval.death_voxel);
     }
-    std::reverse(out.begin(), out.end());
+    out_.push_back(interval);
   }
 
 private:
-  std::vector<Entry> heap_;
+  const ZigzagRunTable &table_;
+  const ZigzagMasks &masks_;
+  const bool tconstruction_;
+  const int top_dim_;
+  const int64_t last_position_;
+  std::vector<ZigzagInterval> &out_;
 
-  Entry pop() {
-    std::pop_heap(heap_.begin(), heap_.end());
-    const Entry top = heap_.back();
-    heap_.pop_back();
-    return top;
+  void anchor_voxel(uint32_t run, int32_t voxel[3]) const {
+    const ZigzagCellGrid &grid = table_.grid;
+    const uint64_t anc = table_.run_anchor(run);
+    for (int a = 0; a < 3; ++a) {
+      uint32_t x = a < grid.dim ? grid.coord(anc, a) : 0U;
+      if (tconstruction_ && x >= masks_.shape[a])
+        x = masks_.shape[a] - 1U;
+      voxel[a] = static_cast<int32_t>(x);
+    }
   }
 };
 
-// Spanning forest of the graph L formed by vertex and edge runs, grown in the
-// order their cones enter the coned filtration.  Vertices are numbered as they
-// are added, so a lower number means an older vertex.  Components are tracked
-// by union-find whose roots are their oldest vertices; the trees are kept as
-// parent pointers, so the path between two vertices of one tree is read off
-// in time proportional to its length.
-class ConeForest {
+// Dynamic minimum-weight spanning forest of L (grown in reverse deletion
+// order), combined with elder-rule connected-component tracking.
+//
+// Edge weights:
+// - In graph-only H_0 (`top_dim == 0`), every edge run `r` has weight `1 + r`.
+// - In higher-dimensional cone-triangle reduction (`pair_cone_triangles`),
+//   forward-negative (`negative_edge_`) edges are given weight `0` and positive
+//   edges `r` are given weight `1 + r`.  Any subpath whose bottleneck weight is
+//   `0` consists solely of forward-negative edges and is skipped in one O(log V)
+//   climb without traversing its individual edges.
+class DynamicMsfForest {
 public:
-  explicit ConeForest(size_t runs) : index_(runs, kNone) {}
-
-  void add_vertex(uint32_t run) {
-    const uint32_t v = static_cast<uint32_t>(vertex_run_.size());
-    index_[run] = v;
-    vertex_run_.push_back(run);
-    component_.push_back(v);
-    size_.push_back(1);
-    tree_parent_.push_back(v);
-    tree_edge_.push_back(kNone);
-    seen_.push_back(0);
+  DynamicMsfForest(uint32_t num_vertices, bool need_msf,
+                   cubicalripser::Interrupt *interrupt)
+      : dense0_to_v_(num_vertices, kNone), need_msf_(need_msf),
+        interrupt_(interrupt) {
+    vertex_run_.reserve(num_vertices);
+    elder_parent_.reserve(num_vertices);
+    if (need_msf_) {
+      msf_parent_.reserve(num_vertices);
+      msf_weight_.reserve(num_vertices);
+      msf_end0_.reserve(num_vertices);
+      msf_end1_.reserve(num_vertices);
+    }
   }
 
-  // Adds the edge run e between vertex runs a and b.  Returns the oldest
-  // vertex run of the younger component if e joins two components, and kNone
-  // otherwise.
-  uint32_t join(uint32_t a, uint32_t b, uint32_t e) {
-    const uint32_t u = index_[a];
-    const uint32_t w = index_[b];
-    const uint32_t ru = uf_find(component_, u);
-    const uint32_t rw = uf_find(component_, w);
+  void add_vertex(uint32_t dense0, uint32_t run) {
+    const uint32_t v = static_cast<uint32_t>(vertex_run_.size());
+    dense0_to_v_[dense0] = v;
+    vertex_run_.push_back(run);
+    elder_parent_.push_back(v);
+    if (need_msf_) {
+      msf_parent_.push_back(v);
+      msf_weight_.push_back(kNone);
+      msf_end0_.push_back(kNone);
+      msf_end1_.push_back(kNone);
+    }
+  }
+
+  uint32_t vertex_of_dense0(uint32_t dense0) const noexcept {
+    return dense0_to_v_[dense0];
+  }
+
+  uint32_t elder_join(uint32_t u, uint32_t w) {
+    const uint32_t ru = uf_find(elder_parent_, u);
+    const uint32_t rw = uf_find(elder_parent_, w);
     if (ru == rw)
       return kNone;
-    // Re-rooting the smaller tree keeps the total work O(n log n).
-    if (size_[ru] < size_[rw])
-      attach(u, w, e);
-    else
-      attach(w, u, e);
     const uint32_t older = std::min(ru, rw);
     const uint32_t younger = std::max(ru, rw);
-    size_[older] = size_[ru] + size_[rw];
-    component_[younger] = older;
+    elder_parent_[younger] = older;
     return vertex_run_[younger];
   }
 
-  // The tree path from vertex run b to vertex run a, which share a tree:
-  // calls emit(e, from, to) for each of its edge runs e, with the vertices,
-  // by number, that the path goes through it from and to.
-  template <class Emit> void path(uint32_t a, uint32_t b, Emit &&emit) {
-    const uint32_t u = index_[a];
-    const uint32_t w = index_[b];
-    // Climb from both ends in turn, marking visited vertices; the first
-    // vertex reached by both is the lowest common ancestor.
-    ++epoch_;
-    const uint32_t mark_u = epoch_ << 1;
-    const uint32_t mark_w = mark_u | 1U;
-    uint32_t x = u;
-    uint32_t y = w;
-    seen_[x] = mark_u;
-    seen_[y] = mark_w;
-    uint32_t ancestor = kNone;
-    while (ancestor == kNone) {
-      if (tree_parent_[x] != x) {
-        x = tree_parent_[x];
-        if (seen_[x] == mark_w)
-          ancestor = x;
-        seen_[x] = mark_u;
-      }
-      if (ancestor == kNone && tree_parent_[y] != y) {
-        y = tree_parent_[y];
-        if (seen_[y] == mark_u)
-          ancestor = y;
-        seen_[y] = mark_w;
-      }
+  // Inserts edge with weight `weight` (`0` for contracted forward-negative
+  // edges, `1 + edge_run` otherwise) between (e0, e1).  Returns `kNone` when
+  // linking two trees, or the maximum weight dropped from the cycle.
+  uint32_t msf_insert(uint32_t e0, uint32_t e1, uint32_t weight) {
+    if (weight == 0U && climb(e0, 1U) == climb(e1, 1U))
+      return 0U;
+    uint32_t u = e0;
+    uint32_t v = e1;
+    uint32_t w = weight;
+    uint32_t orig0 = e0;
+    uint32_t orig1 = e1;
+    for (;;) {
+      u = climb(u, w);
+      v = climb(v, w);
+      if (u == v)
+        return w;
+      if (priority(u) > priority(v))
+        std::swap(u, v);
+      const uint32_t pu = msf_parent_[u];
+      const uint32_t tw = msf_weight_[u];
+      const uint32_t p0 = msf_end0_[u];
+      const uint32_t p1 = msf_end1_[u];
+      msf_parent_[u] = v;
+      msf_weight_[u] = w;
+      msf_end0_[u] = orig0;
+      msf_end1_[u] = orig1;
+      if (tw == kNone)
+        return kNone;
+      u = v;
+      v = pu;
+      w = tw;
+      orig0 = p0;
+      orig1 = p1;
     }
-    for (uint32_t v = u; v != ancestor; v = tree_parent_[v])
-      emit(tree_edge_[v], tree_parent_[v], v);
-    for (uint32_t v = w; v != ancestor; v = tree_parent_[v])
-      emit(tree_edge_[v], v, tree_parent_[v]);
   }
 
-  // The vertex run with this number.
-  uint32_t run_of(uint32_t vertex) const { return vertex_run_[vertex]; }
+  // Emits positive (`weight > 0`) edge runs `m = weight - 1` along the MSF path
+  // from `src` to `dst`, skipping weight-0 (forward-negative) subpaths in O(log V).
+  template <class Emit>
+  void path_from_to_positive(uint32_t src, uint32_t dst, Emit &&emit) {
+    if (src == dst)
+      return;
+    stack_.clear();
+    stack_.emplace_back(src, dst);
+    while (!stack_.empty()) {
+      const auto [x, y] = stack_.back();
+      stack_.pop_back();
+      if (x == y)
+        continue;
+      const uint32_t bnode = bottleneck_node(x, y);
+      const uint32_t w = msf_weight_[bnode];
+      if (w == 0U)
+        continue; // entire subpath consists of forward-negative edges
+      const uint32_t edge_run = w - 1U;
+      const uint32_t e0 = msf_end0_[bnode];
+      const uint32_t e1 = msf_end1_[bnode];
+      if (climb(x, w) == climb(e0, w)) {
+        emit(edge_run, false);
+        if (e1 != y)
+          stack_.emplace_back(e1, y);
+        if (x != e0)
+          stack_.emplace_back(x, e0);
+      } else {
+        emit(edge_run, true);
+        if (e0 != y)
+          stack_.emplace_back(e0, y);
+        if (x != e1)
+          stack_.emplace_back(x, e1);
+      }
+    }
+  }
 
 private:
-  std::vector<uint32_t> index_;      // run id -> vertex number
-  std::vector<uint32_t> vertex_run_; // vertex number -> run id
-  std::vector<uint32_t> component_;  // union-find parent
-  std::vector<uint32_t> size_;       // component size, valid at roots
-  std::vector<uint32_t> tree_parent_;
-  std::vector<uint32_t> tree_edge_;  // edge run to tree_parent_
-  std::vector<uint32_t> seen_;       // path search marks
-  uint32_t epoch_{0};
+  std::vector<uint32_t> dense0_to_v_;
+  std::vector<uint32_t> vertex_run_;
+  std::vector<uint32_t> elder_parent_;
+  std::vector<uint32_t> msf_parent_;
+  std::vector<uint32_t> msf_weight_;
+  std::vector<uint32_t> msf_end0_;
+  std::vector<uint32_t> msf_end1_;
+  std::vector<std::pair<uint32_t, uint32_t>> stack_;
+  bool need_msf_ = true;
+  cubicalripser::Interrupt *interrupt_ = nullptr;
+  size_t ops_ = 0;
 
-  // Re-roots the tree of x at x and hangs it below y through edge e.
-  void attach(uint32_t x, uint32_t y, uint32_t e) {
-    uint32_t parent = y;
-    uint32_t edge = e;
-    while (true) {
-      const uint32_t next = tree_parent_[x];
-      const uint32_t next_edge = tree_edge_[x];
-      tree_parent_[x] = parent;
-      tree_edge_[x] = edge;
-      if (next == x)
-        break;
-      parent = x;
-      edge = next_edge;
-      x = next;
+  static uint64_t priority(uint32_t v) noexcept {
+    uint64_t z = static_cast<uint64_t>(v) + 0x9e3779b97f4a7c15ULL;
+    z = (z ^ (z >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27U)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31U);
+  }
+
+  inline void poll() {
+    if ((++ops_ & 0x3fffU) == 0U)
+      cubicalripser::check_interrupt(interrupt_);
+  }
+
+  uint32_t climb(uint32_t u, uint32_t w) {
+    while (msf_weight_[u] < w) {
+      poll();
+      u = msf_parent_[u];
     }
+    return u;
+  }
+
+  uint32_t bottleneck_node(uint32_t x, uint32_t y) {
+    uint32_t best_node = kNone;
+    uint32_t best_w = 0;
+    while (x != y) {
+      poll();
+      if (priority(x) > priority(y))
+        std::swap(x, y);
+      const uint32_t w = msf_weight_[x];
+      if (best_node == kNone || w > best_w) {
+        best_w = w;
+        best_node = x;
+      }
+      x = msf_parent_[x];
+    }
+    return best_node;
   }
 };
 
+inline bool face_is_negative(unsigned i) noexcept {
+  return (((i >> 1U) ^ i) & 1U) == 0U;
+}
+
+struct F2Tag {
+  static constexpr bool has_coefficients = false;
+};
+
+struct FpTag {
+  static constexpr bool has_coefficients = true;
+};
+
+struct RawEntry {
+  uint32_t row;
+  uint32_t coef;
+};
+
+// Exact 1-skeleton H_0 algorithm for top_dim == 0 (all 1D inputs, and maxdim=0
+// in 2D and 3D).
+void compute_graph_only_h0(const ZigzagRunTable &table, uint32_t frames,
+                           cubicalripser::Interrupt *interrupt,
+                           IntervalEmitter &emitter) {
+  const uint32_t r0_count = table.dim_count[0];
+  if (r0_count == 0U)
+    return;
+
+  // 1. Forward H_0 union-find over cone vertex 0 and vertex dense ids 1..R_0.
+  {
+    std::vector<uint32_t> parent(static_cast<size_t>(r0_count) + 1U);
+    std::iota(parent.begin(), parent.end(), 0U);
+    auto join = [&](uint32_t a, uint32_t b, uint32_t death_run,
+                    bool death_cone) {
+      const uint32_t ra = uf_find(parent, a);
+      const uint32_t rb = uf_find(parent, b);
+      if (ra == rb)
+        return;
+      const uint32_t younger = std::max(ra, rb);
+      parent[younger] = std::min(ra, rb);
+      const uint32_t birth_run = table.run_from_add_dense(0, younger - 1U);
+      emitter.emit(0, birth_run, false, death_run, death_cone);
+    };
+
+    size_t step = 0;
+    table.for_each_add_span(
+        1, [&](uint32_t begin1, uint32_t /*dense0*/, uint32_t count1) {
+          for (uint32_t i = 0; i < count1; ++i) {
+            if ((step++ & 0xfffU) == 0U)
+              cubicalripser::check_interrupt(interrupt);
+            const uint32_t r = begin1 + i;
+            uint32_t ends[2];
+            int ei = 0;
+            table.for_each_face_run(r, [&](uint32_t q) { ends[ei++] = q; });
+            join(1U + table.add_dense_id(0, ends[0]),
+                 1U + table.add_dense_id(0, ends[1]), r, false);
+          }
+        });
+
+    table.for_each_del_span_rev(
+        0, [&](uint32_t begin0, uint32_t /*del_dense_end*/, uint32_t count0) {
+          for (uint32_t k = begin0 + count0; k-- > begin0;) {
+            if ((step++ & 0xfffU) == 0U)
+              cubicalripser::check_interrupt(interrupt);
+            const uint32_t r = table.deletion_order[k];
+            join(0U, 1U + table.add_dense_id(0, r), r, true);
+          }
+        });
+  }
+
+  // Single-frame inputs cannot have surviving relative (birth = 1 > 0 = death)
+  // or open-open extended (start > end + 1) H_0 intervals.
+  if (frames <= 1U || table.dim_count[1] == 0U)
+    return;
+
+  // 2. Reverse deletion sweep with DynamicMsfForest.
+  DynamicMsfForest forest(r0_count, /*need_msf=*/true, interrupt);
+  size_t step = 0;
+  table.for_each_del_01_pos_rev(
+      [&](uint32_t begin0, uint32_t count0) {
+        for (uint32_t k = begin0 + count0; k-- > begin0;) {
+          if ((step++ & 0xfffU) == 0U)
+            cubicalripser::check_interrupt(interrupt);
+          const uint32_t r = table.deletion_order[k];
+          forest.add_vertex(table.add_dense_id(0, r), r);
+        }
+      },
+      [&](uint32_t begin1, uint32_t /*dense1_end*/, uint32_t count1) {
+        for (uint32_t k = begin1 + count1; k-- > begin1;) {
+          if ((step++ & 0xfffU) == 0U)
+            cubicalripser::check_interrupt(interrupt);
+          const uint32_t r = table.deletion_order[k];
+          uint32_t ends[2];
+          int ei = 0;
+          table.for_each_face_run(r, [&](uint32_t q) { ends[ei++] = q; });
+          const uint32_t u0 =
+              forest.vertex_of_dense0(table.add_dense_id(0, ends[0]));
+          const uint32_t u1 =
+              forest.vertex_of_dense0(table.add_dense_id(0, ends[1]));
+          const uint32_t younger_run = forest.elder_join(u0, u1);
+          if (younger_run != kNone) {
+            forest.msf_insert(u0, u1, 1U + r);
+            emitter.emit(1, younger_run, true, r, true);
+          } else {
+            const uint32_t dropped = forest.msf_insert(u0, u1, 1U + r) - 1U;
+            if (table.run_start(dropped) > table.run_end(r) + 1U)
+              emitter.emit(1, dropped, false, r, true);
+          }
+        }
+      });
+}
+
 class ConedReducer {
 public:
-  ConedReducer(const ZigzagRunTable &table, bool exhaustive, uint32_t modulus,
-               cubicalripser::Interrupt *interrupt)
-      : table_(table), grid_(table.grid), exhaustive_(exhaustive),
-        modulus_(modulus), interrupt_(interrupt), n_(static_cast<uint32_t>(table.runs.size())),
-        birth_column_(2 * static_cast<size_t>(n_) + 1, kNone) {}
+  ConedReducer(const ZigzagRunTable &table, uint32_t frames, bool exhaustive,
+               uint32_t modulus, cubicalripser::Interrupt *interrupt,
+               IntervalEmitter &emitter)
+      : table_(table), grid_(table.grid), frames_(frames),
+        exhaustive_(exhaustive), modulus_(modulus), interrupt_(interrupt),
+        emitter_(emitter) {}
 
-  std::vector<ConedPair> run(int max_dim) {
-    // H_0 comes first: it identifies the negative (spanning-tree) edges, which
-    // the dimension-2 reduction leaves out.
+  void run(int top_dim) {
     pair_components();
-    // Pairs of dimension p are found by reducing the (p + 1)-cells.  Going
-    // down from the top lets every birth found in one dimension skip its own
-    // column in the next (clearing).  Without it those columns are reduced to
-    // zero, which costs far more than the reduction above that finds them:
-    // the dimensions above max_dim + 1 are reduced too, only for clearing.
-    // (H_0 alone, max_dim = 0, needs no reduction.)
-    const int top = max_dim >= 1 ? grid_.dim + 1 : 1;
-    for (int dim = top; dim >= 2; --dim) {
-      const bool record = dim <= max_dim + 1;
-      if (modulus_ != 2 && depends_on_field(dim))
-        pair_boundaries<Fp>(static_cast<uint8_t>(dim), dim == top, record);
+    for (int dim = grid_.dim + 1; dim >= 2; --dim) {
+      const bool record = (dim <= top_dim + 2);
+      const bool is_top = (dim == grid_.dim + 1);
+      if (modulus_ != 2U && depends_on_field(dim))
+        pair_boundaries<FpTag>(static_cast<uint8_t>(dim), is_top, record);
       else
-        pair_boundaries<F2>(static_cast<uint8_t>(dim), dim == top, record);
+        pair_boundaries<F2Tag>(static_cast<uint8_t>(dim), is_top, record);
     }
-    return std::move(pairs_);
   }
 
 private:
   const ZigzagRunTable &table_;
   const ZigzagCellGrid &grid_;
+  const uint32_t frames_;
   const bool exhaustive_;
-  const uint32_t modulus_; // the prime p of the coefficients F_p
+  const uint32_t modulus_;
   cubicalripser::Interrupt *const interrupt_;
-  const uint32_t n_;
-  // birth_column_[q]: the column whose pivot is cell q, i.e. q is the birth of
-  // a pair; kNone otherwise.
-  std::vector<uint32_t> birth_column_;
-  std::vector<ConedPair> pairs_;
-  // Base edge runs that merge two components in H_0, by run id.
-  std::vector<bool> negative_edge_;
+  IntervalEmitter &emitter_;
 
-  uint32_t base_rank(uint32_t run) const { return run + 1; }
-  uint32_t cone_rank(uint32_t run) const {
-    return 2 * n_ - table_.runs[run].deletion;
-  }
-  uint32_t cone_run(uint32_t rank) const {
-    return table_.deletion_order[2 * n_ - rank];
-  }
-  uint8_t run_dim(uint32_t run) const {
-    return grid_.cell_dim(table_.runs[run].cell);
+  CompactBitset negative_edge_;
+  uint32_t num_negative_edges_ = 0;
+  CompactBitset cleared_base_[4];
+  CompactBitset cleared_cone_[4];
+
+  bool depends_on_field(int dim) const noexcept {
+    return grid_.dim == 3U && dim <= 3;
   }
 
-  // Whether the pairs found by reducing the dim-cells can depend on the
-  // field.  They give the zigzag intervals of dimension dim - 1 and dim - 2
-  // (see compute_zigzag).  Those of dimension 0 are the same over every
-  // field, and so are those of dimension d - 1 for d spatial axes: by
-  // Alexander duality they are the intervals of the reduced H_0 of the
-  // complements (their components apart from the unbounded one).  That leaves
-  // dimension 1 for three spatial axes; everything else is reduced over F_2
-  // for every p.
-  bool depends_on_field(int dim) const { return grid_.dim == 3 && dim <= 3; }
-
-  // Boundary as increasing ranks: d(w·r) = r - w·(dr), with d(w·v) = v - w.
-  template <class Field>
-  void boundary(uint32_t rank, std::vector<typename Field::Entry> &out,
-                const Field &field) const {
-    out.clear();
-    unsigned i = 0; // counts the faces
-    if (rank > n_) {
-      const uint32_t run = cone_run(rank);
-      out.push_back(field.term(base_rank(run), false));
-      if (run_dim(run) == 0)
-        out.push_back(field.term(0, true));
-      else
-        table_.for_each_face_run(run, [&](uint32_t q) {
-          out.push_back(field.term(cone_rank(q), !face_is_negative(i++)));
-        });
-    } else {
-      table_.for_each_face_run(rank - 1, [&](uint32_t q) {
-        out.push_back(field.term(base_rank(q), face_is_negative(i++)));
-      });
-    }
-    std::sort(out.begin(), out.end());
-  }
-
-  // Reduction state of one dimension, over one field.
-  template <class Field> struct Reduction {
-    explicit Reduction(uint32_t modulus) : field(modulus), working(field) {}
-
-    Field field;
-    uint8_t dim;
-    bool top;
-    // The pairs are returned; otherwise they only clear the next dimension.
-    bool record;
-    // Columns hold only positive edges (dimension 2; see pair_boundaries).
-    bool positive_edges_only;
-    // Cached columns are reduced exhaustively (see pair_boundaries).
-    bool exhaustive;
-    // Reduced columns that differ from the boundary of their cell.
-    std::unordered_map<uint32_t, std::vector<typename Field::Entry>> reduced;
-    std::vector<typename Field::Entry> column;
-    WorkingColumn<Field> working;
-  };
-
-  template <class Field>
-  void drop_negative_edges(std::vector<typename Field::Entry> &column) const {
-    column.erase(std::remove_if(column.begin(), column.end(),
-                                [this](typename Field::Entry entry) {
-                                  const uint32_t rank = Field::cell(entry);
-                                  return rank <= n_ &&
-                                         negative_edge_[rank - 1];
-                                }),
-                 column.end());
-  }
-
-  // Adds the reduced column of `owner`, whose pivot is the cell of `entry`,
-  // to the working column, times the factor that cancels `entry` there.
-  template <class Field>
-  void add_column_of(uint32_t owner, typename Field::Entry entry,
-                     Reduction<Field> &red) {
-    const auto cached = red.reduced.find(owner);
-    if (cached != red.reduced.end()) {
-      red.working.add(cached->second,
-                      red.field.factor(entry, cached->second.back()));
-      return;
-    }
-    boundary(owner, red.column, red.field);
-    if (red.positive_edges_only)
-      drop_negative_edges<Field>(red.column);
-    red.working.add(red.column, red.field.factor(entry, red.column.back()));
-  }
-
-  // Reduces the column of `cell` already loaded into red.working and records
-  // its pair.  `cache` keeps the reduced column even if no column was added.
-  template <class Field>
-  void reduce(uint32_t cell, bool cache, Reduction<Field> &red) {
-    for (auto entry = red.working.pivot(); Field::cell(entry) != kNone;
-         entry = red.working.pivot()) {
-      const uint32_t pivot = Field::cell(entry);
-      const uint32_t other = birth_column_[pivot];
-      if (other == kNone) {
-        birth_column_[pivot] = cell;
-        if (red.record)
-          pairs_.push_back({static_cast<uint8_t>(red.dim - 1), pivot, cell});
-        if (cache)
-          store_reduced(cell, red);
-        return;
-      }
-      add_column_of(other, entry, red);
-      cache = true;
-    }
-    // A zero column creates a dim-cycle.  Below the top dimension such a cell
-    // has already been cleared, because the coned complex is contractible.
-    if (!red.top)
-      throw std::logic_error("zigzag: unexpected essential class");
-  }
-
-  // Moves the working column, whose pivot has just been paired, into the
-  // cache.  With exhaustive reduction, every entry below the pivot that is the
-  // pivot of another column is eliminated first, so cached columns stay short.
-  template <class Field>
-  void store_reduced(uint32_t cell, Reduction<Field> &red) {
-    std::vector<typename Field::Entry> &stored = red.reduced[cell];
-    if (!red.exhaustive) {
-      red.working.drain(stored);
-      return;
-    }
-    stored.assign(1, red.working.pivot());
-    red.working.remove_pivot();
-    for (auto entry = red.working.pivot(); Field::cell(entry) != kNone;
-         entry = red.working.pivot()) {
-      const uint32_t other = birth_column_[Field::cell(entry)];
-      if (other == kNone) {
-        red.working.remove_pivot();
-        stored.push_back(entry);
-      } else {
-        add_column_of(other, entry, red); // cancels entry
-      }
-    }
-    std::reverse(stored.begin(), stored.end());
-  }
-
-  template <class Field>
-  void reduce_boundary(uint32_t cell, Reduction<Field> &red) {
-    boundary(cell, red.column, red.field);
-    if (red.positive_edges_only)
-      drop_negative_edges<Field>(red.column);
-    red.working.clear();
-    red.working.add(red.column);
-    reduce(cell, false, red);
-  }
-
-  // Pairs of dimension dim - 1 by reducing the boundaries of the dim-cells in
-  // increasing rank.  Cells already found as births are positive and skipped.
-  //
-  // In dimension 2 every column is a 1-cycle of base edges (see
-  // pair_cone_triangles), whose newest edge -- its pivot -- is positive.
-  // Restricting the columns to positive edges is linear and keeps all
-  // pivots, so the negative edges are dropped.  For two-dimensional frames,
-  // where cached columns of noisy sequences are added again and again, they
-  // are also reduced exhaustively unless disabled.  In measurements this cut
-  // the time on noisy 2D sequences by up to a third and cost about 15% on
-  // smooth ones; it slowed down three-dimensional frames, and enabling it only
-  // once reuse becomes frequent was slower than either fixed choice.
-  template <class Field>
-  void pair_boundaries(uint8_t dim, bool top, bool record) {
-    Reduction<Field> red(modulus_);
-    red.dim = dim;
-    red.top = top;
-    red.record = record;
-    red.positive_edges_only = dim == 2;
-    red.exhaustive = exhaustive_ && dim == 2 && grid_.dim == 2;
-    for (uint32_t run = 0; run < n_; ++run) {
-      if (run % 256 == 0)
-        cubicalripser::check_interrupt(interrupt_);
-      const uint32_t cell = base_rank(run);
-      if (run_dim(run) == dim && birth_column_[cell] == kNone)
-        reduce_boundary(cell, red);
-    }
-    if (dim == 2) {
-      pair_cone_triangles(red);
-      return;
-    }
-    for (uint32_t k = n_; k-- > 0;) { // cones, rank 2n - k
-      if (k % 256 == 0)
-        cubicalripser::check_interrupt(interrupt_);
-      const uint32_t cell = 2 * n_ - k;
-      if (run_dim(table_.deletion_order[k]) + 1 == dim &&
-          birth_column_[cell] == kNone)
-        reduce_boundary(cell, red);
-    }
-  }
-
-  // The cone triangles w·e (dimension 2) without column reduction of their
-  // cone parts.  Cone cells enter in reverse deletion order and form the
-  // coned subcomplex w·L; its cone edges and triangles behave like the
-  // vertices and edges of the graph L.  A triangle joining two components of
-  // L therefore kills the cone edge of the younger component's oldest vertex
-  // (elder rule).  For a triangle w·e inside one component, adding the
-  // triangles along the path between the ends of e in a spanning forest of L
-  // cancels the cone part, leaving the cycle e + path in K, which is reduced
-  // against the base columns as usual.  With signs, the path runs from the
-  // upper end of e to its lower end, and an edge it goes through from its
-  // upper end to its lower end has coefficient -1.
-  template <class Field> void pair_cone_triangles(Reduction<Field> &red) {
-    ConeForest forest(n_);
-    for (uint32_t k = n_; k-- > 0;) { // increasing rank 2n - k
-      if (k % 256 == 0)
-        cubicalripser::check_interrupt(interrupt_);
-      const uint32_t run = table_.deletion_order[k];
-      const uint32_t cell = 2 * n_ - k;
-      if (run_dim(run) == 0) {
-        forest.add_vertex(run);
-        continue;
-      }
-      if (run_dim(run) != 1)
-        continue;
-      uint32_t ends[2];
-      int i = 0;
-      table_.for_each_face_run(run, [&](uint32_t q) { ends[i++] = q; });
-      const uint32_t younger = forest.join(ends[0], ends[1], run);
-      const bool cleared = birth_column_[cell] != kNone;
-      if (younger != kNone) {
-        if (cleared) // a positive triangle lies inside one component
-          throw std::logic_error("zigzag: positive cone triangle joins L");
-        birth_column_[cone_rank(younger)] = cell;
-        pairs_.push_back({1, cone_rank(younger), cell});
-        continue;
-      }
-      if (cleared)
-        continue;
-      red.column.clear();
-      forest.path(ends[0], ends[1],
-                  [&](uint32_t edge, uint32_t from, uint32_t to) {
-                    bool negative = false;
-                    // The lower end of an edge is its vertex with the lower
-                    // cell id.
-                    if constexpr (Field::has_coefficients)
-                      negative = table_.runs[forest.run_of(from)].cell >
-                                 table_.runs[forest.run_of(to)].cell;
-                    red.column.push_back(
-                        red.field.term(base_rank(edge), negative));
-                  });
-      red.column.push_back(red.field.term(base_rank(run), false));
-      drop_negative_edges<Field>(red.column);
-      red.working.clear();
-      red.working.add(red.column);
-      // The column is not the boundary of its cell, so it is always kept.
-      reduce(cell, true, red);
-    }
-  }
-
-  // H_0 by union-find over the cone vertex (rank 0), the vertex runs, the edge
-  // runs and the cone edges w·v, in increasing rank.
   void pair_components() {
-    negative_edge_.assign(n_, false);
-    std::vector<uint32_t> parent(static_cast<size_t>(n_) + 1);
+    const uint32_t r0_count = table_.dim_count[0];
+    const uint32_t r1_count = table_.dim_count[1];
+    negative_edge_.assign_zero(r1_count);
+    num_negative_edges_ = 0;
+    for (int d = 0; d < 4; ++d) {
+      cleared_base_[d].assign_zero(table_.dim_count[d]);
+      cleared_cone_[d].assign_zero(table_.dim_count[d]);
+    }
+    if (r0_count == 0U)
+      return;
+
+    std::vector<uint32_t> parent(static_cast<size_t>(r0_count) + 1U);
     std::iota(parent.begin(), parent.end(), 0U);
-    auto join = [&](uint32_t a, uint32_t b, uint32_t edge) {
+    auto join = [&](uint32_t a, uint32_t b, uint32_t death_run,
+                    bool death_cone) -> bool {
       const uint32_t ra = uf_find(parent, a);
       const uint32_t rb = uf_find(parent, b);
       if (ra == rb)
-        return false; // the edge creates a 1-cycle
-      // Roots are the oldest (lowest-rank) vertices of their components, so
-      // the younger root dies.
+        return false;
       const uint32_t younger = std::max(ra, rb);
       parent[younger] = std::min(ra, rb);
-      pairs_.push_back({0, younger, edge});
+      const uint32_t birth_run = table_.run_from_add_dense(0, younger - 1U);
+      emitter_.emit(0, birth_run, false, death_run, death_cone);
       return true;
     };
 
-    for (uint32_t r = 0; r < n_; ++r) {
-      if (run_dim(r) != 1)
-        continue;
-      uint32_t ends[2];
-      int i = 0;
-      table_.for_each_face_run(r, [&](uint32_t q) { ends[i++] = q; });
-      if (join(base_rank(ends[0]), base_rank(ends[1]), base_rank(r)))
-        negative_edge_[r] = true;
+    size_t step = 0;
+    table_.for_each_add_span(
+        1, [&](uint32_t begin1, uint32_t dense1_base, uint32_t count1) {
+          for (uint32_t i = 0; i < count1; ++i) {
+            if ((step++ & 0xfffU) == 0U)
+              cubicalripser::check_interrupt(interrupt_);
+            const uint32_t r = begin1 + i;
+            uint32_t ends[2];
+            int ei = 0;
+            table_.for_each_face_run(r, [&](uint32_t q) { ends[ei++] = q; });
+            if (join(1U + table_.add_dense_id(0, ends[0]),
+                     1U + table_.add_dense_id(0, ends[1]), r, false)) {
+              negative_edge_.set(dense1_base + i);
+              ++num_negative_edges_;
+            }
+          }
+        });
+
+    table_.for_each_del_span_rev(
+        0, [&](uint32_t begin0, uint32_t /*del_dense_end*/, uint32_t count0) {
+          for (uint32_t k = begin0 + count0; k-- > begin0;) {
+            if ((step++ & 0xfffU) == 0U)
+              cubicalripser::check_interrupt(interrupt_);
+            const uint32_t r = table_.deletion_order[k];
+            join(0U, 1U + table_.add_dense_id(0, r), r, true);
+          }
+        });
+  }
+
+  template <class FieldTag> struct DimState {
+    explicit DimState(uint32_t mod) : field(mod) {}
+
+    PrimeField field;
+    uint8_t dim = 0;
+    bool top = false;
+    bool record = false;
+    bool positive_edges_only = false;
+    bool exhaustive = false;
+
+    uint32_t base_rows = 0;
+    uint32_t cone_rows = 0;
+    uint32_t base_cols = 0;
+    uint32_t cone_cols = 0;
+    uint32_t claimed_base_rows = 0;
+
+    std::vector<uint32_t> owner;
+    std::vector<uint32_t> reduced_col;
+    TailArena arena;
+    ZigzagBitTree tree;
+    PagedCoefs coefs;
+    std::vector<uint32_t> tail_rows;
+    std::vector<uint32_t> tail_coefs;
+  };
+
+  template <class FieldTag>
+  inline void toggle_or_add(DimState<FieldTag> &st, uint32_t row,
+                            uint32_t delta) {
+    if constexpr (!FieldTag::has_coefficients) {
+      (void)delta;
+      st.tree.toggle(row);
+    } else {
+      uint32_t &c = st.coefs.at(row);
+      if (c == 0U) {
+        c = delta;
+        st.tree.toggle(row);
+      } else {
+        c = st.field.add(c, delta);
+        if (c == 0U)
+          st.tree.toggle(row);
+      }
     }
-    // Cone edges enter in reverse deletion order.
-    for (uint32_t k = n_; k-- > 0;) {
-      const uint32_t r = table_.deletion_order[k];
-      if (run_dim(r) == 0)
-        join(0, base_rank(r), cone_rank(r));
+  }
+
+  template <class FieldTag>
+  unsigned raw_boundary(const DimState<FieldTag> &st, uint32_t col_id,
+                        RawEntry out[8]) const {
+    unsigned len = 0;
+    if (col_id < st.base_cols) {
+      const uint32_t r = table_.run_from_add_dense(st.dim, col_id);
+      unsigned fi = 0;
+      table_.for_each_face_run(r, [&](uint32_t q) {
+        const bool neg = face_is_negative(fi++);
+        const uint32_t row = table_.add_dense_id(st.dim - 1U, q);
+        if (st.positive_edges_only && negative_edge_.test(row))
+          return;
+        const uint32_t coef =
+            FieldTag::has_coefficients ? (neg ? st.field.minus_one() : 1U) : 1U;
+        out[len++] = {row, coef};
+      });
+      return len;
     }
+
+    const uint32_t del_dense =
+        st.cone_cols - 1U - (col_id - st.base_cols);
+    const uint32_t del_k =
+        table_.del_index_from_del_dense(st.dim - 1U, del_dense);
+    const uint32_t r = table_.deletion_order[del_k];
+    out[len++] = {table_.add_dense_id(st.dim - 1U, r), 1U};
+    unsigned fi = 0;
+    table_.for_each_face_run(r, [&](uint32_t q) {
+      const bool neg = !face_is_negative(fi++);
+      const uint32_t row =
+          st.base_rows +
+          (st.cone_rows - 1U - table_.del_dense_id(st.dim - 2U, q));
+      const uint32_t coef =
+          FieldTag::has_coefficients ? (neg ? st.field.minus_one() : 1U) : 1U;
+      out[len++] = {row, coef};
+    });
+    return len;
+  }
+
+  template <class FieldTag>
+  void cancel_pivot_with(DimState<FieldTag> &st, uint32_t other_col,
+                         uint32_t piv_row, uint32_t entry_coef) {
+    st.tree.toggle(piv_row);
+    if constexpr (FieldTag::has_coefficients)
+      st.coefs.zero(piv_row);
+
+    const uint32_t handle = st.reduced_col[other_col];
+    if (handle == kEmptyTail)
+      return;
+    if (handle != kNone) {
+      const uint32_t *buf = st.arena.ptr(handle);
+      const uint32_t tail_len = buf[0];
+      if constexpr (!FieldTag::has_coefficients) {
+        (void)entry_coef;
+        for (uint32_t i = 1; i <= tail_len; ++i)
+          st.tree.toggle(buf[i]);
+      } else {
+        const uint32_t p = st.field.modulus();
+        const uint32_t factor = p - entry_coef;
+        if (factor == 1U) {
+          for (uint32_t i = 0; i < tail_len; ++i)
+            toggle_or_add<FieldTag>(st, buf[1U + 2U * i], buf[2U + 2U * i]);
+        } else if (factor == p - 1U) {
+          for (uint32_t i = 0; i < tail_len; ++i)
+            toggle_or_add<FieldTag>(st, buf[1U + 2U * i], p - buf[2U + 2U * i]);
+        } else {
+          const PrimeMultiplier mul(factor, p);
+          for (uint32_t i = 0; i < tail_len; ++i)
+            toggle_or_add<FieldTag>(st, buf[1U + 2U * i], mul(buf[2U + 2U * i]));
+        }
+      }
+      return;
+    }
+
+    RawEntry raw[8];
+    const unsigned n_raw = raw_boundary<FieldTag>(st, other_col, raw);
+    if constexpr (!FieldTag::has_coefficients) {
+      for (unsigned i = 0; i < n_raw; ++i) {
+        if (raw[i].row != piv_row)
+          st.tree.toggle(raw[i].row);
+      }
+    } else {
+      uint32_t piv_coef = 1U;
+      for (unsigned i = 0; i < n_raw; ++i) {
+        if (raw[i].row == piv_row) {
+          piv_coef = raw[i].coef;
+          break;
+        }
+      }
+      const uint32_t factor =
+          st.field.mul(st.field.neg(entry_coef), st.field.inv(piv_coef));
+      for (unsigned i = 0; i < n_raw; ++i) {
+        if (raw[i].row != piv_row) {
+          toggle_or_add<FieldTag>(st, raw[i].row,
+                                  st.field.mul(raw[i].coef, factor));
+        }
+      }
+    }
+  }
+
+  template <class FieldTag>
+  void record_pivot(DimState<FieldTag> &st, uint32_t piv_row, uint32_t col_id,
+                    uint32_t death_run, bool death_cone) {
+    st.owner[piv_row] = col_id;
+    uint32_t birth_run = 0;
+    bool birth_cone = false;
+    if (piv_row < st.base_rows) {
+      ++st.claimed_base_rows;
+      cleared_base_[st.dim - 1U].set(piv_row);
+      if (st.record)
+        birth_run = table_.run_from_add_dense(st.dim - 1U, piv_row);
+    } else {
+      const uint32_t del_dense =
+          st.cone_rows - 1U - (piv_row - st.base_rows);
+      cleared_cone_[st.dim - 2U].set(del_dense);
+      if (st.record) {
+        const uint32_t del_k =
+            table_.del_index_from_del_dense(st.dim - 2U, del_dense);
+        birth_run = table_.deletion_order[del_k];
+        birth_cone = true;
+      }
+    }
+    if (st.record)
+      emitter_.emit(st.dim - 1, birth_run, birth_cone, death_run, death_cone);
+  }
+
+  template <class FieldTag>
+  void store_tail(DimState<FieldTag> &st, uint32_t col_id, uint32_t piv_row,
+                  uint32_t piv_coef) {
+    st.tree.toggle(piv_row);
+    if constexpr (FieldTag::has_coefficients)
+      st.coefs.zero(piv_row);
+
+    st.tail_rows.clear();
+    if constexpr (FieldTag::has_coefficients)
+      st.tail_coefs.clear();
+
+    if (!st.exhaustive) {
+      for (uint32_t r; (r = st.tree.max()) != kNone;) {
+        st.tree.toggle(r);
+        st.tail_rows.push_back(r);
+        if constexpr (FieldTag::has_coefficients) {
+          st.tail_coefs.push_back(st.coefs.get(r));
+          st.coefs.zero(r);
+        }
+      }
+    } else {
+      for (uint32_t r; (r = st.tree.max()) != kNone;) {
+        const uint32_t other = st.owner[r];
+        if (other == kNone) {
+          st.tree.toggle(r);
+          st.tail_rows.push_back(r);
+          if constexpr (FieldTag::has_coefficients) {
+            st.tail_coefs.push_back(st.coefs.get(r));
+            st.coefs.zero(r);
+          }
+        } else {
+          const uint32_t c =
+              FieldTag::has_coefficients ? st.coefs.get(r) : 1U;
+          cancel_pivot_with<FieldTag>(st, other, r, c);
+        }
+      }
+    }
+
+    const uint32_t tlen = static_cast<uint32_t>(st.tail_rows.size());
+    if (tlen == 0U) {
+      st.reduced_col[col_id] = kEmptyTail;
+      return;
+    }
+
+    uint32_t *buf = nullptr;
+    if constexpr (!FieldTag::has_coefficients) {
+      (void)piv_coef;
+      const uint32_t handle = st.arena.allocate(1U + tlen, &buf);
+      buf[0] = tlen;
+      std::copy(st.tail_rows.begin(), st.tail_rows.end(), buf + 1);
+      st.reduced_col[col_id] = handle;
+    } else {
+      const uint32_t handle = st.arena.allocate(1U + 2U * tlen, &buf);
+      buf[0] = tlen;
+      const uint32_t p = st.field.modulus();
+      const uint32_t inv_piv = (piv_coef == 1U) ? 1U : st.field.inv(piv_coef);
+      if (inv_piv == 1U) {
+        for (uint32_t i = 0; i < tlen; ++i) {
+          buf[1U + 2U * i] = st.tail_rows[i];
+          buf[2U + 2U * i] = st.tail_coefs[i];
+        }
+      } else {
+        const PrimeMultiplier mul(inv_piv, p);
+        for (uint32_t i = 0; i < tlen; ++i) {
+          buf[1U + 2U * i] = st.tail_rows[i];
+          buf[2U + 2U * i] = mul(st.tail_coefs[i]);
+        }
+      }
+      st.reduced_col[col_id] = handle;
+    }
+  }
+
+  template <class FieldTag>
+  void reduce_loaded_column(DimState<FieldTag> &st, uint32_t col_id,
+                            uint32_t death_run, bool death_cone,
+                            bool force_cache) {
+    bool cache = force_cache;
+    for (uint32_t piv; (piv = st.tree.max()) != kNone;) {
+      const uint32_t other = st.owner[piv];
+      const uint32_t piv_coef =
+          FieldTag::has_coefficients ? st.coefs.get(piv) : 1U;
+      if (other == kNone) {
+        record_pivot<FieldTag>(st, piv, col_id, death_run, death_cone);
+        if (cache) {
+          store_tail<FieldTag>(st, col_id, piv, piv_coef);
+        } else {
+          if constexpr (!FieldTag::has_coefficients) {
+            st.tree.clear_active();
+          } else {
+            for (uint32_t r; (r = st.tree.max()) != kNone;) {
+              st.tree.toggle(r);
+              st.coefs.zero(r);
+            }
+          }
+        }
+        return;
+      }
+      cancel_pivot_with<FieldTag>(st, other, piv, piv_coef);
+      cache = true;
+    }
+    if (!st.top)
+      throw std::logic_error("zigzag: unexpected essential class");
+  }
+
+  template <class FieldTag>
+  void reduce_base_cell(DimState<FieldTag> &st, uint32_t col_id, uint32_t run) {
+    const uint64_t cid = table_.run_cell(run);
+    const uint8_t axes = grid_.axes(cid);
+    const uint64_t anc = grid_.anchor(cid);
+    const uint32_t r_start = table_.run_start(run);
+    const unsigned a0 = lowest_bit8(axes);
+    const uint64_t best_face_cid =
+        grid_.cell_id(static_cast<uint8_t>(axes ^ (1U << a0)),
+                      anc + grid_.stride[a0]);
+    const uint32_t best_q = table_.face_run_at(best_face_cid, r_start);
+    if (table_.run_start(best_q) == r_start) {
+      const uint32_t piv_row = table_.add_dense_id(st.dim - 1U, best_q);
+      if ((!st.positive_edges_only || !negative_edge_.test(piv_row)) &&
+          st.owner[piv_row] == kNone) {
+        record_pivot<FieldTag>(st, piv_row, col_id, run, false);
+        return;
+      }
+    }
+
+    RawEntry raw[8];
+    unsigned len = 0;
+    uint32_t max_row = kNone;
+    unsigned fi = 0;
+    table_.for_each_face_run(run, [&](uint32_t q) {
+      const bool neg = face_is_negative(fi++);
+      const uint32_t row = table_.add_dense_id(st.dim - 1U, q);
+      if (st.positive_edges_only && negative_edge_.test(row))
+        return;
+      const uint32_t coef =
+          FieldTag::has_coefficients ? (neg ? st.field.minus_one() : 1U) : 1U;
+      raw[len++] = {row, coef};
+      if (max_row == kNone || row > max_row)
+        max_row = row;
+    });
+    if (max_row == kNone) {
+      if (!st.top)
+        throw std::logic_error("zigzag: unexpected essential class");
+      return;
+    }
+    if (st.owner[max_row] == kNone) {
+      record_pivot<FieldTag>(st, max_row, col_id, run, false);
+      return;
+    }
+    for (unsigned i = 0; i < len; ++i)
+      toggle_or_add<FieldTag>(st, raw[i].row, raw[i].coef);
+    reduce_loaded_column<FieldTag>(st, col_id, run, false, false);
+  }
+
+  template <class FieldTag>
+  void reduce_cone_cell(DimState<FieldTag> &st, uint32_t col_id, uint32_t run) {
+    const uint64_t cid = table_.run_cell(run);
+    const uint8_t axes = grid_.axes(cid);
+    const uint64_t anc = grid_.anchor(cid);
+    const uint32_t r_start = table_.run_start(run);
+    const uint32_t r_end = table_.run_end(run);
+    const unsigned amax = highest_bit8(axes);
+    const uint64_t best_face_cid =
+        grid_.cell_id(static_cast<uint8_t>(axes ^ (1U << amax)), anc);
+    const uint32_t best_q = table_.face_run_at(best_face_cid, r_start);
+    if (table_.run_end(best_q) == r_end) {
+      const uint32_t piv_row =
+          st.base_rows +
+          (st.cone_rows - 1U - table_.del_dense_id(st.dim - 2U, best_q));
+      if (st.owner[piv_row] == kNone) {
+        record_pivot<FieldTag>(st, piv_row, col_id, run, true);
+        return;
+      }
+    }
+
+    RawEntry raw[8];
+    unsigned len = 0;
+    raw[len++] = {table_.add_dense_id(st.dim - 1U, run), 1U};
+    uint32_t max_row = raw[0].row;
+    unsigned fi = 0;
+    table_.for_each_face_run(run, [&](uint32_t q) {
+      const bool neg = !face_is_negative(fi++);
+      const uint32_t row =
+          st.base_rows +
+          (st.cone_rows - 1U - table_.del_dense_id(st.dim - 2U, q));
+      const uint32_t coef =
+          FieldTag::has_coefficients ? (neg ? st.field.minus_one() : 1U) : 1U;
+      raw[len++] = {row, coef};
+      if (row > max_row)
+        max_row = row;
+    });
+    if (st.owner[max_row] == kNone) {
+      record_pivot<FieldTag>(st, max_row, col_id, run, true);
+      return;
+    }
+    for (unsigned i = 0; i < len; ++i)
+      toggle_or_add<FieldTag>(st, raw[i].row, raw[i].coef);
+    reduce_loaded_column<FieldTag>(st, col_id, run, true, false);
+  }
+
+  template <class FieldTag>
+  void pair_cone_triangles(DimState<FieldTag> &st) {
+    const uint32_t total_positive_edges = st.base_rows - num_negative_edges_;
+    const bool need_cycles = (st.claimed_base_rows < total_positive_edges);
+    if (!need_cycles && (frames_ <= 1U || !st.record))
+      return;
+
+    const uint32_t r0_count = table_.dim_count[0];
+    DynamicMsfForest forest(r0_count, need_cycles, interrupt_);
+    uint32_t next_cone_col = st.base_cols;
+    size_t step = 0;
+
+    table_.for_each_del_01_pos_rev(
+        [&](uint32_t begin0, uint32_t count0) {
+          for (uint32_t k = begin0 + count0; k-- > begin0;) {
+            if ((step++ & 0xfffU) == 0U)
+              cubicalripser::check_interrupt(interrupt_);
+            const uint32_t r = table_.deletion_order[k];
+            forest.add_vertex(table_.add_dense_id(0, r), r);
+          }
+        },
+        [&](uint32_t begin1, uint32_t del_dense1_end, uint32_t count1) {
+          for (uint32_t idx = count1; idx-- > 0;) {
+            if ((step++ & 0xffU) == 0U)
+              cubicalripser::check_interrupt(interrupt_);
+            const uint32_t col_id = next_cone_col++;
+            const uint32_t del_dense = del_dense1_end - count1 + idx;
+            const uint32_t r = table_.deletion_order[begin1 + idx];
+
+            uint32_t ends[2];
+            int ei = 0;
+            table_.for_each_face_run(r, [&](uint32_t q) { ends[ei++] = q; });
+            const uint32_t u0 =
+                forest.vertex_of_dense0(table_.add_dense_id(0, ends[0]));
+            const uint32_t u1 =
+                forest.vertex_of_dense0(table_.add_dense_id(0, ends[1]));
+
+            const uint32_t younger_run = forest.elder_join(u0, u1);
+            const bool cleared = cleared_cone_[1].test(del_dense);
+            if (!need_cycles) {
+              if (younger_run != kNone) {
+                if (cleared)
+                  throw std::logic_error("zigzag: positive cone triangle joins L");
+                if (st.record)
+                  emitter_.emit(1, younger_run, true, r, true);
+              }
+              continue;
+            }
+
+            const uint32_t r_row = table_.add_dense_id(1, r);
+            const bool r_is_neg = negative_edge_.test(r_row);
+            const uint32_t msf_w = r_is_neg ? 0U : (1U + r);
+
+            if (younger_run != kNone) {
+              if (cleared)
+                throw std::logic_error("zigzag: positive cone triangle joins L");
+              forest.msf_insert(u0, u1, msf_w);
+              if (st.record)
+                emitter_.emit(1, younger_run, true, r, true);
+              continue;
+            }
+            if (cleared) {
+              forest.msf_insert(u0, u1, msf_w);
+              continue;
+            }
+
+            forest.path_from_to_positive(
+                u1, u0, [&](uint32_t edge_run, bool negative) {
+                  const uint32_t row = table_.add_dense_id(1, edge_run);
+                  const uint32_t coef =
+                      FieldTag::has_coefficients
+                          ? (negative ? st.field.minus_one() : 1U)
+                          : 1U;
+                  toggle_or_add<FieldTag>(st, row, coef);
+                });
+            if (!r_is_neg)
+              toggle_or_add<FieldTag>(st, r_row, 1U);
+
+            forest.msf_insert(u0, u1, msf_w);
+            reduce_loaded_column<FieldTag>(st, col_id, r, true, true);
+          }
+        });
+  }
+
+  template <class FieldTag>
+  void pair_boundaries(uint8_t dim, bool top, bool record) {
+    DimState<FieldTag> st(modulus_);
+    st.dim = dim;
+    st.top = top;
+    st.record = record;
+    st.positive_edges_only = (dim == 2U);
+    st.exhaustive = (exhaustive_ && dim == 2U && grid_.dim == 2U);
+
+    st.base_rows = table_.dim_count[dim - 1U];
+    st.cone_rows = (dim >= 3U) ? table_.dim_count[dim - 2U] : 0U;
+    st.base_cols = (dim <= grid_.dim) ? table_.dim_count[dim] : 0U;
+    st.cone_cols = table_.dim_count[dim - 1U];
+
+    const size_t total_rows =
+        static_cast<size_t>(st.base_rows) + st.cone_rows;
+    const size_t total_cols =
+        static_cast<size_t>(st.base_cols) + st.cone_cols;
+    if (total_cols == 0U || total_rows == 0U)
+      return;
+
+    st.owner.assign(total_rows, kNone);
+    st.reduced_col.assign(total_cols, kNone);
+    st.tree.resize(total_rows);
+    if constexpr (FieldTag::has_coefficients)
+      st.coefs.resize(total_rows);
+
+    if (st.base_cols > 0U) {
+      uint32_t col_id = 0;
+      table_.for_each_add_span(
+          dim, [&](uint32_t begin, uint32_t /*dense0*/, uint32_t cnt) {
+            for (uint32_t i = 0; i < cnt; ++i, ++col_id) {
+              if ((col_id & 0xffU) == 0U)
+                cubicalripser::check_interrupt(interrupt_);
+              if (!cleared_base_[dim].test(col_id))
+                reduce_base_cell<FieldTag>(st, col_id, begin + i);
+            }
+          });
+    }
+
+    if (dim == 2U) {
+      pair_cone_triangles<FieldTag>(st);
+      return;
+    }
+
+    uint32_t col_id = st.base_cols;
+    table_.for_each_del_span_rev(
+        dim - 1U,
+        [&](uint32_t begin, uint32_t del_dense_end, uint32_t cnt) {
+          for (uint32_t idx = cnt; idx-- > 0; ++col_id) {
+            if ((col_id & 0xffU) == 0U)
+              cubicalripser::check_interrupt(interrupt_);
+            const uint32_t del_dense = del_dense_end - cnt + idx;
+            if (!cleared_cone_[dim - 1U].test(del_dense)) {
+              reduce_cone_cell<FieldTag>(st, col_id,
+                                         table_.deletion_order[begin + idx]);
+            }
+          }
+        });
   }
 };
 
 } // namespace
 
-std::vector<ConedPair> reduce_coned_filtration(const ZigzagRunTable &table,
-                                               int max_dim, bool exhaustive,
-                                               uint32_t modulus,
-                                               cubicalripser::Interrupt *interrupt) {
-  return ConedReducer(table, exhaustive, modulus, interrupt).run(max_dim);
+void reduce_coned_filtration(const ZigzagRunTable &table,
+                             const ZigzagMasks &masks, bool tconstruction,
+                             int top_dim, bool exhaustive, uint32_t modulus,
+                             cubicalripser::Interrupt *interrupt,
+                             std::vector<ZigzagInterval> &out_intervals) {
+  IntervalEmitter emitter(table, masks, tconstruction, top_dim, out_intervals);
+  if (top_dim == 0) {
+    compute_graph_only_h0(table, masks.frames, interrupt, emitter);
+    return;
+  }
+  ConedReducer(table, masks.frames, exhaustive, modulus, interrupt, emitter)
+      .run(top_dim);
 }

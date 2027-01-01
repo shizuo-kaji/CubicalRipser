@@ -222,6 +222,7 @@ What runs in parallel:
 | [`euler_curve`](analysis.md#euler-characteristic-curves) | All | Nothing |
 | [`betti_numbers`](#betti-numbers-of-a-mask) (1D–3D) | Row and plane scans, Euler characteristic | Boundary seam merges |
 | Cycles of `representatives=True` or `"array"` | Cell enumeration and sorts, cycle extraction (and in 4D H₂ cycle reconstruction and `"array"` decoding) | Spanning-tree union-find sweeps, and in 4D the reduction of destroying squares |
+| [`compute_zigzag`](zigzag.md) | Cell-run construction (`CRIPSER_NUM_THREADS`) | Union-find, dynamic spanning forest, and matrix reduction |
 
 More threads help 3D and 4D input most
 ([benchmarks](benchmarks.md#images-and-volumes)).

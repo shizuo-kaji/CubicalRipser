@@ -33,7 +33,7 @@ static nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
         "computeZigzag: masks must have shape (T, n1[, n2[, n3]])");
   }
   ZigzagMasks view;
-  view.data = masks.data();
+  view.data = reinterpret_cast<const uint8_t *>(masks.data());
   view.spatial_dim = static_cast<uint8_t>(nd - 1);
   for (size_t i = 0; i < nd; ++i) {
     if (masks.shape(i) == 0) {
@@ -52,7 +52,7 @@ static nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
     view.stride[a] = masks.stride(a + 1);
   }
 
-  const std::vector<ZigzagInterval> intervals =
+  std::vector<ZigzagInterval> intervals =
       without_gil([&](cubicalripser::Interrupt *interrupt) {
         return compute_zigzag(view, tconstruction, union_connect, maxdim,
                               exhaustive, modulus, interrupt);
@@ -72,6 +72,7 @@ static nb::object computeZigzag(nb::ndarray<const bool, nb::any_contig> masks,
       row[6 + a] = static_cast<double>(z.death_voxel[a]);
     }
   }
+  std::vector<ZigzagInterval>().swap(intervals);
   nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<double *>(p); });
   const size_t shape[2] = {rows, cols};
   return nb::cast(nb::ndarray<nb::numpy, double, nb::ndim<2>>(data, 2, shape, owner));

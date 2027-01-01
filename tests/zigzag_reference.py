@@ -202,3 +202,100 @@ def explicit_fzz_zigzag(masks, filtration="V", connect="intersection", coeff=2) 
         if lo <= hi:
             out[(dim, lo, hi)] += 1
     return out
+
+
+def explicit_fzz_zigzag_rows(masks, filtration="V", connect="intersection", coeff=2) -> np.ndarray:
+    """Full 9-column reference table matching C++ tie-breaking and voxel anchors."""
+    masks = np.asarray(masks, dtype=bool)
+    T, d = masks.shape[0], masks.ndim - 1
+    tcon = filtration == "T"
+    shape = masks.shape[1:]
+    extent = [n + 1 if tcon else n for n in shape]
+    cells = list(_cells(extent, d))
+    frames = [{c for c in cells if _present(masks[t], c, tcon)} for t in range(T)]
+    complexes = []
+    for t in range(T):
+        complexes.append(frames[t])
+        if t + 1 < T:
+            complexes.append(frames[t] & frames[t + 1] if connect == "intersection"
+                             else frames[t] | frames[t + 1])
+    P = len(complexes)
+
+    def axis_mask(axes):
+        m = 0
+        for a in axes:
+            m |= 1 << a
+        return m
+
+    def lin_anchor(anc):
+        lin, st = 0, 1
+        for a, x in enumerate(anc):
+            lin += x * st
+            st *= extent[a]
+        return lin
+
+    ops, current = [], set()
+    for p in range(P + 1):
+        target = complexes[p] if p < P else set()
+        for c in sorted(current - target, key=lambda c: (-len(c[1]), axis_mask(c[1]), lin_anchor(c[0]))):
+            ops.append(("-", c, p))
+        for c in sorted(target - current, key=lambda c: (len(c[1]), axis_mask(c[1]), lin_anchor(c[0]))):
+            ops.append(("+", c, p))
+        current = target
+
+    copy_of, runs, run_cells, add_pos, del_pos, del_order = {}, [], [], [], {}, []
+    for op, c, p in ops:
+        if op == "+":
+            copy_of[c] = len(runs)
+            runs.append((len(c[1]), [(copy_of[f], sign) for f, sign in _faces(c)]))
+            run_cells.append(c)
+            add_pos.append(p)
+        else:
+            del_pos[copy_of[c]] = p
+            del_order.append(copy_of[c])
+    n = len(runs)
+    if n == 0:
+        return np.empty((0, 9), dtype=np.float64)
+
+    boundaries, dims = [{}], [0]
+    for dim, faces in runs:
+        boundaries.append({f + 1: sign for f, sign in faces})
+        dims.append(dim)
+    cone_rank = {r: 2 * n - k for k, r in enumerate(del_order)}
+    for r in reversed(del_order):
+        dim, faces = runs[r]
+        cone = {0: -1} if dim == 0 else {cone_rank[f]: -sign for f, sign in faces}
+        boundaries.append({r + 1: 1, **cone})
+        dims.append(dim + 1)
+    run_of = {**{q: q - 1 for q in range(1, n + 1)}, **{q: r for r, q in cone_rank.items()}}
+
+    def anchor_voxel(r):
+        anc = run_cells[r][0]
+        out_v = [0, 0, 0]
+        for a in range(d):
+            x = anc[a]
+            if tcon and x >= shape[a]:
+                x = shape[a] - 1
+            out_v[a] = x
+        return out_v
+
+    last_pos = 2 * T - 2
+    rows = []
+    for birth, death in _reduce(boundaries) if coeff == 2 else _reduce_mod(boundaries, coeff):
+        dim = dims[birth]
+        b, k = run_of[birth], run_of[death]
+        if death <= n:
+            lo, hi, cre, des = add_pos[b], add_pos[k] - 1, b, k
+        elif birth <= n:
+            if add_pos[b] < del_pos[k]:
+                lo, hi, cre, des = add_pos[b], del_pos[k] - 1, b, k
+            else:
+                lo, hi, dim, cre, des = del_pos[k], add_pos[b] - 1, dim - 1, k, b
+        else:
+            lo, hi, dim, cre, des = del_pos[k], del_pos[b] - 1, dim - 1, k, b
+        if lo <= hi and dim < d:
+            bv = anchor_voxel(cre)
+            dv = [-1, -1, -1] if hi == last_pos else anchor_voxel(des)
+            rows.append((dim, 0.5 * lo, 0.5 * hi, *bv, *dv))
+    rows.sort()
+    return np.array(rows, dtype=np.float64) if rows else np.empty((0, 9), dtype=np.float64)

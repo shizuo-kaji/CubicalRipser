@@ -2,13 +2,16 @@
 # This file is part of CubicalRipser. See LICENSE and COPYING for details.
 from collections import Counter
 from itertools import groupby, product
+import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
 
 import cripser
 from test_coeff import _cable
-from zigzag_reference import explicit_fzz_zigzag, spacetime_cone_zigzag
+from zigzag_reference import explicit_fzz_zigzag, explicit_fzz_zigzag_rows, spacetime_cone_zigzag
 
 
 MODES = [dict(filtration=f, connect=c) for f in ("V", "T") for c in ("intersection", "union")]
@@ -135,10 +138,13 @@ def test_memory_layout_and_dtype_do_not_change_result():
     masks = random_masks(np.random.default_rng(9), 4, (6, 5, 3), density=0.6)
     strided = np.repeat(masks, 2, axis=2)[:, :, ::2]
     assert not (strided.flags.c_contiguous or strided.flags.f_contiguous)
+    noncanon_c = np.where(masks, np.uint8(2), np.uint8(0)).view(np.bool_)
+    noncanon_f = np.asfortranarray(np.where(masks, np.uint8(128), np.uint8(0))).view(np.bool_)
     for filtration in ("V", "T"):
         expected = cripser.compute_zigzag(masks, filtration=filtration)
         for variant in (np.asfortranarray(masks), masks.astype(np.uint8),
-                        np.asfortranarray(masks.astype(np.int32)), strided):
+                        np.asfortranarray(masks.astype(np.int32)), strided,
+                        noncanon_c, noncanon_f):
             np.testing.assert_array_equal(cripser.compute_zigzag(variant, filtration=filtration), expected)
 
 
@@ -219,6 +225,79 @@ def test_empty_frames():
     masks = np.zeros((3, 4, 4), dtype=bool)
     masks[1, 1:3, 1:3] = True
     assert barcode(masks) == Counter({(0, 2, 2): 1})
+
+
+@EACH_MODE
+def test_multi_word_frame_boundaries_and_maxdim_zero(mode):
+    rng = np.random.default_rng(31)
+    for frames, shape in ((63, (6, 5)), (64, (6, 5)), (65, (6, 5)), (130, (5, 4)), (66, (4, 3, 3))):
+        masks = random_masks(rng, frames, shape, 0.55)
+        # Force a cell run spanning across the 64-frame word boundary too.
+        if frames >= 66:
+            masks[58:66, 0] = True
+        full = cripser.compute_zigzag(masks, **mode)
+        h0 = cripser.compute_zigzag(masks, maxdim=0, **mode)
+        np.testing.assert_array_equal(h0, full[full[:, 0] == 0])
+        if len(shape) == 2 and frames <= 65:
+            assert barcode(masks, **mode) == explicit_fzz_zigzag(masks, *mode.values())
+
+
+@EACH_MODE
+def test_explicit_reference_full_rows_and_ladder(mode):
+    rng = np.random.default_rng(41)
+    for shape, coeff in (((4, 3), 2), ((3, 3, 3), 2), ((3, 3, 3), 3)):
+        masks = random_masks(rng, 4, shape, 0.6)
+        np.testing.assert_array_equal(
+            cripser.compute_zigzag(masks, coeff=coeff, **mode),
+            explicit_fzz_zigzag_rows(masks, *mode.values(), coeff=coeff),
+        )
+    # Two-frame ladder exercising negative-edge MSF path contraction.
+    ladder = np.ones((2, 129, 3), dtype=bool)
+    ladder[0, :-1, 1] = False
+    ladder[1, 1::2, 1] = False
+    got = cripser.compute_zigzag(ladder, **mode)
+    np.testing.assert_array_equal(cripser.compute_zigzag(ladder, maxdim=0, **mode), got[got[:, 0] == 0])
+
+
+def test_streaming_builder_and_thread_determinism():
+    # Exceed the 16,384-frame streaming threshold with a small mask embedded at
+    # the origin and noncanonical true bytes, comparing against a tiny padded grid.
+    rng = np.random.default_rng(52)
+    patch = rng.random((4, 5, 5)) < 0.6
+    small = np.zeros((16400, 7, 7), dtype=np.uint8)
+    small[:4, :5, :5] = np.where(patch, np.uint8(2), np.uint8(0))
+    small[4:, 0, 0] = 2
+    tiny = np.zeros((8, 7, 7), dtype=bool)
+    tiny[:4, :5, :5] = patch
+    tiny[4:, 0, 0] = True
+    for filt in ("V", "T"):
+        got_stream = cripser.compute_zigzag(small.view(np.bool_), filtration=filt)
+        got_fast = cripser.compute_zigzag(tiny, filtration=filt)
+        assert got_stream.shape == got_fast.shape
+        # Deaths at the end of observation map to T - 1 with -1 destroyers.
+        expected = got_fast.copy()
+        expected[expected[:, 2] == 7.0, 2] = 16399.0
+        np.testing.assert_array_equal(got_stream, expected)
+
+    # Compare CRIPSER_NUM_THREADS=1 vs 3 vs default across multi-block 2D and 3D inputs.
+    code = (
+        "import hashlib, numpy as np, cripser\n"
+        "rng = np.random.default_rng(61)\n"
+        "a = cripser.compute_zigzag(rng.random((20, 96, 96)) < 0.5)\n"
+        "b = cripser.compute_zigzag(rng.random((10, 20, 18, 16)) < 0.5, coeff=3)\n"
+        "h = hashlib.sha256(a.tobytes() + b.tobytes()).hexdigest()\n"
+        "print(h)\n"
+    )
+    digests = []
+    for nt in ("1", "3", None):
+        env = os.environ.copy()
+        if nt is None:
+            env.pop("CRIPSER_NUM_THREADS", None)
+        else:
+            env["CRIPSER_NUM_THREADS"] = nt
+        out = subprocess.check_output([sys.executable, "-c", code], env=env, text=True)
+        digests.append(out.strip())
+    assert digests[0] == digests[1] == digests[2]
 
 
 def test_input_validation():

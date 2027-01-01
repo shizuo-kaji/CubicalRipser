@@ -32,10 +32,12 @@ which the class is alive.
 
 #include "interrupt.h"
 
-// Read-only view of a (T, n_0[, n_1[, n_2]]) mask stack.  Strides are in
+// Read-only view of a (T, n_0[, n_1[, n_2]]) mask stack.  Bytes are read as
+// unsigned char != 0 so noncanonical NumPy boolean byte values (e.g. 2, 128)
+// are treated as true without C++ bool undefined behavior.  Strides are in
 // elements, so both C- and Fortran-ordered buffers are addressed directly.
 struct ZigzagMasks {
-  const bool *data{nullptr};
+  const uint8_t *data{nullptr};
   uint8_t spatial_dim{0};   // d = 1, 2 or 3
   uint32_t frames{0};       // T
   uint32_t shape[3]{1, 1, 1};
@@ -50,8 +52,8 @@ struct ZigzagInterval {
   // Anchor voxel (lowest corner, clamped to the image for T) of the cell whose
   // addition or deletion creates / destroys the class; -1 on every axis for
   // the destroyer of a class alive in the last frame.
-  int64_t birth_voxel[3];
-  int64_t death_voxel[3];
+  int32_t birth_voxel[3];
+  int32_t death_voxel[3];
 };
 
 // Intervals of dimension 0..min(maxdim, d-1), sorted by (dim, birth, death).
@@ -59,10 +61,12 @@ struct ZigzagInterval {
 // (see zigzag_reduction.h); the intervals do not depend on it.  `modulus` is
 // the prime p of the coefficients F_p (see checked_modulus in persistence.h);
 // only dimension 1 of three spatial axes can depend on it.  `interrupt` is
-// asked now and then whether to stop (interrupt.h).
+// asked now and then whether to stop (interrupt.h).  `num_threads` bounds
+// parallel run construction (0 uses worker_count's default).
 std::vector<ZigzagInterval> compute_zigzag(const ZigzagMasks &masks,
                                            bool tconstruction,
                                            bool union_connect, int maxdim,
                                            bool exhaustive = true,
                                            uint32_t modulus = 2,
-                                           cubicalripser::Interrupt *interrupt = nullptr);
+                                           cubicalripser::Interrupt *interrupt = nullptr,
+                                           int num_threads = 0);

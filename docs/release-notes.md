@@ -37,6 +37,8 @@
   images retain less autograd memory.
 - [Representative cycles](cycles.md) (`representatives=True` and
   `representatives="array"`) take less time and memory, especially on 4D input.
+- [Zigzag persistence](zigzag.md) (`compute_zigzag`) takes less time and
+  memory, especially on noisy sequences and with `maxdim=0`.
 
 ## v0.1.1
 
