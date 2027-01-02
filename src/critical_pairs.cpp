@@ -3041,7 +3041,7 @@ void CriticalPairs::Impl::reduce_4d_split() {
                                auto &&resolve_lazy_lead) {
     if (col_begin >= col_end)
       return;
-    constexpr bool UseLazy = decltype(use_lazy_tag)::value;
+    using UseLazy = decltype(use_lazy_tag);
     constexpr size_t kReduceChunk = 128;
     std::atomic<size_t> next{col_begin};
     cubicalripser::parallel_blocks(
@@ -3070,7 +3070,7 @@ void CriticalPairs::Impl::reduce_4d_split() {
               for (uint32_t k = 1; k <= count; ++k)
                 w.work.toggle(block[k]);
             }
-            if constexpr (UseLazy) {
+            if constexpr (UseLazy::value) {
               if (const Stored *tail = block_tail<Field, Coef>(block)) {
                 w.lazy.set_factor(factor);
                 w.lazy.add_run(tail->data(), tail->data() + tail->size());
@@ -3089,7 +3089,7 @@ void CriticalPairs::Impl::reduce_4d_split() {
               coefs.clear();
             w.work.drain(ranks, coefs);
             const Stored *tail = nullptr;
-            if constexpr (UseLazy) {
+            if constexpr (UseLazy::value) {
               if (w.lazy_used) {
                 if (w.lazy_active) {
                   Stored rest =
@@ -3110,7 +3110,7 @@ void CriticalPairs::Impl::reduce_4d_split() {
             std::copy(ranks.begin(), ranks.end(), block + 1);
             if constexpr (Field::has_coefficients)
               store_coefs<Coef>(block + 1 + count, coefs, 0, count);
-            if constexpr (UseLazy) {
+            if constexpr (UseLazy::value) {
               if (tail != nullptr)
                 std::memcpy(block + 1 + words, &tail, sizeof(tail));
             }
@@ -3136,12 +3136,12 @@ void CriticalPairs::Impl::reduce_4d_split() {
                     break;
                   p = block[1];
                 } else {
-                  if constexpr (UseLazy)
+                  if constexpr (UseLazy::value)
                     p = resolve_lazy_lead(w);
                   else
                     p = w.work.max();
                   if (p == kNoCell) {
-                    if constexpr (UseLazy) {
+                    if constexpr (UseLazy::value) {
                       if (w.lazy_used) {
                         w.lazy.clear();
                         w.lazy_used = false;
