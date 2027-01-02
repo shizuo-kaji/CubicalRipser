@@ -1,54 +1,30 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # This file is part of CubicalRipser. See LICENSE and COPYING for details.
-"""Reproducible core persistent homology benchmarks for CubicalRipser.
-
-Measures:
-  1. Head-to-head speed and single-call peak RSS across 1D-4D inputs against
-     both GUDHI interfaces (`CubicalComplex` and `sklearn.CubicalPersistence`)
-     and single-threaded `critical=False` (3D/4D), verifying exact multiset
-     equality of sorted persistence intervals.
-  2. Multi-core thread scaling (interleaved rounds) with output-array equality
-     verification (`np.testing.assert_array_equal`) and `critical=True` vs.
-     `critical=False` equality checks.
-  3. Option matrix (`maxdim=0`, `top_dim`, `periodic`, `coeff=3/65521`,
-     `critical=False`), representative cycles, streaming Euler curve,
-     cubical FastZigzag (F_2 and F_3), and 64^3 coefficient comparison.
-
-Usage:
-  python -X utf8 demo/benchmarks/run_core_benchmarks.py --out results/core.json
-"""
-
+"""Check and time all nonperiodic degrees over F2. See README.md for the protocol."""
 from __future__ import annotations
 
 import argparse
 from collections import Counter
 import datetime
 import hashlib
+from importlib import metadata
 import json
 import os
-import platform
+from pathlib import Path
 from statistics import median
 import subprocess
 import sys
-import tempfile
 import time
-from pathlib import Path
 
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-WORKER_SCRIPT = r'''
-import ctypes
-from ctypes import wintypes
-import json
-from statistics import median
-import sys
-import time
-import numpy as np
 
 def peak_rss_mib() -> float:
     if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
         class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
             _fields_ = [
                 ("cb", wintypes.DWORD),
@@ -77,128 +53,6 @@ def peak_rss_mib() -> float:
     unit = 2**20 if sys.platform == "darwin" else 2**10
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / unit
 
-def make_array(spec):
-    kind = spec["kind"]
-    if kind == "file":
-        return np.ascontiguousarray(np.load(spec["path"]), dtype=np.float64)
-    if kind == "uniform":
-        return np.random.default_rng(spec["seed"]).random(tuple(spec["shape"]), dtype=np.float64)
-    if kind == "grf":
-        from cripser import datasets
-        return np.ascontiguousarray(
-            datasets.gaussian_random_field(tuple(spec["shape"]), sigma=spec["sigma"], seed=spec["seed"]),
-            dtype=np.float64,
-        )
-    raise ValueError(f"Unknown kind: {kind}")
-
-def run_method(arr, method, construction, extra_kwargs):
-    cells = {"V": "vertices", "T": "top_dimensional_cells"}
-    if method == "cripser_all":
-        import cripser
-        ph = cripser.compute_ph(arr, filtration=construction, maxdim=arr.ndim - 1,
-                                n_threads=0, critical=True, **extra_kwargs)
-        return cripser.to_gudhi_diagrams(ph, maxdim=arr.ndim - 1)
-    if method == "cripser_1t":
-        import cripser
-        ph = cripser.compute_ph(arr, filtration=construction, maxdim=arr.ndim - 1,
-                                n_threads=1, critical=True, **extra_kwargs)
-        return cripser.to_gudhi_diagrams(ph, maxdim=arr.ndim - 1)
-    if method == "cripser_nocrit":
-        import cripser
-        ph = cripser.compute_ph(arr, filtration=construction, maxdim=arr.ndim - 1,
-                                n_threads=1, critical=False, **extra_kwargs)
-        return cripser.to_gudhi_diagrams(ph, maxdim=arr.ndim - 1)
-    if method == "cripser_opt":
-        import cripser
-        kw = dict(extra_kwargs)
-        maxdim = kw.pop("maxdim", arr.ndim - 1)
-        return cripser.compute_ph(arr, filtration=construction, maxdim=maxdim, **kw)
-    if method == "gudhi_cc":
-        import gudhi
-        cc = gudhi.CubicalComplex(**{cells[construction]: arr})
-        cc.compute_persistence(homology_coeff_field=2, min_persistence=0)
-        return [cc.persistence_intervals_in_dimension(k) for k in range(arr.ndim)]
-    if method == "gudhi_sk":
-        from gudhi.sklearn.cubical_persistence import CubicalPersistence
-        tr = CubicalPersistence(
-            list(range(arr.ndim)),
-            input_type=cells[construction],
-            homology_coeff_field=2,
-            min_persistence=0,
-        )
-        return tr.fit_transform([arr])[0]
-    raise ValueError(f"Unknown method: {method}")
-
-def main():
-    cfg = json.loads(sys.argv[1])
-    arr = make_array(cfg["spec"])
-    method = cfg["method"]
-    construction = cfg["construction"]
-    mode = cfg["mode"]
-    extra = cfg.get("kwargs", {})
-
-    if mode == "mem":
-        res = run_method(arr, method, construction, extra)
-        mem = peak_rss_mib()
-        counts = [len(d) for d in res] if isinstance(res, list) else [int(len(res))]
-        print(json.dumps({"peak_rss_mib": mem, "counts": counts}))
-        return
-
-    if mode == "time":
-        warmup = cfg.get("warmup", 1)
-        runs = cfg.get("runs", 5)
-        for _ in range(warmup):
-            res = run_method(arr, method, construction, extra)
-        times_ms = []
-        for _ in range(runs):
-            t0 = time.perf_counter()
-            res = run_method(arr, method, construction, extra)
-            times_ms.append((time.perf_counter() - t0) * 1000.0)
-        mem = peak_rss_mib()
-        counts = [len(d) for d in res] if isinstance(res, list) else [int(len(res))]
-        print(json.dumps({
-            "median_ms": median(times_ms),
-            "times_ms": times_ms,
-            "warmup": warmup,
-            "runs": runs,
-            "peak_rss_mib": mem,
-            "counts": counts,
-        }))
-        return
-
-    if mode == "verify":
-        import cripser
-        ref = cripser.compute_ph(arr, filtration=construction, maxdim=arr.ndim - 1,
-                                 n_threads=0, critical=True)
-        ref_dgms = cripser.to_gudhi_diagrams(ref, maxdim=arr.ndim - 1)
-        res = run_method(arr, method, construction, extra)
-        if len(res) != len(ref_dgms):
-            raise AssertionError(f"dim count mismatch: {len(res)} vs {len(ref_dgms)}")
-        for k, (a, b) in enumerate(zip(ref_dgms, res)):
-            a = np.reshape(a, (-1, 2))
-            b = np.reshape(b, (-1, 2))
-            if len(a) != len(b):
-                raise AssertionError(f"dim {k} len mismatch: {len(a)} vs {len(b)}")
-            if len(a):
-                a = a[np.lexsort(a.T)]
-                b = b[np.lexsort(b.T)]
-                np.testing.assert_array_equal(a, b)
-        print(json.dumps({"verified": True, "counts": [len(d) for d in ref_dgms]}))
-        return
-
-if __name__ == "__main__":
-    main()
-'''
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def ensure_bonsai_samples(sample_dir: Path) -> tuple[Path, Path]:
     sample_dir.mkdir(parents=True, exist_ok=True)
     p128 = sample_dir / "bonsai128.npy"
@@ -211,28 +65,6 @@ def ensure_bonsai_samples(sample_dir: Path) -> tuple[Path, Path]:
         if not p128.exists():
             np.save(p128, np.ascontiguousarray(vol[::2, ::2, ::2]))
     return p128, p256
-
-
-def run_worker(worker_file: Path, cfg: dict, timeout_s: float = 240.0) -> dict:
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-X", "utf8", str(worker_file), json.dumps(cfg)],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
-    except subprocess.TimeoutExpired:
-        return {"status": "timeout", "timeout_s": timeout_s, "runs": cfg.get("runs"), "warmup": cfg.get("warmup")}
-    if proc.returncode != 0:
-        return {
-            "status": "error",
-            "returncode": proc.returncode,
-            "stderr": proc.stderr.strip()[-600:],
-        }
-    line = proc.stdout.strip().splitlines()[-1]
-    data = json.loads(line)
-    data["status"] = "ok"
-    return data
 
 
 def make_array_local(spec: dict) -> np.ndarray:
@@ -249,191 +81,214 @@ def make_array_local(spec: dict) -> np.ndarray:
     raise ValueError(spec)
 
 
-def get_system_info(p128: Path, p256: Path) -> dict:
+def _method(x, name, construction, **options):
+    """Import before timing. Return the public API's native output."""
+    d = x.ndim
+    cells = {"V": "vertices", "T": "top_dimensional_cells"}[construction]
+    if name == "gudhi_cc":
+        import gudhi
+
+        def compute():
+            cc = gudhi.CubicalComplex(**{cells: x})
+            cc.compute_persistence(homology_coeff_field=2, min_persistence=0)
+            return [cc.persistence_intervals_in_dimension(k) for k in range(d)]
+        return compute
+    if name == "gudhi_sk":
+        from gudhi.sklearn.cubical_persistence import CubicalPersistence
+
+        def transform():
+            tr = CubicalPersistence(list(range(d)), input_type=cells, homology_coeff_field=2,
+                                    min_persistence=0)
+            return tr.fit_transform([x])[0]
+        return transform
+    if name == "flash":
+        import flash_cubical
+        return lambda: flash_cubical.compute(x).values
+
     import cripser
-    import gudhi
-    return {
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "platform": platform.platform(),
-        "processor": platform.processor(),
-        "logical_cpus": os.cpu_count(),
-        "python": sys.version.split()[0],
-        "numpy": np.__version__,
-        "cripser": cripser.__version__,
-        "gudhi": gudhi.__version__,
-        "bonsai128_sha256": sha256_file(p128),
-        "bonsai256_sha256": sha256_file(p256),
-    }
+    if name == "full":
+        options.update(critical=False, n_threads=1)
+    elif name != "options":
+        options.update(critical=True, n_threads=int(name))
+    options.setdefault("maxdim", d - 1)
+    return lambda: cripser.compute_ph(x, filtration=construction, **options)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run core CubicalRipser benchmarks.")
+def _diagram(result, name, d):
+    if name.startswith("gudhi"):
+        if len(result) != d:
+            raise ValueError("Expected an interval array for each degree")
+        table = np.concatenate([np.column_stack((np.full(len(p), k), np.reshape(p, (-1, 2))))
+                                for k, p in enumerate(result)])
+    elif name == "flash":
+        table = result[:, [2, 0, 1]]
+    else:
+        table = result[:, :3]
+    return table[np.lexsort(table.T[::-1])]
+
+
+def _summary(times):
+    q1, q3 = np.percentile(times, [25, 75])
+    return dict(median_ms=median(times), raw_ms=times, iqr_ms=float(q3 - q1))
+
+
+def _measure(methods, repeats):
+    samples = {name: [] for name in methods}
+    names = list(methods)
+    for i in range(repeats):
+        start = i % len(names)
+        for name in names[start:] + names[:start]:
+            fn = methods[name]
+            t = time.perf_counter()
+            result = fn()
+            samples[name].append((time.perf_counter() - t) * 1000)
+            del result
+    return {key: _summary(v) for key, v in samples.items()}
+
+
+def _peak(spec, name, construction, **options):
+    """Use a fresh interpreter. Exclude subsequent sorting and verification."""
+    config = json.dumps([spec, name, construction, options])
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(REPO_ROOT), env.get("PYTHONPATH")]))
+    output = subprocess.check_output([sys.executable, "-X", "utf8", __file__, "--worker", config],
+                                     env=env, encoding="utf-8")
+    return json.loads(output.strip().splitlines()[-1])
+
+
+def _worker(spec, name, construction, options):
+    x = make_array_local(spec)
+    result = _method(x, name, construction, **options)()
+    peak = peak_rss_mib()
+    # Compare every interval, including multiplicity and infinite deaths.
+    info = dict(peak_rss_mib=peak, rows=len(result))
+    if name != "options":
+        observed = _diagram(result, name, x.ndim)
+        if name != "0":
+            expected = _method(x, "0", construction)()
+            np.testing.assert_array_equal(observed, _diagram(expected, "0", x.ndim))
+            if name in ("1", "full") and result.tobytes() != expected.tobytes():
+                raise AssertionError("The full output including locations changed")
+        info.update(rows=len(observed), sha256=hashlib.sha256(observed).hexdigest(),
+                    counts=np.bincount(observed[:, 0].astype(int), minlength=x.ndim).tolist(),
+                    essential=int(np.isposinf(observed[:, 2]).sum()))
+    print(json.dumps(info))
+
+
+def compare(name, spec, construction, repeats, *, flash=False, large=False, quick=False):
+    x = make_array_local(spec)
+    d = x.ndim
+    names = ["0", "1", "gudhi_cc", "gudhi_sk"]
+    if flash and construction == "V" and d == 3:
+        names.append("flash")
+    if 3 <= d and not large:
+        names.append("full")
+    row = dict(dataset=name, shape=list(x.shape), construction=construction,
+               input_sha256=hashlib.sha256(x).hexdigest(), methods={})
+    records = row["methods"]
+    timed = {}
+    # The large case checks correctness and peak memory only, for all methods.
+    if not large:
+        for key in names:
+            fn = timed[key] = _method(x, key, construction)
+            raw = fn()
+            a = _diagram(raw, key, d)
+            if key == "0":
+                ref, ref_bytes = a, raw.tobytes()
+            else:
+                np.testing.assert_array_equal(a, ref)
+                if key in ("1", "full") and raw.tobytes() != ref_bytes:
+                    raise AssertionError(f"Output changed for {name} {construction} {key}")
+            del raw, a
+        row.update(rows=len(ref), counts=np.bincount(ref[:, 0].astype(int), minlength=d).tolist())
+        del ref, ref_bytes
+        records.update(_measure(timed, repeats))
+    for key in names:
+        rec = records.setdefault(key, {})
+        if not quick:
+            rec.update(_peak(spec, key, construction))
+            if key == "0":
+                row.update(rows=rec["rows"], counts=rec["counts"])
+        print(name, construction, key, rec.get("median_ms"), rec.get("peak_rss_mib"), flush=True)
+    row["checked_against"] = names[1:]
+    return row
+
+
+def provenance():
+    import cripser
+    info = dict(timestamp_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                python=sys.version.split()[0], numpy=np.__version__, cripser=cripser.__version__,
+                source_digest=cripser._cripser._source_digest,
+                script_sha256=hashlib.sha256(Path(__file__).read_text(encoding="utf-8").encode()).hexdigest())
+    for package in ("gudhi", "scikit-learn", "flash-cubical"):
+        try:
+            info[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            pass
+    if (REPO_ROOT / ".git").exists():
+        try:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=REPO_ROOT, stderr=subprocess.DEVNULL,
+                                               encoding="utf-8").strip()
+            info["git_commit"] = git("rev-parse", "HEAD")
+            info["git_dirty"] = bool(git("status", "--porcelain", "--untracked-files=no"))
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return info
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("benchmark_results/core_benchmarks.json"))
     parser.add_argument("--sample-dir", type=Path, default=REPO_ROOT / "sample")
-    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--quick", action="store_true", help="Check small generated arrays offline")
+    parser.add_argument("--flash", action="store_true", help="Include Flash Cubical for 3D V")
+    parser.add_argument("--large", action="store_true", help="Only check Bonsai 256 and measure peak RSS")
+    parser.add_argument("--extras", action="store_true", help="Also exercise optional features")
+    parser.add_argument("--worker", help=argparse.SUPPRESS)
     args = parser.parse_args()
-
-    p128, p256 = ensure_bonsai_samples(args.sample_dir)
+    if args.worker:
+        _worker(*json.loads(args.worker))
+        return
+    if sum([args.quick, args.large, args.extras]) > 1:
+        parser.error("Use --quick, --large or --extras separately")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-
     runs = 2 if args.quick else 5
-    warmup = 1
-    results: dict = {
-        "system": get_system_info(p128, p256),
-        "settings": {"warmup": warmup, "runs": runs, "seed": 107},
-        "head_to_head": [],
-        "thread_scaling": {},
-        "options_matrix": {},
-        "representatives": [],
-        "euler_curve": [],
-        "zigzag": [],
-        "coeff_diff_64_cubed": {},
-    }
+    results = dict(system=provenance(), settings=dict(warmup=1, runs=runs, seed=107, quick=args.quick),
+                   head_to_head=[])
 
-    with tempfile.TemporaryDirectory() as td:
-        worker_file = Path(td) / "worker.py"
-        worker_file.write_text(WORKER_SCRIPT, encoding="utf-8")
+    def uniform(*shape):
+        return dict(kind="uniform", shape=list(shape), seed=107)
 
-        smoke = run_worker(worker_file, {
-            "spec": {"kind": "uniform", "shape": [64, 64], "seed": 107},
-            "method": "cripser_all", "construction": "V", "mode": "mem",
-        })
-        print("Smoke RSS check:", smoke)
-        assert smoke["status"] == "ok" and 10.0 < smoke["peak_rss_mib"] < 2000.0
-
-        # 1. Head-to-head vs GUDHI (both CubicalComplex and CubicalPersistence) + critical=False
-        datasets_h2h = [
-            ("noise_1M_1d", {"kind": "uniform", "shape": [1_000_000], "seed": 107}, ["V", "T"], False, 120),
-            ("noise_1024_2d", {"kind": "uniform", "shape": [1024, 1024], "seed": 107}, ["V", "T"], False, 120),
-            ("noise_4096_2d", {"kind": "uniform", "shape": [4096, 4096], "seed": 107}, ["V", "T"], False, 150),
-            ("grf_4096_2d", {"kind": "grf", "shape": [4096, 4096], "sigma": 3.0, "seed": 107}, ["V", "T"], False, 150),
-            ("bonsai_128_3d", {"kind": "file", "path": str(p128)}, ["V", "T"], True, 120),
-            ("bonsai_256_3d", {"kind": "file", "path": str(p256)}, ["V", "T"], True, 180),
-            ("noise_128_3d", {"kind": "uniform", "shape": [128, 128, 128], "seed": 107}, ["V", "T"], True, 180),
-            ("noise_20_4d", {"kind": "uniform", "shape": [20, 20, 20, 20], "seed": 107}, ["V", "T"], True, 120),
-            ("noise_36_4d", {"kind": "uniform", "shape": [36, 36, 36, 36], "seed": 107}, ["V", "T"], True, 180),
-        ]
-
-        print("\n=== 1. Head-to-Head vs GUDHI (CC & SK) & critical=False ===")
-        for name, spec, constrs, has_nocrit, g_timeout in datasets_h2h:
-            shape = spec.get("shape", [128, 128, 128] if "128" in name else [256, 256, 256])
-            for c in constrs:
-                methods = ["cripser_all", "cripser_1t"]
-                if has_nocrit:
-                    methods.append("cripser_nocrit")
-                methods.extend(["gudhi_cc", "gudhi_sk"])
-
-                row: dict = {"dataset": name, "shape": shape, "construction": c, "methods": {}}
-                for m in methods:
-                    to = g_timeout if m.startswith("gudhi") else 240.0
-                    # Single un-warmed run for very slow cases so timeouts never mask single-call speed.
-                    slow_gudhi_cc = (m == "gudhi_cc" and name in {"noise_4096_2d", "grf_4096_2d", "bonsai_256_3d", "noise_128_3d", "noise_36_4d"})
-                    slow_gudhi_sk = (
-                        m == "gudhi_sk"
-                        and (
-                            name in {"bonsai_256_3d", "noise_128_3d", "noise_36_4d"}
-                            or (c == "V" and name in {"noise_4096_2d", "grf_4096_2d"})
-                        )
-                    )
-                    slow_nocrit = (m == "cripser_nocrit" and name in {"noise_36_4d", "bonsai_256_3d"})
-                    if slow_gudhi_cc or slow_gudhi_sk or slow_nocrit:
-                        m_runs, m_warmup = 1, 0
-                    else:
-                        m_runs, m_warmup = runs, warmup
-
-                    t_res = run_worker(worker_file, {
-                        "spec": spec, "method": m, "construction": c,
-                        "mode": "time", "warmup": m_warmup, "runs": m_runs,
-                    }, timeout_s=to)
-                    if t_res["status"] == "error":
-                        raise RuntimeError(f"WORKER ERROR on {name} {c} {m} (time): {t_res}")
-                    if t_res["status"] == "ok":
-                        mem_res = run_worker(worker_file, {
-                            "spec": spec, "method": m, "construction": c, "mode": "mem",
-                        }, timeout_s=to)
-                        if mem_res["status"] == "error":
-                            raise RuntimeError(f"WORKER ERROR on {name} {c} {m} (mem): {mem_res}")
-                        t_res["peak_rss_single_mib"] = mem_res.get("peak_rss_mib")
-                        if m == "cripser_all":
-                            t_res["verified"] = True
-                        elif t_res["median_ms"] < 60_000 and not (m.startswith("gudhi") and name == "bonsai_256_3d"):
-                            v_res = run_worker(worker_file, {
-                                "spec": spec, "method": m, "construction": c, "mode": "verify",
-                            }, timeout_s=to)
-                            t_res["verified"] = v_res.get("verified", False)
-                            if not t_res["verified"]:
-                                raise RuntimeError(f"EXACTNESS MISMATCH on {name} {c} {m}: {v_res}")
-                        elif m.startswith("gudhi") and name == "bonsai_256_3d":
-                            # Per-degree bar counts are compared against cripser_all counts below.
-                            ref_counts = row["methods"]["cripser_all"]["counts"]
-                            t_res["counts_match"] = (t_res["counts"] == ref_counts)
-                            t_res["verified"] = False
-                            if not t_res["counts_match"]:
-                                raise RuntimeError(
-                                    f"COUNT MISMATCH on {name} {c} {m}: {t_res['counts']} vs {ref_counts}"
-                                )
-                    row["methods"][m] = t_res
-                    if t_res["status"] == "ok":
-                        tag = " (1r)" if (m_runs == 1 and m_warmup == 0) else ""
-                        print(f"  {name:15s} {c} {m:15s}: {t_res['median_ms']:8.1f} ms / {t_res.get('peak_rss_single_mib', 0):6.0f} MiB{tag}")
-                    else:
-                        print(f"  {name:15s} {c} {m:15s}: {t_res['status']}")
-                results["head_to_head"].append(row)
-
-        # 2. Thread scaling (1..logical CPUs) + output equality
+    if args.quick:
+        cases = [(f"noise_{d}d", uniform(*([s] * d))) for d, s in enumerate((64, 16, 8, 5), 1)]
+    else:
+        p128, p256 = ensure_bonsai_samples(args.sample_dir)
+        cases = [("noise_1d", uniform(1_000_000)), ("noise_2d", uniform(1024, 1024)),
+                 ("bonsai128", dict(kind="file", path=str(p128))), ("noise_4d", uniform(*([20] * 4)))]
+        if args.large:
+            cases = [("bonsai256", dict(kind="file", path=str(p256)))]
+            results["settings"].update(warmup=0, runs=0)
+    for name, spec in cases:
+        for c in ("V", "T"):
+            row = compare(name, spec, c, runs, flash=args.flash, large=name == "bonsai256", quick=args.quick)
+            results["head_to_head"].append(row)
+    if args.extras:
         import cripser
-        print("\n=== 2. Thread Scaling & Deterministic Output Equality ===")
-        max_cpus = os.cpu_count() or 8
-        thread_counts = [t for t in [1, 2, 4, 8, 12, 16, 24] if t <= max_cpus]
-        if max_cpus not in thread_counts:
-            thread_counts.append(max_cpus)
-        scaling_specs = [
-            ("noise_4096_2d", {"kind": "uniform", "shape": [4096, 4096], "seed": 107}, "V"),
-            ("bonsai_256_3d_V", {"kind": "file", "path": str(p256)}, "V"),
-            ("bonsai_256_3d_T", {"kind": "file", "path": str(p256)}, "T"),
-            ("noise_128_3d", {"kind": "uniform", "shape": [128, 128, 128], "seed": 107}, "V"),
-            ("noise_36_4d", {"kind": "uniform", "shape": [36, 36, 36, 36], "seed": 107}, "V"),
-        ]
-        for label, spec, c in scaling_specs:
-            arr = make_array_local(spec)
-            ref = cripser.compute_ph(arr, filtration=c, maxdim=arr.ndim - 1,
-                                     n_threads=1, critical=True, inf_cutoff=False)
-            timings: dict[int, list[float]] = {t: [] for t in thread_counts}
-            for r in range(runs):
-                order = thread_counts if r % 2 == 0 else list(reversed(thread_counts))
-                for t in order:
-                    t0 = time.perf_counter()
-                    ph = cripser.compute_ph(arr, filtration=c, maxdim=arr.ndim - 1,
-                                            n_threads=t, critical=True, inf_cutoff=False)
-                    dt_ms = (time.perf_counter() - t0) * 1000.0
-                    if r == 0:
-                        np.testing.assert_array_equal(ph, ref)
-                    timings[t].append(dt_ms)
-            med_map = {str(t): round(median(timings[t]), 3) for t in thread_counts}
-            results["thread_scaling"][label] = {
-                "construction": c,
-                "shape": list(arr.shape),
-                "intervals": int(len(ref)),
-                "identical_output_round0": True,
-                "median_ms": med_map,
-                "raw_ms": {str(t): [round(x, 3) for x in timings[t]] for t in thread_counts},
-            }
-            print(f"  {label:16s}: " + "  ".join(f"{t}t={med_map[str(t)]:.0f}ms" for t in thread_counts))
-
-        crit_checks = {}
-        for label, spec in [
-            ("bonsai_128_3d", {"kind": "file", "path": str(p128)}),
-            ("noise_20_4d", {"kind": "uniform", "shape": [20, 20, 20, 20], "seed": 107}),
-        ]:
-            arr = make_array_local(spec)
-            for c in ["V", "T"]:
-                a = cripser.compute_ph(arr, filtration=c, maxdim=arr.ndim - 1, n_threads=0, critical=True, inf_cutoff=False)
-                b = cripser.compute_ph(arr, filtration=c, maxdim=arr.ndim - 1, n_threads=1, critical=False, inf_cutoff=False)
-                np.testing.assert_array_equal(a, b)
-                crit_checks[f"{label}_{c}"] = {"rows": int(len(a)), "identical_output": True}
-        results["critical_vs_full_identical"] = crit_checks
-        print("  critical=True vs critical=False identical:", crit_checks)
-
+        results.update(options_matrix={}, representatives=[], euler_curve=[], zigzag=[], thread_scaling={})
+        for label, spec, c in [("noise_4096_2d", uniform(4096, 4096), "V"),
+                               ("bonsai_256_3d_V", dict(kind="file", path=str(p256)), "V"),
+                               ("bonsai_256_3d_T", dict(kind="file", path=str(p256)), "T"),
+                               ("noise_128_3d", uniform(128, 128, 128), "V"),
+                               ("noise_36_4d", uniform(36, 36, 36, 36), "V")]:
+            x = make_array_local(spec)
+            methods = {str(n): _method(x, str(n), c) for n in (1, 2, 4, 8, 0)}
+            ref = methods["1"]().tobytes()
+            for fn in methods.values():
+                if fn().tobytes() != ref:
+                    raise AssertionError(f"Output depends on worker count for {label}")
+            del ref
+            results["thread_scaling"][label] = _measure(methods, runs)
         # 3. Option matrix
         print("\n=== 3. Feature & Option Matrix ===")
         opt_datasets = [
@@ -459,23 +314,12 @@ def main() -> None:
                 extra = dict(kw)
                 if oname == "periodic":
                     extra["maxdim"] = ndim
-                t_res = run_worker(worker_file, {
-                    "spec": spec, "method": "cripser_opt", "construction": "V",
-                    "mode": "time", "warmup": warmup, "runs": runs, "kwargs": extra,
-                }, timeout_s=120.0)
-                if t_res["status"] != "ok":
-                    raise RuntimeError(f"OPTION BENCHMARK FAILED on {dname} {oname} (time): {t_res}")
-                m_res = run_worker(worker_file, {
-                    "spec": spec, "method": "cripser_opt", "construction": "V",
-                    "mode": "mem", "kwargs": extra,
-                }, timeout_s=120.0)
-                if m_res["status"] != "ok":
-                    raise RuntimeError(f"OPTION BENCHMARK FAILED on {dname} {oname} (mem): {m_res}")
-                entry = {
-                    "median_ms": t_res.get("median_ms"),
-                    "peak_rss_mib": m_res.get("peak_rss_mib"),
-                    "intervals": m_res.get("counts", [None])[0],
-                }
+                x = make_array_local(spec)
+                fn = _method(x, "options", "V", **extra)
+                fn()
+                entry = _measure({oname: fn}, runs)[oname]
+                mem = _peak(spec, "options", "V", **extra)
+                entry.update(peak_rss_mib=mem["peak_rss_mib"], intervals=mem["rows"])
                 results["options_matrix"][dname][oname] = entry
                 print(f"  {dname:15s} {oname:15s}: {entry['median_ms']:.1f} ms / {entry['peak_rss_mib']:.0f} MiB ({entry['intervals']} bars)")
 
@@ -540,7 +384,7 @@ def main() -> None:
             for p in coeffs:
                 zz = cripser.compute_zigzag(masks, coeff=p)
                 times_ms = []
-                for _ in range(3 if not args.quick else 1):
+                for _ in range(3):
                     t0 = time.perf_counter()
                     zz = cripser.compute_zigzag(masks, coeff=p)
                     times_ms.append((time.perf_counter() - t0) * 1000.0)
@@ -578,7 +422,7 @@ def main() -> None:
         }
         print("  ", results["coeff_diff_64_cubed"])
 
-    args.out.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    args.out.write_text(json.dumps(results, indent=2, allow_nan=False), encoding="utf-8")
     print(f"\nSaved results to {args.out}")
 
 
