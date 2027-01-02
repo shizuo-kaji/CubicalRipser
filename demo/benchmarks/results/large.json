@@ -1,0 +1,167 @@
+{
+  "system": {
+    "python": "3.13.18",
+    "numpy": "2.5.5",
+    "cripser": "0.2.0",
+    "source_digest": "bae11447e237fd333714a8ac1e180a3e5a1b10f7d32a1ab5f55fa5a2183cb563",
+    "script_sha256": "5e7e1e280c9cc43139fac4651d4d6864722da90eb7bcc7c9ccb5f66e6a654b61",
+    "gudhi": "3.13.0",
+    "scikit-learn": "1.10.0",
+    "flash-cubical": "0.1.0",
+    "git_commit": "1e0393c3ddff0ab17895d217072febba51b68abb"
+  },
+  "settings": {
+    "warmup": 0,
+    "runs": 0,
+    "seed": 107,
+    "quick": false
+  },
+  "head_to_head": [
+    {
+      "dataset": "bonsai256",
+      "shape": [
+        256,
+        256,
+        256
+      ],
+      "construction": "V",
+      "input_sha256": "f58e8a164c9b15c3736f2934c26a7a83497c4391a5ce8121fcd2130412347023",
+      "methods": {
+        "0": {
+          "peak_rss_mib": 502.11328125,
+          "rows": 92828,
+          "sha256": "725b2e09b18b1cf2602a30b2b1ecae3b97c38708adcc7eda53655fd183c477da",
+          "counts": [
+            13751,
+            46777,
+            32300
+          ],
+          "essential": 1
+        },
+        "1": {
+          "peak_rss_mib": 498.78125,
+          "rows": 92828,
+          "sha256": "725b2e09b18b1cf2602a30b2b1ecae3b97c38708adcc7eda53655fd183c477da",
+          "counts": [
+            13751,
+            46777,
+            32300
+          ],
+          "essential": 1
+        },
+        "gudhi_cc": {
+          "peak_rss_mib": 10997.15234375,
+          "rows": 92828,
+          "sha256": "725b2e09b18b1cf2602a30b2b1ecae3b97c38708adcc7eda53655fd183c477da",
+          "counts": [
+            13751,
+            46777,
+            32300
+          ],
+          "essential": 1
+        },
+        "gudhi_sk": {
+          "peak_rss_mib": 11040.95703125,
+          "rows": 92828,
+          "sha256": "725b2e09b18b1cf2602a30b2b1ecae3b97c38708adcc7eda53655fd183c477da",
+          "counts": [
+            13751,
+            46777,
+            32300
+          ],
+          "essential": 1
+        },
+        "flash": {
+          "peak_rss_mib": 1696.08203125,
+          "rows": 92828,
+          "sha256": "725b2e09b18b1cf2602a30b2b1ecae3b97c38708adcc7eda53655fd183c477da",
+          "counts": [
+            13751,
+            46777,
+            32300
+          ],
+          "essential": 1
+        }
+      },
+      "rows": 92828,
+      "counts": [
+        13751,
+        46777,
+        32300
+      ],
+      "checked_against": [
+        "1",
+        "gudhi_cc",
+        "gudhi_sk",
+        "flash"
+      ]
+    },
+    {
+      "dataset": "bonsai256",
+      "shape": [
+        256,
+        256,
+        256
+      ],
+      "construction": "T",
+      "input_sha256": "f58e8a164c9b15c3736f2934c26a7a83497c4391a5ce8121fcd2130412347023",
+      "methods": {
+        "0": {
+          "peak_rss_mib": 475.203125,
+          "rows": 109008,
+          "sha256": "ae481531c936d4395c1d370e0e3efd31276368542427d405ae039a7cbc879ef3",
+          "counts": [
+            6029,
+            47330,
+            55649
+          ],
+          "essential": 1
+        },
+        "1": {
+          "peak_rss_mib": 473.98828125,
+          "rows": 109008,
+          "sha256": "ae481531c936d4395c1d370e0e3efd31276368542427d405ae039a7cbc879ef3",
+          "counts": [
+            6029,
+            47330,
+            55649
+          ],
+          "essential": 1
+        },
+        "gudhi_cc": {
+          "peak_rss_mib": 12635.18359375,
+          "rows": 109008,
+          "sha256": "ae481531c936d4395c1d370e0e3efd31276368542427d405ae039a7cbc879ef3",
+          "counts": [
+            6029,
+            47330,
+            55649
+          ],
+          "essential": 1
+        },
+        "gudhi_sk": {
+          "peak_rss_mib": 12678.8359375,
+          "rows": 109008,
+          "sha256": "ae481531c936d4395c1d370e0e3efd31276368542427d405ae039a7cbc879ef3",
+          "counts": [
+            6029,
+            47330,
+            55649
+          ],
+          "essential": 1
+        }
+      },
+      "rows": 109008,
+      "counts": [
+        6029,
+        47330,
+        55649
+      ],
+      "checked_against": [
+        "1",
+        "gudhi_cc",
+        "gudhi_sk"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "system": {
+    "python": "3.12.12",
+    "torch": "2.16.0+cpu",
+    "numpy": "2.6.0",
+    "cripser": "0.2.0",
+    "gudhi": "3.11.0",
+    "source_digest": "bae11447e237fd333714a8ac1e180a3e5a1b10f7d32a1ab5f55fa5a2183cb563",
+    "ml_script_sha256": "8ee4625095abbad2e2183eb44fcabb83cd65246a1750fbbaf38f4a9aa0ba7948",
+    "POT": "0.9.7.post1",
+    "scipy": "1.18.1",
+    "git_commit": "1e0393c3ddff0ab17895d217072febba51b68abb",
+    "device": "cpu",
+    "torch_topological": "0.1.9",
+    "layer_script_sha256": "daf41d9ded925d5c69e89323ff866a0075c821369a938f244738d505d7a3684e"
+  },
+  "filtration": "T",
+  "coeff": 11,
+  "dtype": "float64",
+  "loss": "sum of squared finite lifetimes",
+  "warmup": 1,
+  "paired_runs": 6,
+  "torch_num_threads": 1,
+  "cripser_n_threads": 1,
+  "cases": [
+    {
+      "shape": [
+        64,
+        64
+      ],
+      "seed": 17,
+      "finite_counts": [
+        476,
+        784
+      ],
+      "finite_diagrams_equal": true,
+      "loss": {
+        "cripser": 108.19633021713676,
+        "torch_topological": 108.19633021713676
+      },
+      "loss_abs_diff": 0.0,
+      "gradient_max_abs_diff": 0.0,
+      "elapsed_ms": {
+        "cripser": [
+          1.628899946808815,
+          1.310399966314435,
+          0.9539998136460781,
+          1.0622001718729734,
+          1.0326998308300972,
+          1.3156000059098005
+        ],
+        "torch_topological": [
+          10.484900092706084,
+          8.827400160953403,
+          8.345099864527583,
+          8.010399993509054,
+          8.868200005963445,
+          8.611399913206697
+        ]
+      },
+      "median_ms": {
+        "cripser": 1.1863000690937042,
+        "torch_topological": 8.71940003708005
+      },
+      "ratio_of_medians": 7.3500796840898746
+    },
+    {
+      "shape": [
+        32,
+        32,
+        32
+      ],
+      "seed": 18,
+      "finite_counts": [
+        1358,
+        5677,
+        3844
+      ],
+      "finite_diagrams_equal": true,
+      "loss": {
+        "cripser": 546.163871300764,
+        "torch_topological": 546.1638713007638
+      },
+      "loss_abs_diff": 1.1368683772161603e-13,
+      "gradient_max_abs_diff": 4.440892098500626e-16,
+      "elapsed_ms": {
+        "cripser": [
+          12.564199976623058,
+          12.526300037279725,
+          12.231800006702542,
+          12.167700100690126,
+          12.157400138676167,
+          12.631300138309598
+        ],
+        "torch_topological": [
+          167.7363000344485,
+          168.8695999328047,
+          171.2962999008596,
+          165.6832001172006,
+          188.28839994966984,
+          184.82969980686903
+        ]
+      },
+      "median_ms": {
+        "cripser": 12.379050021991134,
+        "torch_topological": 170.08294991683215
+      },
+      "ratio_of_medians": 13.739580146673873
+    }
+  ]
+}

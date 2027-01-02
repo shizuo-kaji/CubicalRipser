@@ -142,7 +142,8 @@ repetitions and infinite deaths. The [benchmarks](docs/benchmarks.md#performance
 compare time and peak memory, show where specialized algorithms are faster
 and measure the cost of a training step with precomputed targets.
 
-Start with the [offline checks](demo/benchmarks/README.md#offline-checks)
+[Regenerate the figures and tables](demo/benchmarks/README.md#using-the-recorded-measurements)
+from the individual measurements or run the [offline checks](demo/benchmarks/README.md#offline-checks)
 for intervals, losses and gradients. The larger experiments use synthetic
 arrays, the [Bonsai CT volume](docs/python-api.md#downloaded-volumes) and
 public [spleen CT data](demo/benchmarks/README.md#learning-experiments).

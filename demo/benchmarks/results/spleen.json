@@ -1,0 +1,1133 @@
+{
+  "system": {
+    "python": "3.13.18",
+    "torch": "2.16.0+cu135",
+    "numpy": "2.5.5",
+    "cripser": "0.2.0",
+    "gudhi": "3.13.0",
+    "source_digest": "bae11447e237fd333714a8ac1e180a3e5a1b10f7d32a1ab5f55fa5a2183cb563",
+    "ml_script_sha256": "8ee4625095abbad2e2183eb44fcabb83cd65246a1750fbbaf38f4a9aa0ba7948",
+    "POT": "0.9.7.post1",
+    "scipy": "1.18.1",
+    "git_commit": "1e0393c3ddff0ab17895d217072febba51b68abb",
+    "device": "cuda",
+    "nibabel": "5.5.0",
+    "spleen_script_sha256": "b992050bed799408f35ac86f5971e75c23916096967146ac39c303f3e375ce90"
+  },
+  "dataset": "MSD Task09_Spleen",
+  "archive_sha256": "dfeba347daae4fb08c38f4d243ab606b28b91b206ffc445ec55c35489fa65e60",
+  "splits": {
+    "train": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29
+    ],
+    "validation": [
+      30,
+      31,
+      32,
+      33,
+      34,
+      35
+    ],
+    "test": [
+      36,
+      37,
+      38,
+      39,
+      40,
+      41
+    ]
+  },
+  "seed": 107,
+  "shape": [
+    48,
+    48,
+    48
+  ],
+  "window_hu": [
+    -125,
+    275
+  ],
+  "resampling": [
+    "trilinear",
+    "nearest-exact"
+  ],
+  "optimizer": "Adam",
+  "epochs": 30,
+  "batch_size": 4,
+  "lr": 0.002,
+  "training": {
+    "validation_dice": [
+      3.0004461137878025e-09,
+      3.0004461137878025e-09,
+      3.0004461137878025e-09,
+      3.0004461137878025e-09,
+      3.0004461137878025e-09,
+      3.0004461137878025e-09,
+      0.41780027747154236,
+      0.603755533695221,
+      0.520097553730011,
+      0.5485789179801941,
+      0.5366608500480652,
+      0.5888173580169678,
+      0.5344330072402954,
+      0.6505801677703857,
+      0.603868842124939,
+      0.518650233745575,
+      0.6367027163505554,
+      0.5930746793746948,
+      0.6639221906661987,
+      0.6626900434494019,
+      0.6912810206413269,
+      0.7085677981376648,
+      0.6335862278938293,
+      0.7562930583953857,
+      0.7515286207199097,
+      0.752818763256073,
+      0.6689842939376831,
+      0.6339067220687866,
+      0.7586550712585449,
+      0.7254698276519775
+    ],
+    "peak_allocated_bytes": 426187264
+  },
+  "native_threads": {
+    "cripser": 0,
+    "cripser_one": 1
+  },
+  "maps_per_call": 1,
+  "targets_verified": true,
+  "warmup": 1,
+  "paired_runs": 3,
+  "checkpoints": {
+    "initial": {
+      "epoch": 0,
+      "cases": [
+        {
+          "prediction_sha256": "179b29db97f193886086bd2fce88bf523eb3865b35a85c6e124733c0417b78d3",
+          "duplicate_fraction": 0.8305483217592593,
+          "loss": {
+            "cripser": 0.29248833656311035,
+            "cripser_one": 0.29248833656311035,
+            "gudhi": 0.29248833656311035
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.00035315752029418945,
+          "gradient_l1_diff": 0.015177726745605469,
+          "gradient_voxels_diff_gt_1e-6": 290,
+          "timings_ms": {
+            "cripser": [
+              47.48059995472431,
+              44.95899984613061,
+              44.866800075396895
+            ],
+            "cripser_one": [
+              45.72400008328259,
+              45.128499856218696,
+              44.976399978622794
+            ],
+            "gudhi": [
+              571.2468000128865,
+              540.8580999355763,
+              470.1626000460237
+            ]
+          },
+          "median_ms": {
+            "cripser": 44.95899984613061,
+            "cripser_one": 45.128499856218696,
+            "gudhi": 540.8580999355763
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 36,
+          "dice": 2.481389538289136e-09,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            0,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        },
+        {
+          "prediction_sha256": "463ad8fa250b901a33e82911679c5f1f536bf9cffa883cb2cb530052919c3cb3",
+          "duplicate_fraction": 0.8307653356481481,
+          "loss": {
+            "cripser_one": 0.2926328778266907,
+            "gudhi": 0.2926328778266907,
+            "cripser": 0.2926328778266907
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0006902813911437988,
+          "gradient_l1_diff": 0.011205315589904785,
+          "gradient_voxels_diff_gt_1e-6": 162,
+          "timings_ms": {
+            "cripser": [
+              42.1339999884367,
+              40.75010004453361,
+              38.96789997816086
+            ],
+            "cripser_one": [
+              40.357000194489956,
+              40.99919996224344,
+              40.26839998550713
+            ],
+            "gudhi": [
+              440.01460005529225,
+              394.41270008683205,
+              393.7619999051094
+            ]
+          },
+          "median_ms": {
+            "cripser": 40.75010004453361,
+            "cripser_one": 40.357000194489956,
+            "gudhi": 394.41270008683205
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 37,
+          "dice": 1.2706480312374424e-09,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            0,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        },
+        {
+          "prediction_sha256": "e2e0160a56fda9f5cfe0e2109838827fd2401b805b1daa8a416989206785420c",
+          "duplicate_fraction": 0.8297345196759259,
+          "loss": {
+            "gudhi": 0.292568176984787,
+            "cripser": 0.292568176984787,
+            "cripser_one": 0.292568176984787
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0007550716400146484,
+          "gradient_l1_diff": 0.011669397354125977,
+          "gradient_voxels_diff_gt_1e-6": 174,
+          "timings_ms": {
+            "cripser": [
+              39.97179982252419,
+              40.02349986694753,
+              40.21360003389418
+            ],
+            "cripser_one": [
+              40.7942000310868,
+              44.12820003926754,
+              40.903500048443675
+            ],
+            "gudhi": [
+              451.7039000056684,
+              425.05370010621846,
+              426.6534000635147
+            ]
+          },
+          "median_ms": {
+            "cripser": 40.02349986694753,
+            "cripser_one": 40.903500048443675,
+            "gudhi": 426.6534000635147
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 38,
+          "dice": 2.2123893828052132e-09,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            0,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        },
+        {
+          "prediction_sha256": "3915f16312c7d4c8d4504ffd9de617bb7489ba5bbb2b44996d4d97f88c5a807e",
+          "duplicate_fraction": 0.8220847800925926,
+          "loss": {
+            "cripser": 0.2926883399486542,
+            "cripser_one": 0.2926883399486542,
+            "gudhi": 0.2926883399486542
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0006641745567321777,
+          "gradient_l1_diff": 0.018505573272705078,
+          "gradient_voxels_diff_gt_1e-6": 354,
+          "timings_ms": {
+            "cripser": [
+              46.94249993190169,
+              45.139900175854564,
+              44.99400011263788
+            ],
+            "cripser_one": [
+              45.782900182530284,
+              45.08349997922778,
+              44.4694000761956
+            ],
+            "gudhi": [
+              414.1795998439193,
+              456.16040006279945,
+              450.31829993240535
+            ]
+          },
+          "median_ms": {
+            "cripser": 45.139900175854564,
+            "cripser_one": 45.08349997922778,
+            "gudhi": 450.31829993240535
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 39,
+          "dice": 2.392344544688285e-09,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            0,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        },
+        {
+          "prediction_sha256": "1f848fc4e775c339bf62fc147263c3205f21dcf8a0ba1def9d14216d75f9e1bc",
+          "duplicate_fraction": 0.8398075810185185,
+          "loss": {
+            "cripser_one": 0.29259392619132996,
+            "gudhi": 0.29259392619132996,
+            "cripser": 0.29259392619132996
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0004984736442565918,
+          "gradient_l1_diff": 0.032791733741760254,
+          "gradient_voxels_diff_gt_1e-6": 744,
+          "timings_ms": {
+            "cripser": [
+              50.491499947384,
+              49.658000003546476,
+              49.36870001256466
+            ],
+            "cripser_one": [
+              47.754199942573905,
+              48.72109997086227,
+              46.343599911779165
+            ],
+            "gudhi": [
+              498.36960015818477,
+              498.1530001387,
+              496.9713999889791
+            ]
+          },
+          "median_ms": {
+            "cripser": 49.658000003546476,
+            "cripser_one": 47.754199942573905,
+            "gudhi": 498.1530001387
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 40,
+          "dice": 2.0790020816008337e-09,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            0,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        },
+        {
+          "prediction_sha256": "86ae3210937ec887940bc0e11b96ce8f6cb8f969be2bbeef86e366b1b28f9c9c",
+          "duplicate_fraction": 0.8321216724537037,
+          "loss": {
+            "gudhi": 0.29253265261650085,
+            "cripser": 0.29253265261650085,
+            "cripser_one": 0.29253265261650085
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.000601649284362793,
+          "gradient_l1_diff": 0.03660428524017334,
+          "gradient_voxels_diff_gt_1e-6": 775,
+          "timings_ms": {
+            "cripser": [
+              49.69530017115176,
+              53.27350017614663,
+              48.461199970915914
+            ],
+            "cripser_one": [
+              46.37009999714792,
+              49.28789986297488,
+              45.65489990636706
+            ],
+            "gudhi": [
+              581.4079998526722,
+              582.0939000695944,
+              533.2971001043916
+            ]
+          },
+          "median_ms": {
+            "cripser": 49.69530017115176,
+            "cripser_one": 46.37009999714792,
+            "gudhi": 581.4079998526722
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 41,
+          "dice": 8.333333134658005e-09,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            0,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        }
+      ],
+      "mean_dice": 3.1281846002428892e-09,
+      "mean_betti_l1": 1,
+      "median_case_ms": {
+        "cripser": 45.04945001099259,
+        "cripser_one": 45.10599991772324,
+        "gudhi": 474.2356500355527
+      },
+      "ratio_of_medians": 10.527001992695443,
+      "max_loss_abs_diff": 0.0,
+      "max_gradient_abs_diff": 0.0007550716400146484,
+      "mean_duplicate_fraction": 0.8308437017746914
+    },
+    "validation_best": {
+      "epoch": 29,
+      "cases": [
+        {
+          "prediction_sha256": "83c230af9d048f5cffb960b1f52ac7ce63ad24042b9a683eb4aeaf435382730c",
+          "duplicate_fraction": 0.04899088541666663,
+          "loss": {
+            "cripser": 0.7314543724060059,
+            "cripser_one": 0.7314543724060059,
+            "gudhi": 0.7314543724060059
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 1.0693445801734924e-05,
+          "gradient_l1_diff": 2.138689160346985e-05,
+          "gradient_voxels_diff_gt_1e-6": 2,
+          "timings_ms": {
+            "cripser": [
+              34.62680010125041,
+              35.18599993549287,
+              32.449099933728576
+            ],
+            "cripser_one": [
+              31.281600007787347,
+              31.915900064632297,
+              31.33480018004775
+            ],
+            "gudhi": [
+              333.83819996379316,
+              332.94589980505407,
+              319.7059000376612
+            ]
+          },
+          "median_ms": {
+            "cripser": 34.62680010125041,
+            "cripser_one": 31.33480018004775,
+            "gudhi": 332.94589980505407
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 36,
+          "dice": 0.7370479106903076,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            2,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        },
+        {
+          "prediction_sha256": "30e2dc6cfd883eb7210ea263351339fdb2bf8d1fc4adb1c107a4e849b00a07ce",
+          "duplicate_fraction": 0.03947844328703709,
+          "loss": {
+            "cripser_one": 0.03634079173207283,
+            "gudhi": 0.03634079173207283,
+            "cripser": 0.03634079173207283
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0,
+          "gradient_l1_diff": 0.0,
+          "gradient_voxels_diff_gt_1e-6": 0,
+          "timings_ms": {
+            "cripser": [
+              31.16860007867217,
+              32.3121000546962,
+              30.657600145787
+            ],
+            "cripser_one": [
+              29.862199909985065,
+              29.340799897909164,
+              29.749799985438585
+            ],
+            "gudhi": [
+              306.13659997470677,
+              303.36609994992614,
+              329.76330001838505
+            ]
+          },
+          "median_ms": {
+            "cripser": 31.16860007867217,
+            "cripser_one": 29.749799985438585,
+            "gudhi": 306.13659997470677
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 37,
+          "dice": 0.8414633870124817,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "8eea5916aa6273d9ab5cb17d6f36a4451034739f76526776153cf308b8e4e4ef",
+          "duplicate_fraction": 0.0459165219907407,
+          "loss": {
+            "gudhi": 0.09353375434875488,
+            "cripser": 0.09353375434875488,
+            "cripser_one": 0.09353375434875488
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0,
+          "gradient_l1_diff": 0.0,
+          "gradient_voxels_diff_gt_1e-6": 0,
+          "timings_ms": {
+            "cripser": [
+              33.20190007798374,
+              31.23629977926612,
+              32.378399977460504
+            ],
+            "cripser_one": [
+              30.973199987784028,
+              30.43680009432137,
+              29.84259999357164
+            ],
+            "gudhi": [
+              333.60889996401966,
+              334.3596998602152,
+              324.3922998663038
+            ]
+          },
+          "median_ms": {
+            "cripser": 32.378399977460504,
+            "cripser_one": 30.43680009432137,
+            "gudhi": 333.60889996401966
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 38,
+          "dice": 0.7460869550704956,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "6dd89e61c640795d49a4ab927d93dcfe0e06303c8f58a7a5b30b04ec5bb3f5cd",
+          "duplicate_fraction": 0.04455114293981477,
+          "loss": {
+            "cripser": 0.25428953766822815,
+            "cripser_one": 0.25428953766822815,
+            "gudhi": 0.25428953766822815
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0,
+          "gradient_l1_diff": 0.0,
+          "gradient_voxels_diff_gt_1e-6": 0,
+          "timings_ms": {
+            "cripser": [
+              32.43830008432269,
+              35.123900044709444,
+              33.541500102728605
+            ],
+            "cripser_one": [
+              31.477599870413542,
+              31.72580013051629,
+              31.53839986771345
+            ],
+            "gudhi": [
+              345.18279996700585,
+              355.4704999551177,
+              339.33859993703663
+            ]
+          },
+          "median_ms": {
+            "cripser": 33.541500102728605,
+            "cripser_one": 31.53839986771345,
+            "gudhi": 345.18279996700585
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 39,
+          "dice": 0.8204570412635803,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "ae9dafff0bccbf10d7c4dce17a1435a91afd0e2e7af5eee9981645959389c8f7",
+          "duplicate_fraction": 0.06022135416666663,
+          "loss": {
+            "cripser_one": 0.03847699612379074,
+            "gudhi": 0.03847699612379074,
+            "cripser": 0.03847699612379074
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 8.955132216215134e-05,
+          "gradient_l1_diff": 0.00017910264432430267,
+          "gradient_voxels_diff_gt_1e-6": 2,
+          "timings_ms": {
+            "cripser": [
+              34.429899882525206,
+              39.60539982654154,
+              36.8474000133574
+            ],
+            "cripser_one": [
+              33.04629982449114,
+              32.954900059849024,
+              32.77479996904731
+            ],
+            "gudhi": [
+              320.96470007672906,
+              335.6214000377804,
+              322.57129997015
+            ]
+          },
+          "median_ms": {
+            "cripser": 36.8474000133574,
+            "cripser_one": 32.954900059849024,
+            "gudhi": 322.57129997015
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 40,
+          "dice": 0.8257713317871094,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "6aafa2e3828302ecf2fd9f24549da4387d467c77127001ad3e530318f6396cd0",
+          "duplicate_fraction": 0.06167715567129628,
+          "loss": {
+            "gudhi": 1.4625205993652344,
+            "cripser": 1.4625205993652344,
+            "cripser_one": 1.4625205993652344
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 8.869264274835587e-05,
+          "gradient_l1_diff": 0.00017738528549671173,
+          "gradient_voxels_diff_gt_1e-6": 2,
+          "timings_ms": {
+            "cripser": [
+              39.32340000756085,
+              40.595100028440356,
+              41.01029993034899
+            ],
+            "cripser_one": [
+              34.25040002912283,
+              34.15509988553822,
+              35.27410002425313
+            ],
+            "gudhi": [
+              410.7621000148356,
+              403.0807998497039,
+              377.6942000258714
+            ]
+          },
+          "median_ms": {
+            "cripser": 40.595100028440356,
+            "cripser_one": 34.25040002912283,
+            "gudhi": 403.0807998497039
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 41,
+          "dice": 0.6125654578208923,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            3,
+            0,
+            0
+          ],
+          "betti_l1": 2
+        }
+      ],
+      "mean_dice": 0.7638986706733704,
+      "mean_betti_l1": 0.5,
+      "median_case_ms": {
+        "cripser": 34.08415010198951,
+        "cripser_one": 31.4366000238806,
+        "gudhi": 333.27739988453686
+      },
+      "ratio_of_medians": 9.778075700502308,
+      "max_loss_abs_diff": 0.0,
+      "max_gradient_abs_diff": 8.955132216215134e-05,
+      "mean_duplicate_fraction": 0.050139250578703685
+    },
+    "midpoint": {
+      "epoch": 15,
+      "cases": [
+        {
+          "prediction_sha256": "450d41d6ee10583d25fc92ff7cb18b5d308eb128ff887e3681a80c5c98313a68",
+          "duplicate_fraction": 0.04208260995370372,
+          "loss": {
+            "cripser": 0.10130729526281357,
+            "cripser_one": 0.10130729526281357,
+            "gudhi": 0.10130729526281357
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0007241964340209961,
+          "gradient_l1_diff": 0.0014483928680419922,
+          "gradient_voxels_diff_gt_1e-6": 2,
+          "timings_ms": {
+            "cripser": [
+              32.96760004013777,
+              33.869999926537275,
+              35.80969991162419
+            ],
+            "cripser_one": [
+              33.29269983805716,
+              32.438699854537845,
+              32.47329988516867
+            ],
+            "gudhi": [
+              317.6839998923242,
+              317.3489000182599,
+              323.3719998970628
+            ]
+          },
+          "median_ms": {
+            "cripser": 33.869999926537275,
+            "cripser_one": 32.47329988516867,
+            "gudhi": 317.6839998923242
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 36,
+          "dice": 0.6419327259063721,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "bf511568811542e4279c092b91b109b90f903f15f41e0a7e21d6f7e8fcd037bd",
+          "duplicate_fraction": 0.0312319155092593,
+          "loss": {
+            "cripser_one": 0.10135326534509659,
+            "gudhi": 0.10135326534509659,
+            "cripser": 0.10135326534509659
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0,
+          "gradient_l1_diff": 0.0,
+          "gradient_voxels_diff_gt_1e-6": 0,
+          "timings_ms": {
+            "cripser": [
+              34.83889997005463,
+              37.96579991467297,
+              32.63570019043982
+            ],
+            "cripser_one": [
+              32.92139992117882,
+              32.55090001039207,
+              31.37760004028678
+            ],
+            "gudhi": [
+              314.5630999933928,
+              313.65200015716255,
+              305.03889988176525
+            ]
+          },
+          "median_ms": {
+            "cripser": 34.83889997005463,
+            "cripser_one": 32.55090001039207,
+            "gudhi": 313.65200015716255
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 37,
+          "dice": 0.7118126153945923,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "e99115b28076892ad0ba3620cafa2c25dda4f255f8f6c3724a29a9c4a022ea78",
+          "duplicate_fraction": 0.04129593460648151,
+          "loss": {
+            "gudhi": 0.09908172488212585,
+            "cripser": 0.09908172488212585,
+            "cripser_one": 0.09908172488212585
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0,
+          "gradient_l1_diff": 0.0,
+          "gradient_voxels_diff_gt_1e-6": 0,
+          "timings_ms": {
+            "cripser": [
+              36.72210010699928,
+              34.88509985618293,
+              35.52999999374151
+            ],
+            "cripser_one": [
+              31.650800025090575,
+              31.880900030955672,
+              32.046099891886115
+            ],
+            "gudhi": [
+              330.12980013154447,
+              322.70869985222816,
+              328.19440006278455
+            ]
+          },
+          "median_ms": {
+            "cripser": 35.52999999374151,
+            "cripser_one": 31.880900030955672,
+            "gudhi": 328.19440006278455
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 38,
+          "dice": 0.5825908184051514,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "bbdea878c7f6e14327837f6c8a9176c46b33819eb296f06c275bea80ba5e6d7e",
+          "duplicate_fraction": 0.04361979166666663,
+          "loss": {
+            "cripser": 0.08767884969711304,
+            "cripser_one": 0.08767884969711304,
+            "gudhi": 0.08767884969711304
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0006442815065383911,
+          "gradient_l1_diff": 0.0012885630130767822,
+          "gradient_voxels_diff_gt_1e-6": 2,
+          "timings_ms": {
+            "cripser": [
+              36.00870002992451,
+              36.584600107744336,
+              35.375299863517284
+            ],
+            "cripser_one": [
+              31.90469997934997,
+              32.699699979275465,
+              31.865600030869246
+            ],
+            "gudhi": [
+              322.84440007060766,
+              324.63429984636605,
+              317.0572998933494
+            ]
+          },
+          "median_ms": {
+            "cripser": 36.00870002992451,
+            "cripser_one": 31.90469997934997,
+            "gudhi": 322.84440007060766
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 39,
+          "dice": 0.6829710006713867,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "3779cb0d5683a648b4a8307ad08bdb8f09f41b1685ff213431422711e2c2774d",
+          "duplicate_fraction": 0.05829535590277779,
+          "loss": {
+            "cripser_one": 0.06586932390928268,
+            "gudhi": 0.06586932390928268,
+            "cripser": 0.06586932390928268
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 0.0,
+          "gradient_l1_diff": 0.0,
+          "gradient_voxels_diff_gt_1e-6": 0,
+          "timings_ms": {
+            "cripser": [
+              38.551799952983856,
+              37.41690004244447,
+              37.277199793607
+            ],
+            "cripser_one": [
+              32.5080999173224,
+              35.433199955150485,
+              34.44690001197159
+            ],
+            "gudhi": [
+              329.6972999814898,
+              342.91369980201125,
+              323.37250001728535
+            ]
+          },
+          "median_ms": {
+            "cripser": 37.41690004244447,
+            "cripser_one": 34.44690001197159,
+            "gudhi": 329.6972999814898
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 40,
+          "dice": 0.7304075360298157,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            1,
+            0,
+            0
+          ],
+          "betti_l1": 0
+        },
+        {
+          "prediction_sha256": "77d1da4a2d4d22f0cc38c346db067c0f94a050d2ef82d3a733810c87dcaae0f4",
+          "duplicate_fraction": 0.05947084780092593,
+          "loss": {
+            "gudhi": 0.3791155517101288,
+            "cripser": 0.3791155517101288,
+            "cripser_one": 0.3791155517101288
+          },
+          "loss_abs_diff": 0.0,
+          "gradient_max_abs_diff": 5.0961971282958984e-06,
+          "gradient_l1_diff": 1.0192394256591797e-05,
+          "gradient_voxels_diff_gt_1e-6": 2,
+          "timings_ms": {
+            "cripser": [
+              35.292800050228834,
+              38.355300202965736,
+              38.50600006990135
+            ],
+            "cripser_one": [
+              34.12900003604591,
+              33.575400011613965,
+              34.20379990711808
+            ],
+            "gudhi": [
+              323.10929987579584,
+              340.8016001340002,
+              325.3269998822361
+            ]
+          },
+          "median_ms": {
+            "cripser": 38.355300202965736,
+            "cripser_one": 34.12900003604591,
+            "gudhi": 325.3269998822361
+          },
+          "peak_extra_allocated_bytes": {
+            "cripser": 885760,
+            "cripser_one": 885760,
+            "gudhi": 443392
+          },
+          "case": 41,
+          "dice": 0.3979932963848114,
+          "true_betti": [
+            1,
+            0,
+            0
+          ],
+          "predicted_betti": [
+            2,
+            0,
+            0
+          ],
+          "betti_l1": 1
+        }
+      ],
+      "mean_dice": 0.6246179938316345,
+      "mean_betti_l1": 0.16666666666666666,
+      "median_case_ms": {
+        "cripser": 35.76935001183301,
+        "cripser_one": 32.51209994778037,
+        "gudhi": 324.0856999764219
+      },
+      "ratio_of_medians": 9.06043022501694,
+      "max_loss_abs_diff": 0.0,
+      "max_gradient_abs_diff": 0.0007241964340209961,
+      "mean_duplicate_fraction": 0.04599940923996915
+    }
+  }
+}

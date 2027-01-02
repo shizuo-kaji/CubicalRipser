@@ -73,6 +73,12 @@ jobs:
             python -m pytest -q -rs
           fi
 
+      - name: Check gradients and regenerate benchmark figures offline
+        if: runner.os == 'Linux'
+        run: |
+          python -m demo.benchmarks.run_ml_benchmarks --section verify --out results/verify.json
+          python -m demo.benchmarks.make_figures --results-dir demo/benchmarks/results --out-dir results/figures
+
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:

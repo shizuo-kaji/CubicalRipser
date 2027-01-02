@@ -2,6 +2,9 @@
 # This file is part of CubicalRipser. See LICENSE and COPYING for details.
 """Check the inputs to the published comparisons without running the experiments."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -73,3 +76,32 @@ def test_replay_requires_the_same_predictions_and_balanced_order():
                    dict(runs=runs[::-1]), dict(runs=runs[:2])):
         with pytest.raises(ValueError):
             figures._replay_estimates(ct, {**replay, **change})
+
+
+def test_recorded_training_protocol():
+    directory = Path(core.__file__).parent / "results"
+    if not directory.exists():
+        pytest.skip("Benchmark records are distributed with the repository")
+    mpl = pytest.importorskip("matplotlib")
+    with mpl.rc_context():
+        from demo.benchmarks import make_figures as figures
+
+    names = ("core", "large", "step", "spleen", "segmentation", "layer")
+    data = [json.loads((directory / (n + ".json")).read_text(encoding="utf-8")) for n in names]
+    figures._check_results(*data)
+    ct, seg = data[3:5]
+    other = json.loads((directory / "segmentation-default.json").read_text(encoding="utf-8"))
+    figures._check_results(*data[:4], other, data[5])
+    for key in ("segmentation_2d", "segmentation_3d"):
+        assert seg[key]["protocol"]["cudnn_deterministic"]
+        assert seg[key]["splits"] == other[key]["splits"]
+    for record, key, value in (
+        (ct["checkpoints"], "extra", ct["checkpoints"]["initial"]),
+        (ct, "targets_verified", False),
+        (seg["segmentation_2d"]["protocol"], "warmup_epochs", 1),
+        (seg["segmentation_3d"]["splits"][0]["test"], "unique_masks", 6),
+    ):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setitem(record, key, value)
+            with pytest.raises(ValueError):
+                figures._check_results(*data)

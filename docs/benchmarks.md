@@ -4,8 +4,9 @@
 
 ## Performance comparison
 
-These measurements use the computation code in **0.2.0**. Record the
-Git commit when comparing builds. Start with the [offline checks](../demo/benchmarks/README.md#offline-checks)
+These measurements use the computation code in **0.2.0**. The
+[recorded measurements](../demo/benchmarks/README.md#using-the-recorded-measurements)
+include the individual trials. Start with the [offline checks](../demo/benchmarks/README.md#offline-checks)
 or [run the full comparison](../demo/benchmarks/README.md#intervals-and-memory).
 Times and peak memory depend on the input and the system. Compare methods
 within each table.
@@ -25,14 +26,14 @@ multiplicities and infinite deaths. The intervals agreed exactly.
 
 | Input | V/T | CR auto | CR (1) | GUDHI CC | GUDHI SK | Flash |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Uniform noise 10⁶ | V | 15.2 | 33.9 | 635 | 9.9 | — |
-| Uniform noise 10⁶ | T | 15.8 | 34.5 | 733 | 10.0 | — |
-| Uniform noise 1024² | V | 66.2 | 79.4 | 1,992 | 2,126 | — |
-| Uniform noise 1024² | T | 73.6 | 88.3 | 2,751 | 42.7 | — |
-| Bonsai CT 128³ | V | 95.7 | 341 | 8,222 | 8,186 | 485 |
-| Bonsai CT 128³ | T | 72.2 | 288 | 9,788 | 9,738 | — |
-| Uniform noise 20⁴ | V | 85.3 | 250 | 1,686 | 1,804 | — |
-| Uniform noise 20⁴ | T | 70.4 | 231 | 2,027 | 2,007 | — |
+| Uniform noise 10⁶ | V | 14.8 | 33.7 | 537 | 9.8 | — |
+| Uniform noise 10⁶ | T | 15.9 | 35.0 | 700 | 9.9 | — |
+| Uniform noise 1024² | V | 66.0 | 79.4 | 1,912 | 1,927 | — |
+| Uniform noise 1024² | T | 70.4 | 87.8 | 2,562 | 44.1 | — |
+| Bonsai CT 128³ | V | 93.0 | 326 | 7,797 | 7,689 | 470 |
+| Bonsai CT 128³ | T | 72.8 | 282 | 9,378 | 9,512 | — |
+| Uniform noise 20⁴ | V | 79.0 | 230 | 1,442 | 1,422 | — |
+| Uniform noise 20⁴ | T | 66.0 | 220 | 1,814 | 1,815 | — |
 
 CR auto uses CubicalRipser's automatic scheduling. CR (1) requests one
 worker. GUDHI SK was faster on the signals and the 2D T image.
@@ -49,7 +50,7 @@ matched the V intervals.
 | Bonsai CT 256³ | Intervals | CR auto | CR (1) | GUDHI CC | GUDHI SK | Flash |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | V | 92,828 | 502 | 499 | 10,997 | 11,041 | 1,696 |
-| T | 109,008 | 476 | 474 | 12,635 | 12,679 | — |
+| T | 109,008 | 475 | 474 | 12,635 | 12,679 | — |
 
 ## Options
 
@@ -112,35 +113,54 @@ from the same model weights and buffers.
 The first column of times uses only the pixel loss. The other columns
 add a count penalty with precomputed target Betti numbers. CR divides
 native workers among concurrent maps in 3D and requests one per map in
-2D. CR (1) requests one per map in both cases. The GUDHI column uses the
+2D. CR (1) requests one per map in both cases. CR parallelizes each map loss. The GUDHI
+wrapper parallelizes persistence and scores the maps in sequence. See the
 [wrapper in the benchmark script](../demo/benchmarks/README.md#learning-experiments).
 
 | Batch | Pixel only | CR | CR (1) | GUDHI wrapper |
 | --- | ---: | ---: | ---: | ---: |
-| 8 × 128² | 6.6 | 18.7 | 19.0 | 48.3 |
-| 8 × 256² | 8.7 | 36.4 | 36.4 | 184 |
-| 4 × 48³ | 9.0 | 78.0 | 60.6 | 451 |
-| 2 × 64³ | 9.9 | 114 | 120 | 1,141 |
+| 8 × 128² | 6.9 | 20.7 | 19.5 | 52.1 |
+| 8 × 256² | 9.1 | 37.2 | 38.3 | 191 |
+| 4 × 48³ | 9.5 | 86.3 | 61.1 | 480 |
+| 2 × 64³ | 9.9 | 115 | 121 | 1,147 |
 
 For the same two image batches, replacing the count penalty with
-[landscape loss](torch.md#landscape-loss) gave 43.3 and 72.0 ms per
+[landscape loss](torch.md#landscape-loss) gave 44.4 and 72.6 ms per
 update. With [Wasserstein loss](torch.md#wasserstein-loss) the updates
-took 39.7 and 79.0 ms. Both losses use the full target masks.
+took 41.0 and 81.4 ms. Both losses use the full target masks.
 
 ### Loss values and gradients
 
-We compared the count penalty in CubicalRipser and the GUDHI wrapper on
-six held-out spleen CT scans at three training checkpoints. The losses
-matched on all 18 predictions. On 12 of them at least one input gradient
-differed by more than 10⁻⁶. See
-[gradient conventions at ties](torch.md#how-gradients-work).
-Lower computation time does not guarantee better segmentation. On the
-synthetic 3D task, adding the count loss reduced the fraction of predictions
-with all Betti numbers correct by 9.0 percentage points on average
-(paired sample standard deviation 14.7 points across five seeds).
+We evaluated the same count loss in CubicalRipser and our GUDHI wrapper.
+Across 80 random maps the largest absolute loss difference was below
+2 × 10⁻¹⁵. Input gradients agreed on all 40 continuous maps and differed
+on all 40 maps quantized to eight levels.
+See [gradient conventions at ties](torch.md#how-gradients-work).
+
+On six held-out spleen CT scans at three checkpoints, the losses matched
+on all 18 predictions. On 12 of them at least one input gradient differed
+by more than 10⁻⁶.
+
+For the validation-selected checkpoint, we also replayed each prediction
+separately with one worker, including transfers and the input gradient.
+Across four pairs of fresh processes the median times were **30.1 ms**
+for CubicalRipser and **313 ms** for the wrapper. The wrapper took
+7.50 to 10.75 times as long across the four pairs. Each process
+time is the median of six scan medians, with three calls per scan.
+The [replay protocol](../demo/benchmarks/README.md#learning-experiments)
+describes the warm-up and ordering.
+
+On the synthetic 3D task, the effect of the count loss varied across
+training runs. We compared the percentage of test predictions with all
+Betti numbers correct against pixel supervision alone. The paired change
+was **+1.8 ± 12.8 percentage points** with deterministic cuDNN convolutions
+and **-9.0 ± 14.7 points** in a separate run with the default settings
+(mean and sample standard deviation over the same five seeds).
+The runs used the same training and test masks. These observations do
+not establish a consistent gain or identify the cause of the variation.
 
 For a separate [comparison with torch-topological](../demo/benchmarks/README.md#comparison-with-an-existing-layer),
 we used a 32³ volume of distinct values and T over F₁₁. All 10,879 finite
 intervals matched. Evaluating the sum of squared finite lifetimes and
-its gradient took 15.1 ms with CubicalRipser and 203 ms with
+its gradient took 12.4 ms with CubicalRipser and 170 ms with
 torch-topological 0.1.9 (CPU, one worker, median of six alternating runs).

@@ -263,11 +263,17 @@ def _check_results(core, large, steps, ct, seg, layer):
         if any(len(row["samples_ms"][k]) != 10 for k in STEP_METHODS):
             raise ValueError("Expected ten timings per training method")
 
+    stages = ("initial", "midpoint", "validation_best")
+    if (ct["archive_sha256"] != "dfeba347daae4fb08c38f4d243ab606b28b91b206ffc445ec55c35489fa65e60"
+            or ct["seed"] != 107 or ct["targets_verified"] is not True
+            or set(ct["checkpoints"]) != set(stages)):
+        raise ValueError("Expected the three verified Task09 Spleen checkpoints")
     test = ct["splits"]["test"]
-    if (ct["shape"] != [48] * 3 or ct["checkpoints"]["midpoint"]["epoch"] != 15
+    if (ct["shape"] != [48] * 3 or ct["checkpoints"]["initial"]["epoch"] != 0
+            or ct["checkpoints"]["midpoint"]["epoch"] != 15 or ct["epochs"] != 30
             or len(test) != 6 or len(set(test)) != 6):
         raise ValueError("Expected six 48x48x48 CT cases with midpoint at epoch 15")
-    for stage in ("initial", "midpoint", "validation_best"):
+    for stage in stages:
         cases = ct["checkpoints"][stage]["cases"]
         if [r["case"] for r in cases] != test:
             raise ValueError(f"Missing or inconsistent CT cases at {stage}")
@@ -278,6 +284,14 @@ def _check_results(core, large, steps, ct, seg, layer):
     methods = {"bce_dice", "cripser_topo", "cripser_landscape"}
     for d in (2, 3):
         result = seg[f"segmentation_{d}d"]
+        protocol = result["protocol"]
+        schedule = (16, 35, 30) if d == 2 else (8, 30, 25)
+        sizes = (96, 300) if d == 2 else (48, 120)
+        if (tuple(protocol[k] for k in ("batch_size", "warmup_epochs", "finetune_epochs")) != schedule
+                or [s["seed"] for s in result["splits"]] != list(range(5))
+                or any((s["train"]["unique_masks"], s["test"]["unique_masks"]) != sizes
+                       for s in result["splits"])):
+            raise ValueError(f"Expected full {d}D training schedule and splits")
         expected = methods | {"cripser_wasserstein"} if d == 2 else methods
         if set(result["summary"]) != expected:
             raise ValueError(f"Incomplete {d}D segmentation comparison")
