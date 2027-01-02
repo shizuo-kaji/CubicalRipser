@@ -107,7 +107,7 @@ def main():
                   layer_script_sha256=hashlib.sha256(source).hexdigest())
     shapes = [(16, 16), (8, 8, 8)] if args.quick else [(64, 64), (32, 32, 32)]
     payload = {
-        "system": system, "filtration": "T", "coeff": 11, "dtype": "float64",
+        "system": system, "quick": args.quick, "filtration": "T", "coeff": 11, "dtype": "float64",
         "loss": "sum of squared finite lifetimes", "warmup": 1, "paired_runs": args.runs,
         # The two planar sweeps can run concurrently even with n_threads=1.
         "torch_num_threads": torch.get_num_threads(), "cripser_n_threads": 1,

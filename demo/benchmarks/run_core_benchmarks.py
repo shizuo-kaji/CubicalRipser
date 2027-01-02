@@ -20,6 +20,13 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+# SHA-256 of the C-order little-endian float64 values returned by
+# datasets.fetch("bonsai"), sampled at step 2 or 1 on all three axes.
+BONSAI_SHA256 = {
+    128: "bf2cbd003445bc92ea37985970560bccc135a886fb50740f4e6a6314decdc05d",
+    256: "f58e8a164c9b15c3736f2934c26a7a83497c4391a5ce8121fcd2130412347023",
+}
+
 
 def peak_rss_mib() -> float:
     if sys.platform == "win32":
@@ -53,18 +60,33 @@ def peak_rss_mib() -> float:
     unit = 2**20 if sys.platform == "darwin" else 2**10
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / unit
 
+
+def _check_bonsai(values, size):
+    if values.shape != (size,) * 3 or values.dtype.kind not in "fiu":
+        raise ValueError(f"Expected a numeric Bonsai volume of shape {(size,) * 3}")
+    digest = hashlib.sha256(np.ascontiguousarray(values, dtype="<f8")).hexdigest()
+    if digest != BONSAI_SHA256[size]:
+        raise ValueError(f"Unexpected values in bonsai{size}.npy; check the source and sampling")
+
+
 def ensure_bonsai_samples(sample_dir: Path) -> tuple[Path, Path]:
     sample_dir.mkdir(parents=True, exist_ok=True)
-    p128 = sample_dir / "bonsai128.npy"
-    p256 = sample_dir / "bonsai256.npy"
-    if not p128.exists() or not p256.exists():
+    samples = {size: sample_dir / f"bonsai{size}.npy" for size in (128, 256)}
+    missing = []
+    for size, path in samples.items():
+        if path.exists():
+            _check_bonsai(np.load(path, mmap_mode="r"), size)
+        else:
+            missing.append(size)
+    if missing:
         from cripser import datasets
         vol = np.asarray(datasets.fetch("bonsai"))
-        if not p256.exists():
-            np.save(p256, np.ascontiguousarray(vol))
-        if not p128.exists():
-            np.save(p128, np.ascontiguousarray(vol[::2, ::2, ::2]))
-    return p128, p256
+        for size in missing:
+            step = 256 // size
+            values = np.ascontiguousarray(vol[::step, ::step, ::step])
+            _check_bonsai(values, size)
+            np.save(samples[size], values)
+    return samples[128], samples[256]
 
 
 def make_array_local(spec: dict) -> np.ndarray:
@@ -184,7 +206,7 @@ def compare(name, spec, construction, repeats, *, flash=False, large=False, quic
     if 3 <= d and not large:
         names.append("full")
     row = dict(dataset=name, shape=list(x.shape), construction=construction,
-               input_sha256=hashlib.sha256(x).hexdigest(), methods={})
+               input_sha256=hashlib.sha256(x.astype("<f8", copy=False)).hexdigest(), methods={})
     records = row["methods"]
     timed = {}
     # The large case checks correctness and peak memory only, for all methods.

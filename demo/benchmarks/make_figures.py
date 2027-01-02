@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # This file is part of CubicalRipser. See LICENSE and COPYING for details.
-"""Generate the two figures and the LaTeX tables from six benchmark files.
+"""Generate the figures, LaTeX tables and inline estimates from benchmark records.
 
 See README.md for commands and optional dependencies.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from statistics import median
 
 import matplotlib
 matplotlib.use("Agg")
@@ -19,12 +20,20 @@ import numpy as np
 
 import cripser
 
+if __package__:
+    from .run_core_benchmarks import BONSAI_SHA256
+else:
+    from run_core_benchmarks import BONSAI_SHA256
+
 # Colorblind-safe Okabe-Ito palette
 OI_BLUE = "#0072B2"
 OI_ORANGE = "#D55E00"
 OI_GREEN = "#009E73"
 OI_SKY = "#56B4E9"
 OI_GRAY = "#666666"
+
+STEP_METHODS = ("pixel_only", "cripser_topo_pool", "gudhi_topo_pool",
+                "cripser_topo_pool_cached", "cripser_topo_pool_one", "gudhi_topo_pool_cached")
 
 plt.rcParams.update({
     "pdf.fonttype": 42,
@@ -194,7 +203,121 @@ def _time(value):
     return str(round(value)) if value >= 100 else f"{value:.1f}"
 
 
-def write_tables(core, large, steps, ct, seg, layer, out_dir):
+def _check_core(data, shapes, runs):
+    settings = data["settings"]
+    if settings["runs"] != runs or settings["seed"] != 107 or settings["warmup"] != int(runs > 0):
+        raise ValueError("Unexpected core benchmark protocol")
+    rows = data["head_to_head"]
+    pairs = {(name, c) for name in shapes for c in "VT"}
+    if len(rows) != len(pairs) or {(r["dataset"], r["construction"]) for r in rows} != pairs:
+        raise ValueError("Expected one V and one T result per dataset")
+    digests = {f"bonsai{size}": digest for size, digest in BONSAI_SHA256.items()}
+    for row in rows:
+        name = row["dataset"]
+        shape = shapes[name]
+        if row["shape"] != shape:
+            raise ValueError(f"Expected {name} shape {shape}")
+        digest = row["input_sha256"]
+        if not digest or digests.setdefault(name, digest) != digest:
+            raise ValueError(f"Unexpected input digest for {name}")
+        methods = {"0", "1", "gudhi_cc", "gudhi_sk"}
+        if runs and len(shape) >= 3:
+            methods.add("full")
+        if name.startswith("bonsai") and row["construction"] == "V":
+            methods.add("flash")
+        for method in methods:
+            result = row["methods"][method]
+            if len(result.get("raw_ms", [])) != runs or result["peak_rss_mib"] <= 0:
+                raise ValueError(f"Expected peak memory and {runs} timings for {name} / {method}")
+
+
+def _check_layer(layer):
+    # Earlier layer files did not record --quick. Verify the actual inputs.
+    if layer.get("quick") or [r["shape"] for r in layer["cases"]] != [[64, 64], [32, 32, 32]]:
+        raise ValueError("Expected the full layer comparison on a 64x64 square and a 32x32x32 cube")
+    if layer["filtration"] != "T" or layer["coeff"] != 11 or layer["dtype"] != "float64":
+        raise ValueError("Expected the float64 T-construction layer comparison over F11")
+    if layer["paired_runs"] != 6 or any(len(r["elapsed_ms"][k]) != 6
+                                        for r in layer["cases"] for k in ("cripser", "torch_topological")):
+        raise ValueError("Expected six paired layer timings")
+
+
+def _check_results(core, large, steps, ct, seg, layer):
+    data = (core, large, steps, ct, seg, layer)
+    if len({(obj["system"]["cripser"], obj["system"]["source_digest"]) for obj in data}) != 1:
+        raise ValueError("Use results from a single native build")
+    if len({obj["system"]["device"] for obj in (steps, ct, seg)}) != 1:
+        raise ValueError("Use a single training device type")
+    if any(obj.get("quick") or obj.get("settings", {}).get("quick") for obj in data):
+        raise ValueError("Use complete results without --quick")
+    _check_core(core, {"noise_1d": [1_000_000], "noise_2d": [1024, 1024],
+                       "bonsai128": [128] * 3, "noise_4d": [20] * 4}, 5)
+    _check_core(large, {"bonsai256": [256] * 3}, 0)
+    _check_layer(layer)
+
+    # The final row supplies the inline training-step estimates.
+    batches = [[8, 1, 128, 128], [8, 1, 256, 256], [4, 1, 48, 48, 48], [2, 1, 64, 64, 64]]
+    if [r["shape"] for r in steps["step_throughput"]] != batches:
+        raise ValueError("Expected the four full training batches in order")
+    for row in steps["step_throughput"]:
+        if any(len(row["samples_ms"][k]) != 10 for k in STEP_METHODS):
+            raise ValueError("Expected ten timings per training method")
+
+    test = ct["splits"]["test"]
+    if (ct["shape"] != [48] * 3 or ct["checkpoints"]["midpoint"]["epoch"] != 15
+            or len(test) != 6 or len(set(test)) != 6):
+        raise ValueError("Expected six 48x48x48 CT cases with midpoint at epoch 15")
+    for stage in ("initial", "midpoint", "validation_best"):
+        cases = ct["checkpoints"][stage]["cases"]
+        if [r["case"] for r in cases] != test:
+            raise ValueError(f"Missing or inconsistent CT cases at {stage}")
+        if ct["paired_runs"] != 3 or any(len(r["timings_ms"][k]) != 3
+                                         for r in cases for k in ("cripser", "cripser_one", "gudhi")):
+            raise ValueError(f"Expected three paired CT timings at {stage}")
+
+    methods = {"bce_dice", "cripser_topo", "cripser_landscape"}
+    for d in (2, 3):
+        result = seg[f"segmentation_{d}d"]
+        expected = methods | {"cripser_wasserstein"} if d == 2 else methods
+        if set(result["summary"]) != expected:
+            raise ValueError(f"Incomplete {d}D segmentation comparison")
+        for method in expected:
+            if [r["seed"] for r in result["per_seed"][method]] != list(range(5)):
+                raise ValueError("Expected the five seeds in order")
+
+
+def _replay_estimates(ct, replay):
+    selected = ct["checkpoints"]["validation_best"]
+    if (replay["checkpoint"] != "validation_best" or replay["epoch"] != selected["epoch"]
+            or replay["prediction_sha256"] != [r["prediction_sha256"] for r in selected["cases"]]
+            or any(replay[k] != ct[k] for k in ("archive_sha256", "seed", "shape"))
+            or any(replay["system"][k] != ct["system"][k] for k in ("device", "source_digest", "cripser"))):
+        raise ValueError("Use identical validation-selected predictions for both CT comparisons")
+    runs = replay["runs"]
+    if (len(runs) != 4 or replay["repeats"] != 4 or replay["paired_runs"] != 3
+            or any(replay[k] != 1 for k in ("warmup", "maps_per_call", "torch_num_threads", "cripser_n_threads"))):
+        raise ValueError("Expected four paired, single-worker CT repeats")
+    methods = ["cripser_one", "gudhi"]
+    times = {k: [] for k in methods}
+    peaks = {k: [] for k in methods}
+    for i, run in enumerate(runs):
+        if run["order"] != (methods[::-1] if i % 2 else methods):
+            raise ValueError("Expected alternating CT method order")
+        for k in methods:
+            result = run["methods"][k]
+            ms = np.asarray(result["timings_ms"], dtype=float)
+            if ms.shape != (6, 3) or not np.all(np.isfinite(ms) & (ms > 0)):
+                raise ValueError("Expected three CT timings per scan")
+            times[k].append(median(map(median, ms)))
+            peaks[k].append(result["peak_rss_mib"])
+    cr, gh = methods
+    ratios = [a / b for a, b in zip(times[gh], times[cr])]
+    return {"ReplayLow": f"{min(ratios):.2f}", "ReplayHigh": f"{max(ratios):.2f}",
+            "ReplayCR": _time(median(times[cr])), "ReplayGH": _time(median(times[gh])),
+            "ReplayMemCR": f"{max(peaks[cr]):,.0f}", "ReplayMemGH": f"{max(peaks[gh]):,.0f}"}
+
+
+def write_tables(core, large, steps, ct, seg, layer, out_dir, replay=None):
     """Typeset the same numerical estimates used by the figures."""
     def rows(data):
         return "\n" + "\n".join(" & ".join(row) + r" \\" for row in data) + "\n"
@@ -244,10 +367,8 @@ def write_tables(core, large, steps, ct, seg, layer, out_dir):
 
     step_rows = []
     for r in steps["step_throughput"]:
-        keys = ("pixel_only", "cripser_topo_pool", "gudhi_topo_pool",
-                "cripser_topo_pool_cached", "cripser_topo_pool_one", "gudhi_topo_pool_cached")
         step_rows.append([_batch(r["shape"])] + [_time(r["timings_ms"][k]) + " (" +
-                                                _time(r["iqr_ms"][k]) + ")" for k in keys])
+                                                _time(r["iqr_ms"][k]) + ")" for k in STEP_METHODS])
     last = steps["step_throughput"][-1]["timings_ms"]
     seg_rows = []
     methods = {"bce_dice": "Pixel only", "cripser_topo": "+ Counts", "cripser_landscape": "+ Landscape",
@@ -256,8 +377,6 @@ def write_tables(core, large, steps, ct, seg, layer, out_dir):
         result = seg[f"segmentation_{d}d"]
         for name, r in result["summary"].items():
             per_seed = result["per_seed"][name]
-            if [case["seed"] for case in per_seed] != list(range(5)):
-                raise ValueError("Expected the five seeds in order")
             seg_rows.append([f"{d}D {methods[name]}", pm(r["dice"], digits=3),
                              pm(r["exact_betti_match"], 100), pm(r["betti_l1_error"], digits=2)]
                             + [f'{100*case["exact_betti_match"]:.1f}' for case in per_seed])
@@ -265,7 +384,15 @@ def write_tables(core, large, steps, ct, seg, layer, out_dir):
                    *[_time(r["median_ms"][k]) for k in ("cripser", "torch_topological")],
                    diff(r["loss_abs_diff"]), diff(r["gradient_max_abs_diff"])] for r in layer["cases"]]
 
+    bonsai = next(r["methods"] for r in core["head_to_head"]
+                  if r["dataset"] == "bonsai128" and r["construction"] == "V")
+    cube = layer["cases"][1]["median_ms"]
+    paired = seg["segmentation_3d"]["paired_vs_bce_dice"]["cripser_topo"]["exact_betti_match"]
     macros = {
+        "FlashOne": f'{bonsai["flash"]["median_ms"] / bonsai["1"]["median_ms"]:.2f}',
+        "FlashAuto": f'{bonsai["flash"]["median_ms"] / bonsai["0"]["median_ms"]:.2f}',
+        "LayerCR": _time(cube["cripser"]), "LayerOther": _time(cube["torch_topological"]),
+        "CountChange": pm(paired, 100),
         "CoreRows": rows(core_rows), "FullRows": rows(full_rows), "StepRows": rows(step_rows),
         "CTrows": rows(ct_rows), "SegRows": rows(seg_rows), "LayerRows": rows(layer_rows),
         "LargeV": f'{vol["V"]["rows"]:,}', "LargeT": f'{vol["T"]["rows"]:,}',
@@ -278,6 +405,8 @@ def write_tables(core, large, steps, ct, seg, layer, out_dir):
         "CTone": _time(selected["cripser_one"]), "CTCR": _time(selected["cripser"]), "CTGH": _time(selected["gudhi"]),
         "CTloss": diff(max_loss), "CTgrad": diff(max_grad), "CTdifferent": str(different),
     }
+    if replay is not None:
+        macros.update(_replay_estimates(ct, replay))
     text = "".join(r"\newcommand{\%s}{%s}" % (k, v) + "\n" for k, v in macros.items())
     (out_dir / "measurements.tex").write_text(text, encoding="utf-8")
 
@@ -285,21 +414,30 @@ def write_tables(core, large, steps, ct, seg, layer, out_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--results-dir", type=Path, help="Directory of complete runs including ct-replay.json")
     inputs = ["core", "large", "ml", "spleen", "segmentation", "layer"]
     for name in inputs:
-        parser.add_argument(f"--{name}-json", type=Path, required=True)
+        parser.add_argument(f"--{name}-json", type=Path)
     args = parser.parse_args()
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    data = [json.loads(getattr(args, name + "_json").read_text(encoding="utf-8")) for name in inputs]
-    if len({obj["system"]["source_digest"] for obj in data}) != 1:
-        parser.error("Use results from a single native build")
-    core, large, steps, ct, seg, layer = data
-    if len(core["head_to_head"]) != 8 or len(large["head_to_head"]) != 2 or any(
-            obj.get("quick") or obj.get("settings", {}).get("quick") for obj in data):
-        parser.error("Use complete results without --quick")
+    paths = [getattr(args, name + "_json") for name in inputs]
+    if args.results_dir:
+        if any(paths):
+            parser.error("Give --results-dir or individual files, not both")
+        paths = [args.results_dir / ("step.json" if name == "ml" else name + ".json") for name in inputs]
+    elif not all(paths):
+        parser.error("Give --results-dir or all six individual files")
+    try:
+        data = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+        replay = (json.loads((args.results_dir / "ct-replay.json").read_text(encoding="utf-8"))
+                  if args.results_dir else None)
+        _check_results(*data)
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        write_tables(*data, args.out_dir, replay)
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        parser.error(f"Invalid benchmark results: {error}")
+    _, _, steps, ct, _, _ = data
     make_fig1(args.out_dir)
     make_fig2(steps, ct, args.out_dir)
-    write_tables(core, large, steps, ct, seg, layer, args.out_dir)
 
 
 if __name__ == "__main__":
