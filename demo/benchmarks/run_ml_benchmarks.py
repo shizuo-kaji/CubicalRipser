@@ -8,9 +8,9 @@ Measures:
      (tie-free) 2D/3D tensors (forward loss, gradients, and `gradcheck`), plus
      a tied constant 3x3 check documenting identical loss with distinct
      tie-broken endpoint subgradients.
-  2. Controlled U-Net training step latency (2D and 3D). Every method
-     reloads the exact same initial model state and uses a fresh Adam
-     optimizer on identical inputs and masks. Pooled TopologicalLoss timings
+  2. Controlled U-Net training step latency (2D and 3D). Each round starts
+     from the pixel-only weights and buffers. Methods keep independent
+     Adam states on identical inputs and masks. Pooled TopologicalLoss timings
      include either online mask processing or shared, precomputed Betti targets.
   3. Controlled 5-seed 2D (64^2) and 3D (32^3) variable-topology segmentation
      fine-tuning using identical precomputed minibatch permutations per seed.
@@ -735,6 +735,7 @@ def _run_segmentation(device: torch.device, seeds: list[int], sdims: int, quick:
         "per_seed": {m: [] for m in methods}, "summary": {}, "paired_vs_bce_dice": {},
         "gudhi_seed0_time_s": None, "gudhi_seed0_metrics": None, "splits": [],
         "protocol": {"batch_size": bs, "warmup_epochs": warmup, "finetune_epochs": epochs,
+                     "cudnn_deterministic": torch.backends.cudnn.deterministic,
                      "pool_workers": workers, "native_threads_per_worker": native_threads},
     }
     for seed in seeds:
@@ -852,8 +853,10 @@ def main() -> None:
         with torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True):
             payload["step_throughput"] = benchmark_step_throughput(device, quick=args.quick)
     if args.section in ("all", "segmentation"):
-        payload["segmentation_2d"] = run_2d(device, seeds, quick=args.quick)
-        payload["segmentation_3d"] = run_3d(device, seeds, quick=args.quick)
+        # Reuse deterministic convolution algorithms across the paired trajectories.
+        with torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True):
+            payload["segmentation_2d"] = run_2d(device, seeds, quick=args.quick)
+            payload["segmentation_3d"] = run_3d(device, seeds, quick=args.quick)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")
     print(f"\nSaved results to {args.out}")
