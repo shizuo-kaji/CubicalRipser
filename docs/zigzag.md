@@ -144,7 +144,7 @@ where the result can depend on p. For one or two spatial axes, and for
 `maxdim=0`, the computation is that over F₂. With three spatial axes, two of
 the three reductions carry coefficients: both give intervals of H₁, and one of
 them part of H₂ as well. The third, which gives the rest of H₂, is that over
-F₂. See [timings for both fields](benchmarks.md#zigzag-persistence).
+F₂. See [interval counts for both fields](benchmarks.md#zigzag-persistence).
 
 ## Method and cost
 

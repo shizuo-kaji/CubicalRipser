@@ -252,8 +252,8 @@ with ThreadPoolExecutor(max_workers=2) as pool:
   for the entire batch with a pool, or one map at a time without a pool.
   Prefer sequential maps if host memory is tight.
 
-Measure a full training step before choosing the pool size: the best one depends
-on the model and the hardware. [Some timings](benchmarks.md#pytorch-losses)
+Measure a [full training step](benchmarks.md#pytorch-losses) before choosing
+the pool size. The best setting depends on the model and the hardware.
 
 ## Landscape loss
 
@@ -307,7 +307,7 @@ loss.backward()
 
 The dense cost matrix grows with the product of the two interval counts.
 Matching two noisy images can therefore cost much more than matching an
-image to a binary mask. See [timings by input](benchmarks.md#pytorch-losses).
+image to a binary mask. See [training times with mask targets](benchmarks.md#pytorch-losses).
 
 The loss sums `W_p ** p` over the dimensions, with values in units of
 `value_range`. The loss requires finite `p >= 1` and `q >= 1`, including

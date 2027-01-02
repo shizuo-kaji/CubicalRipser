@@ -121,8 +121,6 @@ tables = cripser.compute_ph_batch(images, maxdim=1)
 computes several arrays at the same time. `images` can be any iterable, of arrays
 with different shapes, or one array with the images along its first axis.
 
-See [examples of batch timings](benchmarks.md#several-arrays).
-
 `n_jobs` is the number of arrays to compute at a time, by default the number of
 cores (at most `CRIPSER_NUM_THREADS`). Each needs memory for its own grid, so set a
 smaller number for large volumes. By default the available workers are
@@ -240,8 +238,8 @@ The following table shows which steps can run in parallel.
 | Cycles of `representatives=True` or `"array"` | Cell enumeration and sorts, cycle extraction (and in 4D H₂ cycle reconstruction and `"array"` decoding) | Spanning-tree union-find sweeps, and in 4D the reduction of destroying squares |
 | [`compute_zigzag`](zigzag.md) | Cell-run construction (`CRIPSER_NUM_THREADS`) | Union-find, dynamic spanning forest, and matrix reduction |
 
-More threads help 3D and 4D input most
-([benchmarks](benchmarks.md#images-and-volumes)).
+Compare [one worker with automatic scheduling](benchmarks.md#computing-all-intervals)
+on the same input before choosing a thread limit.
 
 Each image processed at the same time needs its own grid and reduction state.
 

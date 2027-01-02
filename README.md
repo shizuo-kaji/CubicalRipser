@@ -31,9 +31,10 @@ or later. NumPy is the only required runtime dependency.
 python -m pip install cripser
 ```
 
-This README and the manual follow `main`. For [changes since the last
-release](docs/release-notes.md#unreleased), including NumPy arrays for
-representative cycles, [build from source](docs/installation.md#build-from-source).
+This README and the manual cover development toward **0.2.0**.
+[Build from source](docs/installation.md#build-from-source) to reproduce
+the benchmarks or try [unreleased features](docs/release-notes.md#unreleased)
+such as NumPy arrays for representative cycles.
 
 Find the two pixels that create and fill a single loop in an 11 × 11 image.
 

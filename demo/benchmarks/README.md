@@ -4,9 +4,9 @@
 [Installation](../../docs/installation.md#build-from-source) ·
 [PyTorch losses](../../docs/torch.md)
 
-Run these commands from the repository root. Use a Release
-build for timings. The package on PyPI can differ from the development
-sources. Install the checkout before running the examples.
+The results use the development code for 0.2.0. Run the commands from
+the repository root with a Release build. Record `git rev-parse HEAD`
+alongside the results to identify the checkout.
 
 ```bash
 python -m pip install -e .
@@ -69,8 +69,18 @@ and hole sweeps may run concurrently even with one requested worker.
 * `--large` checks the full 256³ volume and measures peaks only. This
   comparison requires substantial memory, especially in GUDHI. Check
   [the measurements](../../docs/benchmarks.md) before running.
-* Use `--extras` in place of `--large` for the slower scaling study,
-  options, representatives, Euler curves, zigzag and coefficient checks.
+
+For the [options](../../docs/benchmarks.md#options), representative cycles,
+Euler curves, zigzag and coefficient checks, run the extended comparison.
+It repeats the base cases and also measures scaling across worker settings.
+
+```bash
+python -X utf8 -m demo.benchmarks.run_core_benchmarks --extras --out results/extras.json
+```
+
+The file records peak memory in `options_matrix`, cell counts in
+`representatives`, interval counts in `zigzag` and unmatched intervals
+in `coeff_diff_64_cubed`.
 
 ## Learning experiments
 

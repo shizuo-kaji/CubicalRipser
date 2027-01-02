@@ -175,8 +175,8 @@ differ on the 3- and 4-torus, which are then computed in full.
 computes H₁ by the same duality. 1D input with a periodic axis is computed by
 the general reduction of every cell, which limits each axis to 32760. 3D and 4D
 input is computed [from its critical cells](cli.md#computation-from-critical-cells),
-as without periodic axes. Periodic axes can take more
-[time and memory](benchmarks.md#options), most of all in 4D.
+as without periodic axes. For the cost of identifying opposite faces, see
+[peak memory with periodic axes](benchmarks.md#options).
 
 ## Coefficient fields
 
@@ -210,9 +210,9 @@ For p other than 2 the computation takes the same paths as over F₂, from
 default, except that `top_dim=True` on the 3- and 4-torus computes in full.
 Both forms of representative output require `coeff=2`. The matrix reductions carry a
 coefficient with each entry; from critical cells the reduced columns keep it in
-1 byte for p < 2⁸, 2 for p < 2¹⁶ and 4 otherwise. This takes more
-[time and memory](benchmarks.md#options) than over F₂ where the
-reduction is a large part of the computation, as for 4D noise.
+1 byte for p < 2⁸, 2 for p < 2¹⁶ and 4 otherwise.
+See [peak memory and interval differences](benchmarks.md#options)
+for the same input over three fields.
 
 ## Creator and destroyer cells
 

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+The following changes are planned for 0.2.0.
+
 **New**
 
 - `compute_ph(..., representatives="array")` returns

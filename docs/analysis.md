@@ -206,8 +206,8 @@ print(euler.shape)  # (32,)
 ```
 
 The Euler characteristic of the sublevel sets is the alternating sum of the
-Betti curves of every dimension. `euler_curve` counts it from the image itself,
-which takes [much less time](benchmarks.md#vectorizations) than persistent homology.
+Betti curves of every dimension. `euler_curve` counts it directly from
+the image without constructing the persistence diagram.
 `filtration`, `periodic` and `n_threads` are those of `compute_ph`, and `average`
 that of `betti_curve`. For superlevel sets, pass
 `np.negative(image, dtype=np.float64)` to avoid integer overflow.
