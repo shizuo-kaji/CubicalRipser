@@ -34,7 +34,7 @@ exposes `compute_ph_torch`, `finite_lifetimes`, the
 
 `cripser.wasserstein_distance` gives the [distance of two diagrams](#wasserstein-distance).
 
-The function accepts `filtration="V"`, `maxdim=3`, `top_dim=False`,
+`cripser.torch.compute_ph` accepts `filtration="V"`, `maxdim=3`, `top_dim=False`,
 `embedded=False`, `location="yes"`, `periodic=False`, `n_threads=0`,
 `threshold=None`, `critical=True` and `coeff=2` as keyword options.
 Use `periodic=True` for all axes or a sequence of booleans for selected axes.
@@ -62,7 +62,9 @@ are not differentiable. Away from ties and changes in pairing, the selected
 locations give the endpoint derivatives. At a tie, the backward pass follows
 the selected locations. Two implementations can agree on all intervals and
 still send gradients to different pixels. Nonfinite endpoints and out-of-bounds
-locations do not receive gradient contributions.
+locations do not receive gradient contributions. The endpoint check treats
+absolute values at least half the largest finite `float64` as infinite,
+including the embedded boundary sentinel.
 
 With `embedded=True` the input enters with a minus sign. Backward
 therefore negates the endpoint gradients, including when `top_dim=True`.
@@ -157,13 +159,18 @@ A single image without leading axes gives a scalar in all three modes.
 
 For one connected 3D object without tunnels or enclosed voids, use
 `TopologicalLoss((1, 0, 0), spatial_dims=3)`. Omitted higher degrees are
-ignored. Select the foreground channel first if the background should have
-a different target. `degree_weights=(1, 0.5)` weights the terms of H₀ and H₁.
+ignored. In particular the default `target_betti=(1, 0)` leaves H₂
+unconstrained even with `spatial_dims=3`. Select the foreground channel
+first if the background should have a different target. The option
+`degree_weights=(1, 0.5)` weights the terms of H₀ and H₁ and ignores H₂.
 
 ### A target for each image
 
 When the numbers of components and holes differ between images, pass the true
-masks with the call. The loss counts their Betti numbers in every degree:
+masks with the call. Each mask must contain only zeros and ones and have
+the same shape as its prediction. With the default degree weights, this
+replaces the constructor's target and counts all degrees through
+`spatial_dims - 1`.
 
 ```python
 import torch
@@ -266,11 +273,16 @@ loss = criterion(output, target)
 loss.backward()
 ```
 
-Set `value_range` to the range of the values: those outside it are clipped to it
-and get no gradient. `superlevel=True` takes high values first. For
-probabilities and masks, use `LandscapeLoss(filtration="T", superlevel=True)`,
-which sees the same intervals as `TopologicalLoss`. An interval as long as the
-range adds about one to the loss if only one of the two images has it.
+Values outside `value_range` are clipped and get no gradient. Intervals
+still alive at the end of the range are capped there. For probabilities
+and masks, `LandscapeLoss(filtration="T", superlevel=True)` uses the
+same foreground convention as `TopologicalLoss`.
+
+For each map, divide the sampled landscape heights by the width of
+`value_range`. The loss sums squared differences of the normalized heights
+over degrees, layers and bins and multiplies by `12 / n_bins`. A single
+interval spanning the range compared with an empty diagram contributes
+about one. By default the loss uses 10 layers and 32 bins.
 
 The loss does not see where features are. Add a pixelwise loss if that matters.
 
@@ -306,8 +318,9 @@ weight on validation data.
 
 ## Total persistence
 
-`TotalPersistenceLoss` sums `lifetime ** power` over all but the longest
-intervals. It removes small features from images with any values:
+`TotalPersistenceLoss` considers only intervals with finite birth and death.
+In each degree `k` listed in `keep`, it skips the `keep[k]` longest of
+these and sums `lifetime ** power` over the rest. Omitted degrees are ignored.
 
 ```python
 import torch
@@ -321,9 +334,9 @@ loss = (image - noisy).square().sum() + 0.1 * simplify(image)
 loss.backward()
 ```
 
-`power=2` (default) acts most on the longer ones of the penalized intervals,
-`power=1` on all alike, which removes short ones entirely. Without a term that
-keeps the image close to the data, the loss flattens it.
+`power=2` (default) gives larger lifetime derivatives to longer penalized
+intervals. With `power=1` the lifetime derivative is constant. Pair this
+term with a data loss to discourage changes to the rest of the image.
 
 These losses take the axes, `reduction`, `n_threads` and `executor` of
 [`TopologicalLoss`](#topological-loss-for-segmentation).
@@ -333,7 +346,9 @@ These losses take the axes, `reduction`, `n_threads` and `executor` of
 The [vectorizations](analysis.md#which-vectorization) take tensors, return
 tensors on the same device, and pass gradients back to the image. A loss can
 therefore compare the topology of an image with that of a target, or a layer can
-use them as features. `LandscapeLoss` does this for batches; by hand:
+use them as features. This example takes a simple mean squared error of
+the finite-interval landscapes. The [built-in loss](#landscape-loss) also
+caps infinite intervals and applies a different normalization.
 
 ```python
 import torch
@@ -357,14 +372,14 @@ each diagram and carry no gradient. Use the known range of the values, or
 
 | Function | Gradient |
 | --- | --- |
-| `persistence_landscape` | Each entry moves the birth or the death of one interval. |
+| `persistence_landscape` | A positive entry uses a selected tent. At its peak the gradient splits between birth and death. |
 | `persistence_statistics` | All statistics except the number of intervals. |
-| `betti_curve`, `euler_curve` | Endpoints inside the range. With `average=False` the curves are step functions, without a gradient. |
+| `betti_curve`, `euler_curve` | Interval endpoints for Betti curves and image values for Euler curves. With `average=False` neither returns a gradient. |
 | `persistence_image` | Every interval, through the smooth kernel. |
 | `create_PH_histogram_volume` | The lifetimes, with a positive `weight_power`. |
 
-`euler_curve` takes the image itself, not a table. Where several values are
-equal, a gradient is one of several possible choices.
+`euler_curve` computes its gradient directly from the image. Where several
+values are equal, the implementation selects one way to break the tie.
 
 Different diagrams can have the same vectorization. For example, a
 single landscape layer misses any tent that lies entirely under another.

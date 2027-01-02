@@ -7,7 +7,7 @@ license-files = ["LICENSE", "COPYING", "LICENSES/nanobind.txt"]
 keywords = ["persistent homology", "topological data analysis", "TDA", "cubical complex", "image analysis", "PyTorch"]
 dynamic = ["readme"]
 authors = [
-    { name = "Shizuo Kaji", email = "shizuo.kaji@gmail.com"}
+    { name = "Shizuo Kaji"}
     ]
 requires-python = ">=3.9"
 dependencies = ["numpy"]

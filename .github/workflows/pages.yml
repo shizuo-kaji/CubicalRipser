@@ -5,6 +5,7 @@ on:
     paths:
       - "README.md"
       - "demo/dice.py"
+      - "demo/benchmarks/README.md"
       - "docs/**"
       - "pages/**"
       - ".github/workflows/pages.yml"

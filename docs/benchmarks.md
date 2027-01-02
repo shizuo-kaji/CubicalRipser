@@ -2,9 +2,82 @@
 
 [Manual](README.md) · [Comparison tools](related-software.md) · [Thread settings](python-api.md#parallelism)
 
-For results after 0.1.1, see the [development comparison](#development-comparison).
+## Development comparison
 
-Time and memory of version 0.1.1:
+The [reproduction guide](../demo/benchmarks/README.md) includes two
+small offline checks. These results use the development code after 0.1.1.
+The [0.1.1 tables](#release-011) below use a different timing protocol and
+include output conversions. Compare implementations within each table.
+
+### Computing all intervals
+
+The CPU comparison uses C-contiguous float64 arrays, open boundaries
+and coefficients in F₂. Uniform noise uses seed 107. For the 128³ scan,
+we took every second voxel of [Bonsai CT](python-api.md#downloaded-volumes)
+along each axis. GUDHI CC and SK denote CubicalComplex and
+CubicalPersistence in GUDHI 3.13.0. Flash Cubical was tested on 3D V only.
+
+Each entry is the median in ms for five calls in rotating order after one
+warm-up. We timed native outputs, including locations for CubicalRipser.
+Outside the timed calls we checked all intervals by degree, including
+multiplicities and infinite deaths. The intervals agreed exactly.
+
+| Input | V/T | CR auto | CR (1) | GUDHI CC | GUDHI SK | Flash |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Uniform noise 10⁶ | V | 15.2 | 33.9 | 635 | 9.9 | — |
+| Uniform noise 10⁶ | T | 15.8 | 34.5 | 733 | 10.0 | — |
+| Uniform noise 1024² | V | 66.2 | 79.4 | 1,992 | 2,126 | — |
+| Uniform noise 1024² | T | 73.6 | 88.3 | 2,751 | 42.7 | — |
+| Bonsai CT 128³ | V | 95.7 | 341 | 8,222 | 8,186 | 485 |
+| Bonsai CT 128³ | T | 72.2 | 288 | 9,788 | 9,738 | — |
+| Uniform noise 20⁴ | V | 85.3 | 250 | 1,686 | 1,804 | — |
+| Uniform noise 20⁴ | T | 70.4 | 231 | 2,027 | 2,007 | — |
+
+CR auto uses CubicalRipser's automatic scheduling. CR (1) requests one
+worker. GUDHI SK was faster on the signals and the 2D T image.
+In 2D the two sweeps can run concurrently even with one worker requested.
+
+### Memory on the full CT volume
+
+Each entry is peak resident memory in MiB for one call in a fresh
+process, including the interpreter, input and output. We checked all
+degrees, including the one infinite H₀ interval, after measuring the peak.
+Both GUDHI interfaces matched every interval in V and T. Flash Cubical
+matched the V intervals.
+
+| Bonsai CT 256³ | Intervals | CR auto | CR (1) | GUDHI CC | GUDHI SK | Flash |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V | 92,828 | 502 | 499 | 10,997 | 11,041 | 1,696 |
+| T | 109,008 | 476 | 474 | 12,635 | 12,679 | — |
+
+### Differentiating a loss
+
+For a U-Net update on two 64³ noise volumes, the pixel loss alone took
+9.9 ms. With a count penalty and cached target Betti numbers, the update
+took 114 ms with parallel PH, 120 ms with one worker per map and 1,141 ms
+with the PyTorch wrapper around GUDHI in the benchmark script. These are
+medians of ten synchronized updates after two warm-ups, including transfers.
+PH runs on the CPU. The network runs on the GPU. The wrapper is the
+implementation in the [learning experiments](../demo/benchmarks/README.md#learning-experiments).
+
+A second test used the same six held-out spleen CT scans at three training
+checkpoints. The losses matched on all 18 predictions. On 12 of them at
+least one input gradient differed by more than 10⁻⁶. See
+[gradient conventions at ties](torch.md#how-gradients-work).
+Lower computation time does not guarantee better segmentation. On the
+synthetic 3D task, adding the count loss reduced the fraction of predictions
+with all Betti numbers correct by 9.0 percentage points on average
+(paired sample standard deviation 14.7 points across five seeds).
+
+For a separate [comparison with torch-topological](../demo/benchmarks/README.md#comparison-with-an-existing-layer),
+we used a 32³ volume of distinct values and T over F₁₁. All 10,879 finite
+intervals matched. Evaluating the sum of squared finite lifetimes and
+its gradient took 15.1 ms with CubicalRipser and 203 ms with
+torch-topological 0.1.9 (CPU, one worker, median of six alternating runs).
+
+## Release 0.1.1
+
+All tables from here to the end of this page use the released package.
 
 - [Comparison with GUDHI](#comparison-with-gudhi), with the [script](#reproduce-the-comparison)
 - [Images and volumes](#images-and-volumes), on every core and on one thread
@@ -14,8 +87,7 @@ Time and memory of version 0.1.1:
 - [Vectorizations](#vectorizations)
 - [PyTorch losses](#pytorch-losses)
 
-All of them come from one machine. Another one gives other times, so compare within a
-table. Each time is the median of five calls after a warm-up, in a process of its own.
+Compare times within a table. Each time is the median of five calls after a warm-up, in a process of its own.
 Peak memory is that of a process that makes one call, with Python and the input.
 Unless stated otherwise, the input is `float64` in C order, the construction is V,
 every homology dimension is computed, and every core is used.
@@ -146,7 +218,7 @@ To compare with more programs, see [related software](related-software.md#run-th
 | uniform noise 128³ | 764,693 | 0.27 s | 1.4 s | 281 MiB |
 | uniform noise 36⁴ | 804,250 | 0.63 s | 5.5 s | 677 MiB |
 
-With `n_threads=1`, 2D input still uses two threads.
+In 0.1.1 the two planar sweeps can run concurrently even with one worker requested.
 
 ## Options
 
@@ -159,8 +231,10 @@ With `n_threads=1`, 2D input still uses two threads.
 | `coeff=3` | 67 ms, 102 MiB | 83 ms, 123 MiB | 0.12 s, 161 MiB | 90 ms, 114 MiB |
 | `critical=False` | 69 ms, 102 MiB | 1.0 s, 311 MiB | 1.2 s, 252 MiB | 0.85 s, 165 MiB |
 
-`coeff` and `critical` do not affect 2D input. There, `top_dim=True` takes longer than
-the default, which computes both dimensions together.
+`coeff` and `critical` do not affect 2D input. In this 0.1.1 example,
+the 2D top-dimensional shortcut took longer than computing both dimensions.
+The [current implementation](concepts.md#top-dimensional-shortcut) uses
+a dedicated planar sweep.
 
 ## Representative cycles
 
@@ -189,7 +263,7 @@ the default, which computes both dimensions together.
 | 16 smooth frames of 64³ | 0.44 s, 173 MiB | 0.44 s, 173 MiB |
 | 12 frames of 24³, random masks | 3.1 s, 57 MiB | 3.4 s, 61 MiB |
 
-`compute_zigzag` runs on one thread. The smooth frames are
+`compute_zigzag` in 0.1.1 used one thread. The smooth frames are
 `gaussian_random_field(shape, sigma=4) > 0`, with time as the first axis.
 
 ## Vectorizations
@@ -229,39 +303,3 @@ computes one image at a time; the other columns pass a
 | 8 images of 256² | 48 ms | 26 ms | 22 ms | 29 ms |
 | 4 images of 512² | 0.11 s | 42 ms | — | 72 ms |
 | 2 volumes of 48³ | 91 ms | — | — | 42 ms |
-
-## Development comparison
-
-These measurements use the development code after 0.1.1. The
-[reproduction commands](../demo/benchmarks/README.md) also include two
-small offline checks. Compare times within this section. The earlier
-tables include different conversions and use a different timing protocol.
-
-Each entry is the median in ms for five calls in rotating order after one
-warm-up. We timed native outputs, including locations for CubicalRipser.
-Outside the timed calls we checked all intervals by degree, including
-multiplicities and infinite deaths. The intervals agreed exactly.
-
-| Input | V/T | Automatic | One worker requested | GUDHI 3.13.0 CubicalComplex | GUDHI CubicalPersistence | Flash Cubical |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Uniform noise 10⁶ | V | 15.2 | 33.9 | 635 | 9.9 | — |
-| Uniform noise 1024² | T | 73.6 | 88.3 | 2,751 | 42.7 | — |
-| Bonsai CT 128³ | V | 95.7 | 341 | 8,222 | 8,186 | 485 |
-| Bonsai CT 128³ | T | 72.2 | 288 | 9,788 | 9,738 | — |
-| Uniform noise 20⁴ | V | 85.3 | 250 | 1,686 | 1,804 | — |
-| Uniform noise 20⁴ | T | 70.4 | 231 | 2,027 | 2,007 | — |
-
-In 2D the two sweeps can run concurrently even with one worker requested.
-On the full 256³ Bonsai volume in V, peak resident memory in separate
-processes was 502 MiB with automatic scheduling, 1,696 MiB with Flash
-Cubical and 10,997 MiB with CubicalComplex. The peaks include the interpreter,
-input and result. The corresponding T peaks were 476 and 12,635 MiB for
-CubicalRipser and CubicalComplex.
-
-For a U-Net update on two 64³ noise volumes, the pixel loss alone took
-9.9 ms. With a count penalty and cached target Betti numbers, the update
-took 114 ms with parallel PH, 120 ms with one worker per map and 1,141 ms
-with the PyTorch wrapper around GUDHI in the benchmark script. These are
-medians of ten synchronized updates after two warm-ups, including transfers.
-The wrapper and CubicalRipser can select different gradients at ties even
-when the losses agree.

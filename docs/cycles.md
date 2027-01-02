@@ -4,8 +4,10 @@
 
 ## Compute and select cycles
 
-Pass `representatives=True` or `representatives="array"` to either Python
-computation API to obtain `(pairs, cycles)`. Each `cycles[i]` is a generator at
+Pass `representatives=True` or `representatives="array"` to the NumPy
+function `cripser.compute_ph` or its native bindings `computePH` and
+`computePH_T` to obtain `(pairs, cycles)`. The PyTorch interface returns
+only the pairs. Each `cycles[i]` is a generator at
 birth for the dimension and interval in `pairs[i]`. For example, an H₀ cycle is
 a vertex of the newly born component. At a merger, that vertex becomes part of
 the surviving component. Keep the same indices when filtering or sorting the
@@ -42,20 +44,27 @@ region of the image, or the longest intervals.
 
 ## Cell encoding
 
-A cycle is a list of cells, each encoded as:
+Each row of a cycle encodes one cell.
 
 - 1D–3D: `[x, y, z, cell_type]`.
 - 4D: `[x, y, z, w, cell_type]`.
 
-All listed cells have coefficient one in F₂. `cell_type` identifies the
-orientation within the cell's dimension. In planar H₁ cycles, type 0 means an
+All listed cells have coefficient one in F₂. The coordinates identify the
+cell's lower corner on the grid, in NumPy axis order. These grid anchors
+can differ from the [input locations](concepts.md#creator-and-destroyer-cells)
+in the pair table. For example, in the T-construction a nonperiodic axis
+of length `n` has vertices numbered 0 through `n`. With `embedded=True`,
+the anchors refer to the padded grid.
+
+`cell_type` identifies the axes spanned by the cell within its dimension.
+In planar H₁ cycles, type 0 means an
 x-edge from `(x, y)` to `(x + 1, y)`, and type 1 means a y-edge from `(x, y)` to
 `(x, y + 1)`. It is not a homology-dimension field. With
 [periodic boundaries](concepts.md#periodic-boundaries), a cell at the last
 index of a periodic axis that spans the axis reaches index 0: an x-edge at
 `(n - 1, y)` joins `(n - 1, y)` to `(0, y)`.
 
-Convert a list chain to an array with `np.asarray(cycles[i], dtype=np.uint32)`
+Convert a list chain to an array with `np.asarray(cycles[i], dtype=np.int32)`
 if convenient, or pass `representatives="array"` to receive `int32` arrays
 directly. A representative is a homology cycle, not a unique or necessarily
 shortest geometric outline. Where a new edge splits a hole in two, both loops
@@ -109,10 +118,11 @@ an example with two figure-eight peaks.
 
 The cycles are computed over F₂ after the pairs; they are not available with
 another [coefficient field](concepts.md#coefficient-fields) (`coeff`). H₁
-cycles are paths in a minimum spanning tree of the grid's edges, closed by the
-edge that creates the class. Those of the top dimension surround the top cells
-on one side of an edge of the dual spanning tree. Only H₂ of 4D input needs a
-matrix reduction.
+cycles are paths in a minimum spanning forest of the grid's edges, closed by
+the edge that creates the class. In 3D and 4D the degree `d - 1` computation
+uses a dual spanning tree and accounts for winding along periodic axes.
+On a fully periodic grid, the H_d cycle consists of all top cells. Only H₂
+of 4D input needs a matrix reduction to reconstruct the cycle.
 
 Building the returned Python lists with `representatives=True` often takes most
 of the time; `representatives="array"` avoids those lists. The cycles of a

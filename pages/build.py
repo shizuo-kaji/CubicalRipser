@@ -7,7 +7,7 @@ from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 from shutil import copyfile
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 from pygments import highlight
@@ -34,9 +34,15 @@ CHAPTERS = {
     "analysis": "Plots and features",
     "torch": "PyTorch",
     "benchmarks": "Benchmarks",
+    "experiments": "Reproduce results",
     "related-software": "Related software",
     "release-notes": "Release notes",
 }
+SOURCES = {name: DOCS / f"{name}.md" for name in CHAPTERS}
+SOURCES["manual"] = DOCS / "README.md"
+SOURCES["experiments"] = ROOT / "demo/benchmarks/README.md"
+LOCAL_PAGES = {path: name + ".html" for name, path in SOURCES.items()}
+LOCAL_PAGES[ROOT / "README.md"] = "index.html"
 
 
 def code_block(source, lang):
@@ -54,20 +60,23 @@ MD = MarkdownIt("commonmark", {"html": False}).enable("table")
 MD.renderer.rules["fence"] = lambda tokens, i, *_: code_block(tokens[i].content, tokens[i].info)
 
 
-def chapter_link(href):
-    path, _, fragment = href.partition("#")
-    if path == "../README.md":
-        return "index.html" + ("#" + fragment if fragment else "")
-    if path.startswith("../"):
-        return urljoin(f"{REPO}/blob/main/docs/", href)
-    if path.endswith(".md") and "://" not in path:
-        name = "manual" if path == "README.md" else path[:-3]
-        return name + ".html" + ("#" + fragment if fragment else "")
-    return href
+def chapter_link(source, href):
+    url = urlsplit(href)
+    if url.scheme or url.netloc or not url.path:
+        return href
+    target = (source.parent / unquote(url.path)).resolve()
+    rel = target.relative_to(ROOT).as_posix()
+    if not target.exists():
+        raise ValueError(f"{source.name}: missing repository path {rel}")
+    page = LOCAL_PAGES.get(target)
+    if page is None:
+        kind = "tree" if target.is_dir() else "blob"
+        page = f"{REPO}/{kind}/main/{rel}"
+    return url._replace(path=page).geturl()
 
 
 def manual(name, search):
-    path = DOCS / ("README.md" if name == "manual" else f"{name}.md")
+    path = SOURCES[name]
     tokens = MD.parse(path.read_text(encoding="utf-8"))
     toc = []
     ids = set()
@@ -93,7 +102,7 @@ def manual(name, search):
         if token.type == "inline":
             for child in token.children:
                 if child.type == "link_open":
-                    child.attrSet("href", chapter_link(child.attrGet("href")))
+                    child.attrSet("href", chapter_link(path, child.attrGet("href")))
                 if child.type in ("text", "code_inline"):
                     search[-1][3] += child.content + " "
     article = MD.renderer.render(tokens, MD.options, {})
@@ -146,17 +155,22 @@ def build():
     for filename, svg in diagrams().items():
         if (DOCS / "images" / filename).read_text(encoding="utf-8") != svg:
             raise SystemExit(f"{filename} is stale. Run python pages/figure.py.")
-    for filename in ("overview.svg", "loop.svg", "loop-mobile.svg"):
+    for filename in ("overview.svg", "loop.svg", "loop-mobile.svg", "pipeline.svg", "pipeline-mobile.svg"):
         copyfile(DOCS / "images" / filename, OUT / "images" / filename)
     for filename in ("site.css", "site.js", "explorer.js", "dice.js", "diagram.js", "mark.svg"):
         copyfile(HERE / filename, OUT / filename)
     shell = (HERE / "shell.html").read_text(encoding="utf-8")
     readme = MD.parse((ROOT / "README.md").read_text(encoding="utf-8"))
-    example = next(t.content for t in readme if t.type == "fence" and t.info == "python")
+    examples = (t.content for t in readme if t.type == "fence" and t.info == "python")
+    example, gradient = next(examples), next(examples)
     citation = next(t.content for t in readme if t.type == "fence" and t.info == "bibtex")
+    pairs = json.loads((HERE / "bonsai.json").read_text(encoding="utf-8"))
+    totals = {key: sum(n for b, d, n in rows) for key, rows in pairs.items()}
+    maximum = max(d - b for rows in pairs.values() for b, d, _ in rows)
     home = (HERE / "index.html").read_text(encoding="utf-8").format(
         image=json.dumps(IMAGE, separators=(",", ":")),
-        pairs=(HERE / "bonsai.json").read_text(encoding="utf-8").strip(),
+        pairs=json.dumps(pairs, separators=(",", ":")), totals=totals, maximum=maximum,
+        gradient=code_block(gradient, "python"),
         dice=code_block((ROOT / "demo/dice.py").read_text(encoding="utf-8"), "python"),
         example=code_block(example, "python"), citation=code_block(citation, "bibtex"))
     search, pages = [], {}

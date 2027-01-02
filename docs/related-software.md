@@ -2,6 +2,24 @@
 
 [Manual](README.md)
 
+## Choose a comparison
+
+For [comparisons in Python](../demo/benchmarks/README.md), start with the
+offline checks. The full experiments compare both GUDHI interfaces on
+1D–4D grids and [Flash Cubical](https://github.com/T-prog123/FlashCubical)
+on 3D vertex data. The [results](benchmarks.md#development-comparison)
+separate computation time from peak memory.
+
+For differentiable persistence, the
+[layer comparison](../demo/benchmarks/README.md#comparison-with-an-existing-layer)
+uses the existing [torch-topological](https://github.com/aidos-lab/pytorch-topological)
+layer. The [training experiments](../demo/benchmarks/README.md#learning-experiments)
+instead use a wrapper in this repository to score the same count loss
+from GUDHI's endpoint indices.
+
+For a comparison of command-line programs including file I/O, use the
+[batch comparison](#run-the-comparison) below.
+
 ## Implementations in the batch comparison
 
 The V-construction assigns image values to vertices. The T-construction
@@ -36,6 +54,9 @@ and comparisons against a reference CSV. The separate
 [Python benchmarks](../demo/benchmarks/README.md) cover 1D–4D arrays and
 compare both GUDHI interfaces, `CubicalComplex` and
 `gudhi.sklearn.CubicalPersistence`.
+
+The detailed GUDHI log includes the command line and environment details.
+Inspect logs for local paths and identifying information before sharing them.
 
 ```bash
 python -m demo.compare software

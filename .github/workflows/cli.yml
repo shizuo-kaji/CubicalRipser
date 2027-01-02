@@ -49,6 +49,7 @@ jobs:
           cmake -E tar xf ../dist/*
           test -s share/licenses/cripser/LICENSE
           test -s share/licenses/cripser/COPYING
+          test -s share/licenses/cripser/npy.txt
           test -s include/cripser.h
           case "$RUNNER_OS" in
             Linux)   test -s lib/libcripser.so ;;

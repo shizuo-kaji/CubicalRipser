@@ -16,9 +16,10 @@ image[2:5, 2:5] = 1.0
 ph = cripser.compute_ph(image, maxdim=1)
 ```
 
-Use `compute_ph` so essential deaths are already `np.inf`. Raw `DBL_MAX`
-values are finite floating-point numbers and should be normalized before
-finite-pair filtering or feature extraction.
+By default, `compute_ph` reports essential deaths as `np.inf`. For a table
+with embedded boundary births or raw `DBL_MAX` endpoints, use
+`cripser.select_pairs(ph, finite=True)` to filter both columns. A finite
+`threshold` can also truncate an interval, leaving it without a destroyer.
 
 ## Persistence diagrams
 
@@ -75,7 +76,9 @@ inside, index = cripser.select_pairs(ph, mask=region, return_index=True)
 `birth_range`, `death_range`, `life_range`, `finite`, and `mask`, a region of the
 image that must contain the feature: the creator, or for the top dimension
 (holes of an image, voids of a volume) the destroyer. A hole that is never filled
-has only its creator, at the edge of the hole. `top` then keeps the longest.
+has only its creator. Rows without a location in the image fail the mask
+test. `top` then keeps the longest intervals, counting infinite lifetimes
+first and preserving table order among ties.
 
 The result is a table again, for the plots and vectorizations below. The rows of a
 PyTorch tensor keep their gradient. `return_index=True` also returns their
@@ -119,7 +122,7 @@ fixed shape, for statistics, machine learning or a loss.
 | --- | --- | --- |
 | [`persistence_statistics`](#summary-statistics) | 40 numbers | Nothing |
 | [`betti_curve`](#betti-curves) | Number of intervals at each value | Range |
-| [`persistence_landscape`](#persistence-landscapes) | The longest intervals around each value | Range |
+| [`persistence_landscape`](#persistence-landscapes) | The largest tent heights at each value | Range |
 | [`persistence_image`](#persistence-images) | Smooth density over birth and lifetime | Ranges, `sigma` |
 | [`create_PH_histogram_volume`](#spatial-ph-histogram-volumes) | Intervals by location, on the grid of the image | Ranges, bins |
 | [`euler_curve`](#euler-characteristic-curves) | One curve for all dimensions, from the image without its persistent homology | Range |
@@ -127,9 +130,11 @@ fixed shape, for statistics, machine learning or a loss.
 To compare the shapes in binary images, see the
 [Euler transform](#euler-transform-of-a-shape).
 
-The statistics are a good start, since they have no parameters. Every function
-also takes PyTorch tensors and is differentiable; for a loss,
-[landscapes worked best](torch.md#losses-from-vectorizations) in our tests.
+For a dataset, fix `homology_dims` for all tables so that a missing degree
+does not change the number of channels. These functions also accept PyTorch
+tensors. For gradients through curves use `average=True`, and for histogram
+volumes use a positive `weight_power`. See
+[losses from vectorizations](torch.md#losses-from-vectorizations).
 Kernels, silhouettes and other methods are in GUDHI, which reads the output of
 [`to_gudhi_diagrams`](#gudhi-conversion-and-grouping).
 
@@ -182,16 +187,16 @@ landscape = cripser.persistence_landscape(ph, **settings)
 print(landscape.shape)  # (2, 10, 32): homology channel, layer, value
 ```
 
-Each interval gives a tent `min(t - birth, death - t)`, and layer `k` is the
-`k`-th largest tent at each value `t`. The first layers show the longest
-intervals. The entries are in the units of the filtration values, at the centers
-of the bins. GUDHI multiplies them by √2. Infinite intervals are left
-out.
+Each finite interval gives a tent `max(0, min(t - birth, death - t))`.
+The first layer holds the largest height at each bin center, the second
+holds the next largest, and missing layers are zero. Heights have the
+same units as the filtration values. Infinite intervals are left out.
+When comparing with `gudhi.representations.Landscape` (GUDHI 3.13),
+match the sample locations and divide its heights by √2.
 
-The defaults are `n_layers=10` and `n_bins=32`. On four small classification
-tasks, ten layers were more accurate than five (0.92 instead of 0.90 on average)
-and as accurate as twenty; 64 bins made no difference. One layer was much less
-accurate (0.74).
+The defaults are `n_layers=10` and `n_bins=32`. Increase the number of
+layers to retain more overlapping tents, or the number of bins to sample
+shorter intervals that can fall between consecutive bin centers.
 
 ## Euler characteristic curves
 
@@ -204,8 +209,9 @@ The Euler characteristic of the sublevel sets is the alternating sum of the
 Betti curves of every dimension. `euler_curve` counts it from the image itself,
 which takes [much less time](benchmarks.md#vectorizations) than persistent homology.
 `filtration`, `periodic` and `n_threads` are those of `compute_ph`, and `average`
-that of `betti_curve`. Input in Fortran order is slower. For superlevel sets, pass
-`-image`. Without `value_range`, the curve covers the finite values of the image.
+that of `betti_curve`. For superlevel sets, pass
+`np.negative(image, dtype=np.float64)` to avoid integer overflow.
+Without `value_range`, the curve covers the finite values of the image.
 
 ## Euler transform of a shape
 
@@ -221,22 +227,16 @@ in 16 directions (a plane in 32 directions for a volume) and takes the
 [Euler curve](#euler-characteristic-curves) of each sweep. Pass one shape at a
 time, with voxels of equal lengths along the axes.
 
-By default the position and the size of the shape do not matter, and its rotation
-matters little: the features combine the directions. They do not tell a shape from
-its mirror image. `radius=` keeps the size, and
-`rotation_invariant=False` returns the curve of each direction. Accuracy of a
-linear classifier on two small tasks:
+The sweep is centered on the centroid. By default its radius is the distance
+to the farthest foreground pixel or voxel. Set a common `radius` in grid units
+to preserve differences in scale.
 
-| | Four shapes at random angles, 20 for training | Handwritten digits 0–8 at random angles, 450 for training |
-| --- | --- | --- |
-| `euler_transform` | 0.99 | 0.89 |
-| the same with `rotation_invariant=False` | 0.58 | 0.65 |
-| Area, eccentricity and other region properties | 0.96 | 0.71 |
-| `persistence_statistics` of the signed distance | 0.92 | 0.55 |
-| Pixels | 0.46 | 0.58 |
-
-For digits that are all upright, the pixels were better (0.96), and the directions
-as good (0.96), than the features for any angle (0.92).
+With `rotation_invariant=True` (default), the 2D transform keeps the mean
+and the magnitudes of the nonzero Fourier frequencies across directions.
+The 3D transform keeps the mean and standard deviation. Sampling a finite
+set of directions on a grid gives only approximate rotation invariance.
+These summaries can also lose the distinction between mirror images.
+Use `rotation_invariant=False` to keep each direction's curve.
 
 ## Persistence images
 
@@ -340,8 +340,10 @@ an image where they are, at the extreme pixel inside. Supply `image_shape` or
 default; `return_metadata=True` adds bin edges, ranges, and counting statistics.
 
 Omitted ranges go from the 10% to the 90% quantile over the finite intervals of
-`homology_dims`. Intervals outside a range go to its first or last bin, so none
-is lost. Give the same ranges for every sample of a dataset, for example the
+`homology_dims`. Intervals outside a range go to its first or last bin.
+Rows whose selected location is outside the image are skipped. For example,
+with `location="death"` a class still alive at `threshold` has no location
+to count. Give the same ranges for every sample of a dataset, for example the
 `birth_range` and the `life_range` from
 [`fit_persistence_image`](#settings-for-a-dataset).
 

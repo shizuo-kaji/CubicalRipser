@@ -9,15 +9,22 @@
   let construction = "V";
   function plot() {
     const minimum = Number(range.value);
-    let shown = 0, included = "", excluded = "";
-    for (const [birth, death, count] of data[construction]) {
-      // Round caps give point markers in the original intensity coordinates.
-      const point = `M${birth} ${death}h0`;
-      if (death - birth >= minimum) {
-        included += point;
-        shown += count;
-      } else {
-        excluded += point;
+    let included = "", excluded = "";
+    for (const [key, pairs] of Object.entries(data)) {
+      let shown = 0;
+      for (const [birth, death, count] of pairs) {
+        const keep = death - birth >= minimum;
+        if (keep) shown += count;
+        if (key !== construction) continue;
+        // Round caps give point markers in the original intensity coordinates.
+        const point = `M${birth} ${death}h0`;
+        if (keep) included += point;
+        else excluded += point;
+      }
+      const label = shown.toLocaleString("en-US");
+      document.getElementById("loops-" + key).textContent = label;
+      if (key === construction) {
+        panel.querySelector("#count").value = key + " · " + label + (shown === 1 ? " loop" : " loops");
       }
     }
     panel.querySelector("#included").setAttribute("d", included);
@@ -25,7 +32,6 @@
     panel.querySelector("#cutoff").setAttribute("d", minimum > 1 ?
       `M0 ${minimum}L${255 - minimum} 255` : "");
     panel.querySelector("#minimum").value = minimum;
-    panel.querySelector("#count").value = shown.toLocaleString("en-US") + (shown === 1 ? " loop" : " loops");
     range.style.setProperty("--progress", (minimum - 1) / (range.max - 1) * 100 + "%");
   }
   range.addEventListener("input", plot);

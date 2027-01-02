@@ -4,10 +4,10 @@ CubicalRipser computes persistent homology of scalar arrays in one to four
 spatial dimensions, with coefficients in F₂ or F_p. This manual describes the Python
 package, command-line programs, C interface, and tools shipped in this repository.
 
-This manual follows the development version. The [release notes](release-notes.md#unreleased)
-list changes since [v0.1.1](https://github.com/shizuo-kaji/CubicalRipser/tree/v0.1.1/docs).
-For a released package, open `docs` at the matching
-[tag](https://github.com/shizuo-kaji/CubicalRipser/tags).
+This manual follows `main`. For the PyPI release, see the
+[0.1.1 manual](https://github.com/shizuo-kaji/CubicalRipser/tree/v0.1.1/docs).
+The [release notes](release-notes.md#unreleased) list the changes available
+when you [build from source](installation.md#build-from-source).
 
 ## Start here
 
@@ -15,6 +15,7 @@ For a released package, open `docs` at the matching
 2. [Compute your first persistence diagram](python-api.md#first-computation).
 3. [Interpret birth, death, and coordinates](concepts.md).
 4. [Plot or turn the result into features](analysis.md).
+5. [Differentiate a loss with respect to the input pixels](torch.md#topological-loss-for-segmentation).
 
 The examples use synthetic arrays, built inline or with
 [`cripser.datasets`](python-api.md#synthetic-arrays). Commands using `demo/` or
@@ -39,7 +40,8 @@ directories are not provided by a normal wheel installation.
 | [Zigzag persistence](zigzag.md) | Time-varying masks, interval ends, relation to ordinary persistence |
 | [Plotting and vectorization](analysis.md) | Persistence diagrams, features on the image, selection of intervals, GUDHI conversion, vectorizations |
 | [PyTorch and diagram distances](torch.md) | Gradients, losses, Wasserstein distance, limitations |
-| [Benchmarks](benchmarks.md) | Time and memory: comparison with GUDHI, options, batches, vectorizations, losses |
+| [Benchmarks](benchmarks.md) | CPU time and memory, training steps and comparisons with other implementations |
+| [Reproducing the experiments](../demo/benchmarks/README.md) | Offline checks, dependencies, public datasets and commands to regenerate figures |
 | [Related software](related-software.md) | Other cubical persistent homology implementations |
 | [Release notes](release-notes.md) | Changes and compatibility history |
 
@@ -54,12 +56,13 @@ directories are not provided by a normal wheel installation.
 - **Process many images:** use [`compute_ph_batch`](python-api.md#several-arrays).
 - **Load a medical volume or a stack of slices:** see [image loading](io.md#images-and-slice-stacks).
 - **Track features through a video or time-lapse masks:** use [zigzag persistence](zigzag.md).
-- **Train with a topology-based loss:** start with [PyTorch](torch.md).
+- [Precompute target counts for segmentation](torch.md#a-target-for-each-image) or [choose a worker setting](torch.md#choosing-the-number-of-workers).
+- [Check intervals and gradients offline](../demo/benchmarks/README.md#offline-checks) using small synthetic inputs.
 
 ## Tutorials and applications
 
 - [Main notebook](../demo/cubicalripser.ipynb): short examples by theme, each of which runs on its own after the setup cell. Also available in [Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb).
-- [Reproducible benchmarks](../demo/benchmarks/README.md) include 2D and 3D segmentation experiments, training step timings and comparisons with GUDHI.
+- [Segmentation experiments](../demo/benchmarks/README.md#learning-experiments) include synthetic images, volumes and replay of predictions on held-out CT scans.
 - [Hands-on TDA tutorial](https://colab.research.google.com/github/shizuo-kaji/TutorialTopologicalDataAnalysis/blob/master/TopologicalDataAnalysisWithPython.ipynb), including a time-series frequency-regression example.
 
 [Project overview, citation, and license](../README.md) · [Contributing](../CONTRIBUTING.md)

@@ -6,28 +6,56 @@
 
 | Extension | Interpretation |
 | --- | --- |
-| `.npy` | 1D–4D NumPy array; save as `float64` for the C++ CLI. Both C and Fortran order are supported. |
+| `.npy` | 1D–4D NumPy array of native-endian `float64` values in C or Fortran order. |
 | `.csv` | Rectangular 2D numeric grid, with no header. The CLI maps columns to `x` and rows to `y`. |
 | `.txt` | Perseus-style dimension and shape header followed by scalar values. |
 | `.complex` | DIPHA image/cubical-complex binary. |
 
-An input with a NaN value is an error that reports the value's index (exit
-status 1). A Perseus `.txt` file cannot hold NaN: reading stops at it with
-"fewer values than the header states". See
-[missing values](concepts.md#missing-values).
+The C++ CLI accepts these extensions in either case. It rejects NaN
+values with exit status 1. The diagnostic gives the array index for
+NumPy, CSV and DIPHA input. In a Perseus `.txt` file the parser can stop
+at the NaN token and report "fewer values than the header states".
+See [missing values](concepts.md#missing-values).
 
-For consistent axis interpretation between Python and the CLI, prefer `.npy`.
-Python `np.loadtxt(..., delimiter=",")` puts CSV rows on axis 0; the CLI CSV
-loader uses the opposite axis naming. A persistence CSV is an **output table**,
-not an input scalar image, even though both use the same extension.
+For consistent coordinates between Python and the CLI, prefer `.npy`.
+The Python API accepts [additional dtypes](python-api.md#input-shape-and-memory-layout).
+Convert integer images and float32 arrays before saving for the native CLI.
 
 ```python
 import numpy as np
 
-image = np.arange(20, dtype=np.float64).reshape(4, 5)
-np.save("input.npy", image)
+image = np.arange(20, dtype=np.uint16).reshape(4, 5)
+np.save("input.npy", np.asarray(image, dtype=np.float64))
 ```
 
+For **CSV input**, the native CLI indexes pixels as (column, row).
+Python's `load_image` and `np.loadtxt` use (row, column). For example,
+to reproduce the native CLI's coordinates in Python, transpose the
+input grid before computing persistence. The `ndmin` argument keeps a
+single row or column two-dimensional. To check all nine columns,
+save the following two rows as `asymmetric.csv`.
+
+```csv
+0,3,5
+4,1,6
+```
+
+```bash
+./build/cubicalripser --output coordinates.csv asymmetric.csv
+```
+
+```python
+import numpy as np
+import cripser
+
+grid = np.loadtxt("asymmetric.csv", delimiter=",", ndmin=2).T
+ph = cripser.compute_ph(grid, inf_cutoff=False)
+np.testing.assert_array_equal(ph, np.loadtxt("coordinates.csv", delimiter=",", ndmin=2))
+```
+
+The component born at 1 merges at 3. Its destroyer is at (1, 0),
+the second column of the first row. Each row of `coordinates.csv` is
+an interval.
 See [CLI output files](cli.md#output-files) for persistence-table formats.
 
 ## Perseus and DIPHA
@@ -38,29 +66,31 @@ order). Helpers are `cripser.load_perseus` and `cripser.save_perseus`.
 The Python reader raises `ValueError` if an axis length is missing or
 negative, or if the file ends before the declared number of values.
 
-**The sentinel `-1` has special meaning:** the CLI replaces it with its
-filtration threshold, while `load_perseus` replaces it with 0 by default
-(configurable through `replace_minus_one_with`). Use `.npy` when `-1` is an
-ordinary filtration value or when exact round trips are required.
+**Perseus reserves `-1`.** The CLI replaces it with its filtration threshold
+before any embedding. Python's `load_perseus` replaces it with 0 by default.
+For an ordinary sublevel filtration, `replace_minus_one_with=np.inf` keeps
+these entries out of the filtration. Use `.npy` when `-1` is an ordinary
+filtration value or when exact round trips are required.
 
 DIPHA `.complex` files store the axis lengths and then the values with the
 first axis varying fastest, as the CLI reads them. `cripser.load_dipha_complex`
 and `cripser.save_dipha_complex` (used by `load_image` and `save_image`)
-convert between this order and NumPy's; `transpose_to_numpy=False` and
-`transpose_for_dipha=False` read and write the values in NumPy's C order
-instead.
+preserve the axis order. The options `transpose_to_numpy=False` and
+`transpose_for_dipha=False` read and write values in C order instead.
 
-Format references: [Perseus](http://people.maths.ox.ac.uk/nanda/perseus/) and
-[DIPHA](https://github.com/DIPHA/dipha#file-formats).
+See the [Perseus](https://people.maths.ox.ac.uk/nanda/perseus/) and
+[DIPHA](https://github.com/DIPHA/dipha#file-formats) format references.
 
 ## Images and slice stacks
 
 `load_image` reads `.npy`, `.npz`, `.csv`, Perseus `.txt`, DIPHA `.complex`,
-DICOM `.dcm`, NRRD `.nrrd`, and ordinary images. Grayscale images of 16-bit
-integers, 32-bit integers or floats keep their values and type; other images
-are converted to 8-bit grayscale. The pages of a multi-page TIFF are stacked
-along axis 0; if they differ in size or pixel type, the first is read, with a
-warning. Of an animated GIF, the first frame is read. Install
+DICOM `.dcm`, NRRD `.nrrd`, and ordinary images. For a NumPy archive, use
+`load_image("maps.npz", npz_key="image")` to select an array. The default
+is the first array. Grayscale images of 16-bit integers, 32-bit integers
+or floats keep their values and type. Other images are converted to 8-bit
+grayscale. Multi-page TIFFs are stacked along axis 0. If the pages differ
+in size or pixel type, the loader warns and returns the first page.
+For an animated GIF, it reads the first frame. Install
 [format-specific dependencies](installation.md#optional-dependencies).
 
 ```python
@@ -90,7 +120,7 @@ UID to each output image. For a 3D array the slices inherit the reference
 image's spatial metadata, including its position. Applications that need
 patient-space coordinates must supply the actual geometry for each slice.
 
-For a volume assembled from slices:
+To assemble a volume from a series of slices, use `load_series`.
 
 ```python
 import cripser
@@ -102,34 +132,36 @@ ph = cripser.compute_ph(volume, maxdim=2)
 ```
 
 `load_series` stacks along axis 0. The files of a directory or a glob pattern
-are ordered by the numbers in their names, compared one by one: `x1_2`,
-`x1_10`, `x2_1`. A list keeps its order, unless `numeric_sort=True` orders it
+are ordered by the numbers in their names, compared one by one (`x1_2`,
+`x1_10`, `x2_1`). A list keeps its order, unless `numeric_sort=True` orders it
 by the numbers in its file names. `sort=True` instead sorts by file name,
 character by character (`x1_10` before `x1_2`). Both ignore the names of the
-folders, so they mix the files of a pattern such as `scan*/*.png`; without
-them, such files come folder by folder. None of these infers anatomical order from DICOM
-metadata: ensure that filenames or an explicitly ordered file list match the
-intended slice order. The default `squeeze=True` removes singleton axes;
-disable it when preserving dimensionality matters.
+folders, so they can mix the files of a pattern such as `scan*/*.png`.
+With both flags off, these files come folder by folder. For DICOM data,
+ensure that the filenames or an explicitly ordered file list match the
+intended slice order. The loader does not infer it from anatomical metadata.
+The default `squeeze=True` removes singleton axes. Disable it to preserve them.
 
-`load_image(..., return_metadata=True)` returns `(array, metadata)`;
+`load_image(..., return_metadata=True)` returns `(array, metadata)`.
 `load_series` can similarly return per-file metadata. `save_image` dispatches
-by output extension; specialized helpers are available for Perseus and DIPHA.
+by output extension. Specialized helpers are available for Perseus and DIPHA.
 `cripser.detect_format(path)` tells the format that an extension stands for.
 
-Image files hold 8-bit pixels: `save_image` clips values to [0, 255], drops
+For ordinary 8-bit images, `save_image` clips values to [0, 255], drops
 their fractions, and warns if this changes any. Scale the array first, use
 `.npy`, or convert it to `uint16`, which `.png` and `.tif` store with 16 bits.
 Boolean arrays are written as 0 and 255. `.raw` output holds 16-bit
-little-endian integers without the shape; values outside [0, 65535] raise
+little-endian integers without the shape. Values outside [0, 65535] raise
 `ValueError`. Read it with `np.fromfile(path, dtype="<u2").reshape(shape)`.
 
 ## Preprocessing
 
 `binarize`, `apply_transform`, and `preprocess_image` expose the demo pipeline
-as library functions. Available transforms are listed in
-`cripser.SUPPORTED_TRANSFORMS`: binarisation, distance/signed-distance and their
-inverse forms, radial/geodesic and their inverse forms, upward, and downward.
+as library functions. See `cripser.SUPPORTED_TRANSFORMS` for the accepted
+names. With both thresholds set, the foreground mask is
+`(image >= threshold) & (image <= threshold_upper_limit)`.
+Omitting one bound leaves that side unrestricted. Omitting both selects
+an Otsu threshold.
 
 ```python
 import numpy as np
@@ -142,33 +174,37 @@ field = cripser.preprocess_image(
 ph = cripser.compute_ph(field, maxdim=1)
 ```
 
-The height (`"upward"`, `"downward"`), radial and geodesic transforms give the pixels
-outside the foreground the largest value of the transform. The holes then enter
-together with the last foreground pixel, and a loop that only closes there is lost,
-such as the hole of a ring with `"downward"`. `background=np.inf` keeps the outside
-out of the filtration, and every loop.
+For height, radial and geodesic transforms, the default background can
+enter the filtration at the same value as the last foreground pixels.
+For example, a ring under `"downward"` may close and fill at the same
+step, leaving no positive-length H₁ interval. Use `background=np.inf` to
+keep the background outside the ordinary sublevel filtration. This option
+applies only to those three families of transforms.
 
-Preprocessing changes the filtration whose topology you measure. The pipeline
+Preprocessing changes the filtration whose topology you measure. `preprocess_image`
 applies transpose, slice range, rescaling, tiling, transform, value shift, and
-dtype conversion in that order. Distance transforms need SciPy; automatic
-thresholding and rescaling need scikit-image; geodesic transforms need scikit-fmm.
+dtype conversion in that order. The [PH helper](cli.md#python-helper-script)
+applies its transform before rescaling. Distance transforms need SciPy,
+automatic thresholding and rescaling need scikit-image, and geodesic
+transforms need scikit-fmm.
 
 ## Conversion script
 
 [`demo/img2npy.py`](../demo/img2npy.py) converts images and arrays without
-computing persistence:
+computing persistence. Run it from a source checkout. Use `--dtype float64`
+for NumPy input to the native CLI.
 
 ```bash
 python demo/img2npy.py -h
-python demo/img2npy.py image.jpg output.npy
-python demo/img2npy.py input*.jpg volume.npy
+python demo/img2npy.py image.jpg output.npy --dtype float64
+python demo/img2npy.py "input*.jpg" volume.npy --sort --dtype float64
 python demo/img2npy.py input00.dcm input01.dcm input02.dcm volume.npy
-python demo/img2npy.py dicom/*.dcm output.npy
+python demo/img2npy.py "dicom/*.dcm" output.npy
 python demo/img2npy.py img.npy img.complex
 python demo/img2npy.py img.complex img.npy
 python demo/img2npy.py result.output result.npy
 ```
 
-The last form reads DIPHA persistence output (`.output` or `.diagram`), rather
-than a scalar image. Globs in these commands are expanded by the shell; verify
-slice ordering when filenames do not sort in acquisition order.
+The last form reads DIPHA persistence output (`.output` or `.diagram`) into
+a three-column array of dimensions, births and deaths. Quote glob patterns
+to let `load_series` expand and order them consistently across shells.

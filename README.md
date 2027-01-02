@@ -1,8 +1,9 @@
 # CubicalRipser
 
-Fast persistent homology for time series, images and 3D/4D volumes.
-Find out when components, loops and voids appear and disappear, and locate
-the pixels or voxels responsible.
+Compute persistent homology on 1D–4D grids. Find when components, loops
+and voids appear and disappear, and locate the pixels or voxels responsible.
+Use the same intervals to build feature vectors or differentiate a loss in
+PyTorch. The C++ core runs on the CPU.
 
 **[Interactive demo](https://shizuo-kaji.github.io/CubicalRipser/)** ·
 [Read the manual](https://shizuo-kaji.github.io/CubicalRipser/manual.html) ·
@@ -23,11 +24,16 @@ from the loss back to the input pixels that create and fill the loops.
 
 ## Quickstart
 
-Install with Python 3.9 or later.
+Install the [PyPI release](https://pypi.org/project/cripser/) with Python 3.9
+or later. NumPy is the only required runtime dependency.
 
 ```bash
 python -m pip install cripser
 ```
+
+This README and the manual follow `main`. For [changes since the last
+release](docs/release-notes.md#unreleased), including NumPy arrays for
+representative cycles, [build from source](docs/installation.md#build-from-source).
 
 Find the two pixels that create and fill a single loop in an 11 × 11 image.
 
@@ -75,6 +81,33 @@ different ranges of thresholds. [Run the example in Python](demo/dice.py).
 Already using `computePH` or `computePH_T`?
 [Switch to `compute_ph` while preserving the output table](docs/python-api.md#migrating-from-computeph-to-compute_ph).
 
+### PyTorch
+
+Which pixel should change to fill a hole? In this prediction the eight
+outer pixels have probability 1 and the center has probability 0.25.
+The target is a solid square. Install `torch` to try the example.
+
+```python
+import torch
+from cripser.torch import TopologicalLoss, betti_numbers
+
+mask = torch.ones(1, 1, 3, 3)
+counts = betti_numbers(mask, spatial_dims=2, filtration="T")
+p = mask.clone()
+p[0, 0, 1, 1] = 0.25
+p.requires_grad_()
+topo = TopologicalLoss(spatial_dims=2, filtration="T")
+loss = topo(p, target_betti=counts)
+loss.backward()
+print(loss.item(), p.grad[0, 0, 1, 1].item())  # 0.5625 -1.5
+```
+
+The negative gradient at the center tells gradient descent to raise its
+probability. Use the [count loss](docs/torch.md#topological-loss-for-segmentation)
+alongside a pixelwise loss. Reuse the counts while the target topology
+stays fixed. At ties, the same intervals can give
+[different gradients](docs/torch.md#how-gradients-work).
+
 ### Command line
 
 [Build both programs](docs/installation.md#build-the-command-line-programs)
@@ -91,25 +124,6 @@ printf '0,1\n1,0\n' > diagonal.csv
 In V, two components appear at 0 and merge at 1. In T, the two squares
 already share a corner at 0. Only `v.csv` contains the interval `0,0,1`.
 
-### PyTorch
-
-With PyTorch installed, gradients flow from the intervals back to the pixels. This
-[segmentation loss](docs/torch.md#topological-loss-for-segmentation) encourages one
-foreground component with no holes in each image.
-
-```python
-import torch
-from cripser.torch import TopologicalLoss
-
-logits = torch.randn(2, 1, 32, 32, requires_grad=True)
-loss = TopologicalLoss(target_betti=(1, 0))(logits.sigmoid())
-loss.backward()
-```
-
-If the numbers differ between images, pass the true masks:
-[`TopologicalLoss()(p, masks)`](docs/torch.md#a-target-for-each-image).
-[Other losses](docs/torch.md) take images with any values.
-
 ### C API
 
 The [C API](docs/c-api.md) takes contiguous float32 and float64 arrays. Build the shared
@@ -120,21 +134,30 @@ cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF -DBUILD
 cmake --build build-native --config Release --parallel
 ```
 
-## Performance
+## Performance and reproducibility
 
-CubicalRipser computed H₀, H₁ and H₂ of a 128³ CT volume in **85 ms (V)** and
-**65 ms (T)** on every core, and in 0.3 seconds on one thread. GUDHI took 12 seconds on
-the same machine and gave the same intervals.
-[Time and memory of more inputs and options](docs/benchmarks.md)
+On the full 256³ Bonsai CT volume, CubicalRipser and both GUDHI interfaces
+agreed on all **92,828 intervals in V** and **109,008 in T**, including
+repetitions and infinite deaths. The [benchmarks](docs/benchmarks.md#development-comparison)
+compare time and peak memory, show where specialized algorithms are faster
+and measure the cost of a training step with precomputed targets.
+
+Start with the [offline checks](demo/benchmarks/README.md#offline-checks)
+for intervals, losses and gradients. The larger experiments use synthetic
+arrays, the [Bonsai CT volume](docs/python-api.md#downloaded-volumes) and
+public [spleen CT data](demo/benchmarks/README.md#learning-experiments).
+The repository contains no patient images or model weights.
 
 ## Applications
 
+- The [topological-losses package](https://github.com/nick-byrne/topological-losses)
+  uses CubicalRipser to locate endpoints in 2D and 3D predictions.
 - [DRUID](https://github.com/RhysAlfShaw/DRUID) finds sources and nested
   components in optical and radio images.
 - [TopoSemiSeg](https://github.com/Melon-Xu/TopoSemiSeg) uses topological
   features in semi-supervised segmentation of histopathology images.
 - [MedTDA](https://medtda.readthedocs.io/en/latest/installation.html)
-  includes CubicalRipser in its medical image analysis toolkit.
+  lists CubicalRipser as a dependency for medical image analysis.
 
 For R, the independently maintained [ripserr](https://cran.r-project.org/package=ripserr)
 package provides `cubical()`. Its bundled C++ version and output columns can
@@ -171,15 +194,17 @@ More tutorials and application examples are listed in the
 CubicalRipser was developed by Takeki Sudo, Kazushi Ahara (Meiji University),
 and Shizuo Kaji (Kyoto University).
 
-If you use this software in research, please cite the [software paper](https://arxiv.org/abs/2005.12692).
-Citation metadata is available in [CITATION.cff](CITATION.cff).
+If you use this software in research, please cite the [original preprint](https://arxiv.org/abs/2005.12692)
+and report the installed version or Git commit. See [CITATION.cff](CITATION.cff).
 
 ```bibtex
 @misc{2005.12692,
   author = {Shizuo Kaji and Takeki Sudo and Kazushi Ahara},
-  title = {Cubical Ripser: Software for computing persistent homology of image and volume data},
+  title = {{Cubical Ripser}: Software for computing persistent homology of image and volume data},
   year = {2020},
-  eprint = {arXiv:2005.12692}
+  eprint = {2005.12692},
+  archivePrefix = {arXiv},
+  doi = {10.48550/arXiv.2005.12692}
 }
 ```
 
@@ -187,3 +212,5 @@ Citation metadata is available in [CITATION.cff](CITATION.cff).
 
 Distributed under the GNU Lesser General Public License v3.0 or later.
 See [LICENSE](LICENSE) for the LGPL terms and [COPYING](COPYING) for the GPL terms they incorporate.
+The Python extension uses [nanobind](LICENSES/nanobind.txt), and the
+command-line programs use [npy.hpp](LICENSES/npy.txt).

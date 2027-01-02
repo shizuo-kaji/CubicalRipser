@@ -3,12 +3,13 @@
   <section class="hero layout" aria-labelledby="headline">
     <div class="intro">
       <h1 id="headline">From pixels<br><em>to persistence.</em></h1>
-      <p>CubicalRipser computes persistent homology on 1D–4D arrays. Track components, loops and voids, then find the pixels or voxels that create and destroy them.</p>
+      <p>Compute persistent homology on 1D–4D arrays. Locate the pixels that create and fill a hole, turn intervals into features or backpropagate a loss in PyTorch.</p>
       <div class="install">
         <span aria-hidden="true">$</span>
-        <code>pip install cripser</code>
+        <code>python -m pip install cripser</code>
         <button class="copy" aria-label="Copy installation command" type="button">Copy</button>
       </div>
+      <div class="versions">Python 3.9+ · <a href="https://pypi.org/project/cripser/">PyPI release</a> · <a href="release-notes.html#unreleased">Changes on main</a></div>
       <div class="actions">
         <a class="primary" href="manual.html">Read the manual <span aria-hidden="true">→</span></a>
         <a class="external" href="https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb">Try in Colab</a>
@@ -144,7 +145,14 @@
         <figcaption id="dice-key">Blue pixels meet the cutoff. Orange marks the changed pixel.
           Each bar shows the hole’s lifetime on the same 0–1 scale.</figcaption>
       </figure>
-      <details><summary>Run in Python</summary>{dice}</details>
+      <details><summary>Compare the three masks in Python</summary>{dice}</details>
+      <details>
+        <summary>Differentiate a hole penalty in PyTorch</summary>
+        <p>Try a smaller ring with a center probability of 0.25 and a solid target.
+          The gradient at the center is −1.5, so a descent step raises its probability.</p>
+        {gradient}
+        <a class="arrow" href="torch.html#a-target-for-each-image">Reuse counts for fixed targets</a>
+      </details>
     </div>
   </section>
 
@@ -169,23 +177,31 @@
         <a href="cycles.html">Representative cycles</a>
         <a href="analysis.html">Plots and features</a>
         <a href="zigzag.html">Zigzag persistence</a>
+        <a href="experiments.html#offline-checks">Check intervals and gradients</a>
       </nav>
     </div>
+    <picture class="sequence">
+      <source media="(max-width: 740px)" srcset="images/pipeline-mobile.svg">
+      <img src="images/pipeline.svg" alt="From 1D–4D inputs to a persistence diagram, feature vectors and gradients at the input pixels." loading="lazy">
+    </picture>
   </section>
 
   <section class="performance" id="bonsai">
     <div class="layout">
       <div>
         <h2>Inside a CT volume</h2>
-        <p>A 128³ scan of a bonsai tree gives 25,117 loops with the V-construction and 21,220 with the T-construction.</p>
-        <p class="demo-hint">Each point pairs a loop’s birth with its death. Raise the minimum lifetime to isolate the loops farthest from the diagonal.</p>
-        <div class="times">
-          <div><span>V-construction</span><strong>85 <small>ms</small></strong></div>
-          <div><span>T-construction</span><strong>65 <small>ms</small></strong></div>
+        <p>Should two voxels that meet at a corner be connected?
+          On the same 128³ Bonsai scan, treating values as vertices (V) or
+          solid cubes (T) changes which loops appear.</p>
+        <p class="demo-hint">Raise the minimum lifetime to keep loops farther from the diagonal.
+          Compare both counts at the same cutoff.</p>
+        <div class="loop-counts">
+          <div><span>V loops</span><strong id="loops-V">{totals[V]:,}</strong></div>
+          <div><span>T loops</span><strong id="loops-T">{totals[T]:,}</strong></div>
         </div>
-        <p class="conditions">H₀–H₂ · median of 5 runs.<br>GUDHI took 12 s and gave the same intervals.</p>
+        <p class="conditions">The diagram shows H₁. The <a href="benchmarks.html#development-comparison">time and memory comparison</a> covers H₀, H₁ and H₂.</p>
         <p class="conditions"><a href="python-api.html#downloaded-volumes">Bonsai CT</a> by volvis.org and S. Roettger, University of Stuttgart.</p>
-        <a class="arrow" href="benchmarks.html">Reproduce the benchmarks</a>
+        <a class="arrow" href="experiments.html#intervals-and-memory">Reproduce the comparison</a>
       </div>
       <figure class="diagram" hidden>
         <div class="figure-head">
@@ -213,8 +229,8 @@
         </svg>
         <div class="filter">
           <label for="lifetime">Min. lifetime <output for="lifetime" id="minimum">1</output></label>
-          <output for="lifetime" id="count">25,117 loops</output>
-          <input type="range" min="1" max="105" id="lifetime" value="1">
+          <output for="lifetime" id="count">{totals[V]:,} loops</output>
+          <input type="range" min="1" max="{maximum}" id="lifetime" value="1">
         </div>
         <figcaption>One point per distinct pair. The count includes repetitions.</figcaption>
       </figure>
@@ -225,6 +241,7 @@
     <h2>Cite CubicalRipser</h2>
     <div>
       <p>Shizuo Kaji, Takeki Sudo and Kazushi Ahara. <a href="https://arxiv.org/abs/2005.12692">Cubical Ripser: Software for computing persistent homology of image and volume data</a> (2020).</p>
+      <p>Include the package version or Git commit used in your experiments.</p>
       <a class="arrow" href="https://github.com/shizuo-kaji/CubicalRipser/blob/main/CITATION.cff">CITATION.cff</a>
       <details><summary>BibTeX</summary>{citation}</details>
     </div>

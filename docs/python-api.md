@@ -38,10 +38,10 @@ cripser.compute_ph(
 
 | Parameter | Meaning |
 | --- | --- |
-| `arr` | Numeric or boolean NumPy array with 1–4 axes. The computation uses double precision. |
+| `arr` | Real-valued or boolean NumPy array with 1–4 axes. The computation uses double precision. |
 | `filtration` | `"V"` (default) or `"T"`; see [constructions](concepts.md#v-and-t-constructions). |
 | `maxdim` | Highest homology dimension to compute; bounded by the number of axes minus one, or by the number of axes when every axis is periodic. |
-| `top_dim` | Compute only the top dimension, by Alexander duality; see the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
+| `top_dim` | Return only degree `arr.ndim - 1`, including on a torus. See the [top-dimensional shortcut](concepts.md#top-dimensional-shortcut). |
 | `embedded` | Compute with the embedded Alexander-dual convention; changes signs and coordinate interpretation. Periodic axes are not padded. |
 | `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). |
 | `location` | Compatibility argument. The current Python binding always returns coordinate columns, even with `"none"`. |
@@ -49,8 +49,8 @@ cripser.compute_ph(
 | `n_threads` | Requested worker count. The default 0 selects it automatically. In 2D the H₀ and H₁ sweeps can run concurrently even at 1. See [parallelism](#parallelism). |
 | `threshold` | Compute only the subcomplex of cells with filtration value below `threshold`, as the CLI [`--threshold`](cli.md#options) does. Classes still alive at `threshold` have death `threshold` and no destroyer. `None` (default) or `np.inf` means no threshold. |
 | `inf_cutoff` | Boolean switch: convert deaths ≥ `np.finfo(np.float64).max / 2` to `np.inf`. Set false to keep raw values. |
-| `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells); if false, reduce every cell, with the matrix reduction on one thread. The output is the same. |
-| `coeff` | Compute with coefficients in F_p for this prime p below 2³¹; default 2. Only 3D/4D input can depend on it. Not with `representatives=True` or `"array"`. See [coefficient fields](concepts.md#coefficient-fields). |
+| `critical` | For ordinary 3D/4D computations, use [critical cells](cli.md#computation-from-critical-cells) when available (default). False selects reduction of every cell, with the matrix reduction on one thread. The output is the same. `CRIPSER_CRITICAL=0` or `1`, read once per process, overrides this setting. |
+| `coeff` | Compute with coefficients in F_p for a prime p below 2³¹. Only 3D/4D input can depend on p. Representative cycles require `coeff=2` (the default). See [coefficient fields](concepts.md#coefficient-fields). |
 
 ### Input shape and memory layout
 
@@ -69,7 +69,9 @@ cripser.compute_ph(
   1D input with a periodic axis, each axis must be at most **32760**. These
   paths use packed 15-bit coordinates and reject larger axes with `ValueError`.
 - Other 1D/2D computations, including 2D input with `top_dim=True` or periodic
-  axes, use wider coordinate encoding and do not have that axis limit.
+  axes, use wider coordinate encoding. Their grid can have up to 2³¹ − 2
+  vertices, including embedding layers and the extra boundary vertices of
+  the T-construction.
 - In 4D, the sum of the padded grid strides in elements must fit in a signed
   32-bit offset. With `top_dim=True` the check allows room for either the
   original or the dual grid. A fully periodic top-dimension computation
@@ -88,11 +90,13 @@ interval. Coordinate columns are also stored as floating-point numbers.
 | 1D, 2D, or 3D | `(n_pairs, 9)` | `dim, birth, death, x1, y1, z1, x2, y2, z2` |
 | 4D | `(n_pairs, 11)` | `dim, birth, death, x1, y1, z1, w1, x2, y2, z2, w2` |
 
-For fewer than three axes, use only the coordinate columns corresponding to
-actual input axes. Coordinates follow NumPy indexing order. A location
-outside the input array, such as the destroyer of an essential class, is `-1`
-in every coordinate column. Essential classes have infinite death in
-`compute_ph`; filter them before calculating finite lifetimes. See
+Coordinates are zero-based and follow NumPy axis order. For a valid location
+on a 1D or 2D array, unused coordinates are zero. A missing location is `-1`
+in every column of that endpoint. For example, a class still alive at a
+finite `threshold` has death equal to that cutoff and no destroyer. With
+the default settings, essential deaths are `np.inf`. Use
+`cripser.finite_lifetimes(ph)` to exclude infinite endpoints, including
+the boundary births of the embedded construction. See
 [output semantics](concepts.md) for details, including the embedded convention.
 
 ```python
@@ -117,11 +121,13 @@ tables = cripser.compute_ph_batch(images, maxdim=1)
 computes several arrays at the same time. `images` can be any iterable, of arrays
 with different shapes, or one array with the images along its first axis.
 
-This takes [less time than a loop](benchmarks.md#several-arrays).
+See [examples of batch timings](benchmarks.md#several-arrays).
 
 `n_jobs` is the number of arrays to compute at a time, by default the number of
 cores (at most `CRIPSER_NUM_THREADS`). Each needs memory for its own grid, so set a
-smaller number for large volumes; they then get several threads each. For tensors
+smaller number for large volumes. By default the available workers are
+divided among the jobs, with at least one per job. Set `n_threads` to
+override the number of workers per array. For tensors
 with gradients, use [`cripser.torch.compute_ph_batch`](torch.md#independent-batches).
 
 ## Betti numbers of a mask
@@ -131,9 +137,14 @@ ring = np.pad(np.pad(np.zeros((3, 3)), 1, constant_values=1), 1)
 print(cripser.betti_numbers(ring))  # [1 1]: one component, one hole
 ```
 
-`betti_numbers` counts the components and holes of a binary image, or the components,
-tunnels and voids of a volume. Pixels that touch diagonally are connected;
-with `filtration="V"` they are not.
+`betti_numbers` takes one array with 1–4 nonempty axes. Nonzero entries
+form the foreground. It returns one count per degree from 0 through
+`mask.ndim - 1`, for example components, tunnels and voids for a
+volume. Diagonal neighbors are connected by default (`filtration="T"`).
+Use `filtration="V"` for face neighbors only. With at most three axes
+longer than one, the direct mask computation has no 32760 axis limit.
+For independent batches of masks, see
+[`cripser.torch.betti_numbers`](torch.md#a-target-for-each-image).
 
 ## Low-level bindings
 

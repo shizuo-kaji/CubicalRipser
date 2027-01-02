@@ -61,7 +61,9 @@ comparing with another library.
 
 ## Alexander duality and embedding
 
-The following computations are related by Alexander duality:
+For a complete finite grid with no cutoff, Alexander duality relates the
+following computations. The dimension formula below assumes that any axes
+after the second have length greater than one.
 
 ```bash
 ./build/cubicalripser --output v.csv input.npy
@@ -98,10 +100,11 @@ itself compute PH or perform the sign-changing `embedded=True` operation.
 
 ## Top-dimensional shortcut
 
-`top_dim=True` / `--top_dim` computes only the top dimension: H₁ for 2D input,
-H₂ for 3D, H₃ for 4D, and H₀ for 1D, where it is the ordinary computation. The
-pairs are those of the ordinary computation in that dimension, for both
-constructions and with or without `embedded`; `maxdim` is ignored.
+`top_dim=True` / `--top_dim` returns only degree `d - 1` for `d` input axes.
+This gives H₀ for 1D, H₁ for 2D, H₂ for 3D and H₃ for 4D. The intervals
+are those of the ordinary computation in that degree, for both constructions
+and with or without `embedded`. This setting overrides `maxdim`. To include
+H_d of a fully periodic grid, use `top_dim=False, maxdim=d`.
 
 By Alexander duality, the top-dimensional classes of one construction
 correspond to the H₀ classes of the other construction with the embedding
@@ -109,10 +112,10 @@ flipped, with `(birth, death)` mapped to `(-death, -birth)`. These are computed
 by union-find, which takes less time and memory than reducing every cell. For 2D input, `top_dim=True` runs only the H₁ dual sweep of the dedicated 2D
 algorithm and returns the H₁ rows of the ordinary computation without building
 the H₀ union-find.
-For 3D/4D input, four or more workers find them
-[from the critical cells](cli.md#computation-from-critical-cells) of the dual,
-in less time and memory than every dimension takes; the output is the same for
-any worker count. An input with an axis of length 1, or with a value of `-inf`
+For 3D/4D input, the dual sweep can use
+[critical cells](cli.md#computation-from-critical-cells) with four or more
+workers. Otherwise it can use all the dual edges. The worker count does
+not change the output. An input with an axis of length 1, or with a value of `-inf`
 or `-DBL_MAX` (`+inf` or `DBL_MAX` with `embedded`), is computed in full for
 3D/4D input and the top dimension kept: the dual cannot represent such values.
 With [periodic boundaries](#periodic-boundaries), the same union-find computes
@@ -142,8 +145,8 @@ across the identified ends is the same as inside the array (4- or
 8-neighborhood in 2D).
 
 When every axis of a `d`-dimensional array is periodic, the domain is the
-`d`-torus, with `C(d, k)` independent `k`-dimensional classes. The full
-filtration therefore ends with essential classes in every dimension up to
+`d`-torus, with `C(d, k)` independent `k`-dimensional classes. If every cell
+enters the filtration, it ends with essential classes in every dimension up to
 `d`: one H₀ class, `d` H₁ classes, …, and one H_d class born at the largest
 value. `maxdim` can then be as large as `d` (for example `maxdim=2` for 2D
 input, `maxdim=4` for 4D input); otherwise it is bounded by `d - 1`. A
@@ -194,17 +197,18 @@ for q = 2. `compute_zigzag` takes `coeff` too; see
 | 4D | H₁ and H₂ |
 | 3D and 4D with every axis periodic | H₁ to H_(d−1) |
 
-On Gaussian random fields and the bonsai volume, the intervals over F₂, F₃,
-F₅ and F₄₆₃₃₇ were the same. On 64³ uniform noise, up to 12 of about 48,000
-H₁ intervals differed between F₂ and the odd primes, which all agreed: the
-same births were paired with other deaths. A large prime such as 2³¹ − 1
-gives the intervals over the rationals unless some H_k(X_t, X_s) has torsion
-of that order.
+The same number of bars over two fields can mask different pairings of
+births and deaths. The [coefficient comparison](../demo/benchmarks/README.md#intervals-and-memory)
+(`--extras`) counts unmatched H₁ intervals in both directions on the same
+64³ input over F₂, F₃ and F₆₅₅₂₁, including multiplicities. The intervals
+over F_p agree with those over the rationals if none of the relative
+homology groups above has torsion of order p. This condition can matter
+even for a large prime such as 2³¹ − 1.
 
 For p other than 2 the computation takes the same paths as over F₂, from
 [critical cells](cli.md#computation-from-critical-cells) on every core by
 default, except that `top_dim=True` on the 3- and 4-torus computes in full.
-`representatives=True` is not available. The matrix reductions carry a
+Both forms of representative output require `coeff=2`. The matrix reductions carry a
 coefficient with each entry; from critical cells the reduced columns keep it in
 1 byte for p < 2⁸, 2 for p < 2¹⁶ and 4 otherwise. This takes more
 [time and memory](benchmarks.md#options) than over F₂ where the
@@ -223,8 +227,9 @@ Such locations help localize a class, but do not describe an entire cycle; use
 [representative cycles](cycles.md) for that. Creators and destroyers need not
 be unique, particularly when input values tie.
 
-For a 3D interval with both locations in the input, the ordinary sublevel
-filtration satisfies:
+For a 3D interval with both locations in the input, let `arr` be the
+input converted to `float64` before subtraction to avoid integer overflow.
+For finite endpoints, the ordinary sublevel filtration satisfies
 
 ```text
 arr[x2, y2, z2] - arr[x1, y1, z1] = death - birth

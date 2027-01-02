@@ -3,6 +3,16 @@
 /other_software/
 /demo/logs/
 /sample/
+/results/
+/benchmark_results/
+/Task09_Spleen.tar
+/Task09_Spleen/
+/noise1024.npy
+/bonsai128.npy
+/bonsai256.npy
+/diagonal.csv
+/v.csv
+/t.csv
 
 # CMake, the legacy Makefile and Python packaging
 /build/
@@ -17,14 +27,24 @@ tcubicalripser
 *.egg-info/
 /dist/
 /wheelhouse/
+/package/
+/unpacked/
 
 # Local environments, caches and editor state
 /.venv/
+/.cache/
+/.build/
+.coverage
+.coverage.*
+/coverage-python.xml
+/coverage-cpp.xml
+/coverage-cpp.txt
 __pycache__/
 *.py[co]
 .pytest_cache/
 .ipynb_checkpoints/
 .DS_Store
+Thumbs.db
 .vscode/
 .vs/
 /.serena/

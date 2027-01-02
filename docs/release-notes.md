@@ -9,6 +9,9 @@
 - `compute_ph(..., representatives="array")` returns
   [representative cycles](cycles.md) as zero-copy `int32` NumPy array views
   into one contiguous buffer.
+- [Reproducible experiments](../demo/benchmarks/README.md) include offline
+  checks for intervals and gradients, training steps with cached targets
+  and a comparison on fixed CT predictions.
 
 **Changed**
 
@@ -22,7 +25,7 @@
 - [Building from source](installation.md#build-from-source) on MSVC now enables
   conforming lambda support (`/Zc:lambda`) to avoid compilation errors.
 
-**Faster**, with the same output ([benchmarks](benchmarks.md))
+**Faster**, with the same output ([benchmarks](benchmarks.md#development-comparison))
 
 - 1D input without periodic axes, 2D input with
   [`top_dim=True`](concepts.md#top-dimensional-shortcut), and 1D and 2D input

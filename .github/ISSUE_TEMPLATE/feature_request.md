@@ -10,5 +10,5 @@ helps us understand which features matter.
 
 **Where does the current workflow get in the way?**
 
-For a new language binding or package, include your operating system,
-programming language and preferred installation method.
+For a new language binding or package, include the programming language
+and preferred installation method. Use synthetic or public data in examples.

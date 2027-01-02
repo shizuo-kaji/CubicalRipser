@@ -23,6 +23,12 @@ The result is the barcode of this zigzag in each homology dimension, with
 coefficients in F₂ or, with `coeff=p`, in F_p (see
 [Coefficient fields](#coefficient-fields)).
 
+The intersection and union operate on **complexes**. For example, in the
+T-construction, two adjacent squares in successive frames share an edge
+even when the two masks have no common foreground pixel. In the
+V-construction, the union of two separate single-vertex frames contains
+no edge, even if the vertices are neighbors.
+
 ## Computation
 
 ```python
@@ -48,7 +54,7 @@ cripser.compute_zigzag(masks, *, filtration="V", connect="intersection", maxdim=
 
 | Parameter | Meaning |
 | --- | --- |
-| `masks` | Array of shape `(T, n1)`, `(T, n1, n2)`, or `(T, n1, n2, n3)`. The first axis is time. Boolean or integer; nonzero entries are present. |
+| `masks` | Array of shape `(T, n1)`, `(T, n1, n2)`, or `(T, n1, n2, n3)`. The first axis is time. Every axis must be nonempty. Boolean or integer values are accepted, with nonzero entries present. |
 | `filtration` | `"V"` (default) or `"T"`. |
 | `connect` | `"intersection"` (default) or `"union"`. |
 | `maxdim` | Highest homology dimension to compute; bounded by the number of spatial axes minus one. |
@@ -102,8 +108,10 @@ alive in the last frame is not destroyed within the sequence; its destroyer is
 persistence. As in ordinary persistence, these locations localize a class but
 do not describe it completely.
 
-Rows are sorted by dimension, birth, and death. The existing helpers accept the
-table, for example `cripser.to_gudhi_diagrams(zz)` and `cripser.plot_barcode(zz)`.
+Rows are sorted by dimension, birth, death and then endpoint coordinates.
+`cripser.plot_barcode(zz)` shows a single-position interval as a dot.
+`cripser.to_gudhi_diagrams(zz)` preserves the endpoint values. Interpret
+them as first and last positions even after conversion.
 
 ## Relation to ordinary persistence
 
@@ -136,7 +144,7 @@ where the result can depend on p. For one or two spatial axes, and for
 `maxdim=0`, the computation is that over F₂. With three spatial axes, two of
 the three reductions carry coefficients: both give intervals of H₁, and one of
 them part of H₂ as well. The third, which gives the rest of H₂, is that over
-F₂. The [difference in time](benchmarks.md#zigzag-persistence) is small.
+F₂. See [timings for both fields](benchmarks.md#zigzag-persistence).
 
 ## Method and cost
 
@@ -145,12 +153,10 @@ The computation follows [FastZigzag](https://arxiv.org/abs/2204.11080)
 cell stays present becomes one cell of an up-down filtration, whose barcode is
 read from the ordinary persistence of its coned filtration.
 
-- Besides the input, memory holds about 4 bytes per facet cell of one frame's
-  cubical grid (`2^d - 1` facet cells per voxel for `d` spatial axes, or 1 per
-  voxel with `maxdim=0`), about 16–24 bytes per run, bounded temporary
-  run-construction workspace (at most 40 MiB for the parallel history builder,
-  or about 3 bits per grid cell for the streaming builder), and the columns
-  kept during the reduction.
+- Memory includes a spatial index, a table of cell runs and the columns
+  retained during reduction. The run table supports at most 2³¹ − 1 runs.
+  With the T-construction the spatial grid has one more vertex than the
+  mask has entries along each axis.
 - Time depends mainly on the number of runs and on the structure of the
   sequence. Masks that change little between frames are fast to process;
   frame-to-frame noise multiplies the runs and the work.
@@ -161,9 +167,12 @@ read from the ordinary persistence of its coned filtration.
   of the dimension-1 computation exhaustively reduced. The option has no effect
   for one or three spatial axes or `maxdim=0`, and the result does not depend
   on it.
-- Run construction uses worker threads (bounded by `CRIPSER_NUM_THREADS`), and
-  the GIL is released during the computation, so independent sequences can also
-  be processed concurrently as described in
+- The parallel builder uses up to 32 MiB for packed cell histories and
+  8 MiB for histograms. These limits apply to those buffers only. For
+  histories that exceed the budget or sequences longer than 16,384 frames,
+  the code scans the frames sequentially and tracks open runs.
+  `CRIPSER_NUM_THREADS` limits the parallel builder. The GIL is released,
+  so independent sequences can also be processed concurrently as described in
   [Parallelism](python-api.md#parallelism).
 - Inputs have one to three spatial axes. Representative cycles and the
   command-line programs do not support zigzag persistence.

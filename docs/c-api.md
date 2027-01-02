@@ -13,13 +13,14 @@ From a source checkout with CMake 3.26+, a C++17 compiler and a C compiler
 for the smoke test, run
 
 ```bash
-cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
-  -DBUILD_PYTHON=OFF -DBUILD_C_API=ON -DBUILD_TESTING=ON
+cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_PYTHON=OFF -DBUILD_C_API=ON -DBUILD_TESTING=ON
 cmake --build build-native --config Release --parallel
-ctest --test-dir build-native -C Release --output-on-failure
+ctest --test-dir build-native -C Release --output-on-failure --no-tests=error
 cmake --install build-native --config Release --prefix "$PWD/package"
 ```
 
+These commands work in Bash or PowerShell. In a Visual Studio developer
+command prompt, replace `"$PWD/package"` with `"%CD%\package"`.
 Alternatively, unpack a [native archive](installation.md#download-a-workflow-build)
 into `package/`. Use the header and library from the same build. The Python
 wheels do not contain this library.
@@ -72,6 +73,14 @@ set "PATH=%CD%\package\bin;%PATH%"
 .\example.exe
 ```
 
+The V example prints the following two rows. Enabling
+`CRIPSER_T_CONSTRUCTION` leaves only the second row.
+
+```text
+0,0,1
+0,0,inf
+```
+
 ## Input and options
 
 Choose the function by the input buffer's native element type.
@@ -100,24 +109,30 @@ version when changing fields. Calling `cripser_options_init(NULL)` is safe.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `maxdim` | 3 | Highest degree to compute. Use 4 for H₄ on the four-torus. |
-| `threshold` | `DBL_MAX` | Only cells below the threshold enter. |
+| `maxdim` | 3 | Highest degree to compute. Must be nonnegative. Use 4 for H₄ on the four-torus. |
+| `threshold` | `DBL_MAX` | Only cells with filtration value strictly below this cutoff enter. Positive infinity selects the default. |
 | `coeff` | 2 | Prime modulus below 2³¹. |
 | `n_threads` | 0 | Zero selects automatic scheduling. Positive values request a worker count. Negative values are invalid. See [threading](python-api.md#parallelism). |
-| `periodic` | 0 | Bit `1u << i` identifies the two ends of axis `i`, starting at zero. |
+| `periodic` | 0 | Bit `1u << i` identifies the two ends of axis `i`, starting at zero. Each selected axis must exist and have length at least two. |
 | `flags` | 0 | Combine the flags below with bitwise OR. |
 
 | Flag | Effect |
 | --- | --- |
 | `CRIPSER_FORTRAN_ORDER` | Read the first axis fastest. |
 | `CRIPSER_T_CONSTRUCTION` | Treat values as top cells (default V uses vertices). |
-| `CRIPSER_EMBEDDED` | Use the embedded filtration. |
-| `CRIPSER_TOP_DIM` | Keep only H_(ndim−1), using the dual shortcut when applicable. |
+| `CRIPSER_EMBEDDED` | Negate input values and apply the [embedding convention](concepts.md#alexander-duality-and-embedding). |
+| `CRIPSER_TOP_DIM` | Keep only degree `ndim - 1` even on a torus. This overrides `maxdim` and uses the [dual shortcut](concepts.md#top-dimensional-shortcut) when applicable. |
 | `CRIPSER_NO_CRITICAL` | Select reduction of every cell in 3D/4D. The environment variable `CRIPSER_CRITICAL` takes precedence. |
 | `CRIPSER_RAW_DEATHS` | Keep raw deaths, including `DBL_MAX`. By default deaths at or above `DBL_MAX / 2` become positive infinity, as in Python. |
 | `CRIPSER_NO_LOCATIONS` | Return only dimension, birth and death. This skips conversion of grid coordinates and reduces the output to three doubles per pair. Can be combined with `CRIPSER_RAW_DEATHS`. |
 
+For example, set `options.periodic = 1u << 1;` for a cylinder with axis 1
+periodic. The bit refers to the same input axis in both memory orders.
+With `n_threads = 1`, the two planar sweeps can still run concurrently.
+
 The [input shape limits](python-api.md#input-shape-and-memory-layout) apply.
+All axes must be nonempty. Input values and the threshold must be free of
+NaNs. See [missing values](concepts.md#missing-values) for masking.
 The C API also checks that the input and padded grid byte counts fit in `size_t`.
 In 4D the sum of the padded grid strides in elements must fit in a signed
 32-bit stencil offset. When `CRIPSER_TOP_DIM` can use the dual grid, these
@@ -132,7 +147,9 @@ matrix, even for Fortran input. The first three columns give dimension,
 birth and death. Unless `CRIPSER_NO_LOCATIONS` is set, the creator coordinates
 and then the destroyer coordinates follow. Each uses three columns for
 1D–3D or four for 4D. Coordinates are zero-based in input axis order.
-See [output semantics](concepts.md)
+At a finite cutoff, surviving classes have that cutoff as their raw death
+and `-1` in every destroyer coordinate. The same coordinates mark an
+essential class in a complete filtration. See [output semantics](concepts.md)
 for padding, missing locations and ties. An empty diagram has zero rows,
 the usual column count and a null data pointer.
 
@@ -168,6 +185,10 @@ or flag bits can be added without repurposing existing flags or status codes.
 An incompatible layout requires a new ABI version and separate entry points.
 
 The [C smoke test](../tests/c_api_smoke.c) runs under CTest. To compare
-the complete rows against a Python build of the same checkout, run
-`python -m pytest tests/test_c_api.py`. Set `CRIPSER_C_API_LIB` to the
-shared library path when using a nonstandard build directory.
+the complete rows, including locations and row order, against Python,
+use the [development setup](../CONTRIBUTING.md#development-setup) from
+the same checkout. Set `CRIPSER_C_API_LIB` to the full path of the shared
+library and run `python -m pytest -q -rs tests/test_c_api.py`. With the
+installation above, choose `package/lib/libcripser.so` on Linux,
+`package/lib/libcripser.dylib` on macOS or `package/bin/cripser.dll` on Windows.
+The explicit path prevents a missing library from silently skipping the tests.

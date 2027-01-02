@@ -1,5 +1,9 @@
 # Reproducing the persistence and learning experiments
 
+[Benchmark results](../../docs/benchmarks.md#development-comparison) ·
+[Installation](../../docs/installation.md#build-from-source) ·
+[PyTorch losses](../../docs/torch.md)
+
 Run these commands from the repository root. Use a Release
 build for timings. The package on PyPI can differ from the development
 sources. Install the checkout before running the examples.
@@ -20,6 +24,11 @@ The quick timings are for smoke testing only.
 python -X utf8 -m demo.benchmarks.run_core_benchmarks --quick --out results/quick-core.json
 python -X utf8 -m demo.benchmarks.run_ml_benchmarks --quick --out results/quick-ml.json
 ```
+
+Both commands stop on a failed check. In the second file, look under
+`verification` for the finite-difference checks and `tied_3x3_constant`.
+On the constant map both losses are 0.25. The gradient can depend on
+which pixel each implementation selects at a tie.
 
 The JSON files include dependency versions, random seeds, a native source
 digest and, in a checkout, the Git revision. The native digest includes
@@ -99,10 +108,11 @@ python -X utf8 -m demo.benchmarks.run_ml_benchmarks --section segmentation --out
   and six internal test cases. It resizes whole images to 48³. Both losses
   run on the same predictions with cached counts, including device
   transfers and the input gradient. No patient images or weights are saved.
+  Keep the downloaded archive outside the checkout or in `sample/`.
 
 ```bash
 python -m pip install nibabel
-python -X utf8 -m demo.benchmarks.run_spleen --archive Task09_Spleen.tar --out results/spleen.json
+python -X utf8 -m demo.benchmarks.run_spleen --archive sample/Task09_Spleen.tar --out results/spleen.json
 ```
 
 ## Comparison with an existing layer
