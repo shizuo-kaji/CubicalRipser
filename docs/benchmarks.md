@@ -2,6 +2,8 @@
 
 [Manual](README.md) · [Comparison tools](related-software.md) · [Thread settings](python-api.md#parallelism)
 
+For results after 0.1.1, see the [development comparison](#development-comparison).
+
 Time and memory of version 0.1.1:
 
 - [Comparison with GUDHI](#comparison-with-gudhi), with the [script](#reproduce-the-comparison)
@@ -227,3 +229,39 @@ computes one image at a time; the other columns pass a
 | 8 images of 256² | 48 ms | 26 ms | 22 ms | 29 ms |
 | 4 images of 512² | 0.11 s | 42 ms | — | 72 ms |
 | 2 volumes of 48³ | 91 ms | — | — | 42 ms |
+
+## Development comparison
+
+These measurements use the development code after 0.1.1. The
+[reproduction commands](../demo/benchmarks/README.md) also include two
+small offline checks. Compare times within this section. The earlier
+tables include different conversions and use a different timing protocol.
+
+Each entry is the median in ms for five calls in rotating order after one
+warm-up. We timed native outputs, including locations for CubicalRipser.
+Outside the timed calls we checked all intervals by degree, including
+multiplicities and infinite deaths. The intervals agreed exactly.
+
+| Input | V/T | Automatic | One worker requested | GUDHI 3.13.0 CubicalComplex | GUDHI CubicalPersistence | Flash Cubical |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Uniform noise 10⁶ | V | 15.2 | 33.9 | 635 | 9.9 | — |
+| Uniform noise 1024² | T | 73.6 | 88.3 | 2,751 | 42.7 | — |
+| Bonsai CT 128³ | V | 95.7 | 341 | 8,222 | 8,186 | 485 |
+| Bonsai CT 128³ | T | 72.2 | 288 | 9,788 | 9,738 | — |
+| Uniform noise 20⁴ | V | 85.3 | 250 | 1,686 | 1,804 | — |
+| Uniform noise 20⁴ | T | 70.4 | 231 | 2,027 | 2,007 | — |
+
+In 2D the two sweeps can run concurrently even with one worker requested.
+On the full 256³ Bonsai volume in V, peak resident memory in separate
+processes was 502 MiB with automatic scheduling, 1,696 MiB with Flash
+Cubical and 10,997 MiB with CubicalComplex. The peaks include the interpreter,
+input and result. The corresponding T peaks were 476 and 12,635 MiB for
+CubicalRipser and CubicalComplex.
+
+For a U-Net update on two 64³ noise volumes, the pixel loss alone took
+9.9 ms. With a count penalty and cached target Betti numbers, the update
+took 114 ms with parallel PH, 120 ms with one worker per map and 1,141 ms
+with the PyTorch wrapper around GUDHI in the benchmark script. These are
+medians of ten synchronized updates after two warm-ups, including transfers.
+The wrapper and CubicalRipser can select different gradients at ties even
+when the losses agree.

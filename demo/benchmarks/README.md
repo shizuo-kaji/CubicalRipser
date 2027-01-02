@@ -1,6 +1,6 @@
 # Reproducing the persistence and learning experiments
 
-Run the commands from the root of a build of this checkout. Use a Release
+Run these commands from the repository root. Use a Release
 build for timings. The package on PyPI can differ from the development
 sources. Install the checkout before running the examples.
 
