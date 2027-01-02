@@ -139,7 +139,7 @@ def make_fig1(out_dir: Path) -> None:
 def make_fig2(steps, ct, out_dir):
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(6.45, 2.02),
                                  gridspec_kw={"width_ratios": [1.3, 1]})
-    fig.subplots_adjust(left=.075, right=.985, bottom=.17, top=.74, wspace=.26)
+    fig.subplots_adjust(left=.108, right=.985, bottom=.17, top=.74, wspace=.26)
     rows = steps["step_throughput"]
     positions = np.arange(len(rows))
     for key, label, color, marker, shift in [
