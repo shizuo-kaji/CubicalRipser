@@ -166,7 +166,9 @@ jobs:
           CRIPSER_CRITICAL=0 python -m pytest -q -rs
           echo '### C++ coverage (both computations, excluding third-party `npy.hpp`)' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          gcovr --merge-lines --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
+          # The two runs together visit radix-sort loops more than 2^32 times.
+          gcovr --merge-lines --gcov-suspicious-hits-threshold 100000000000 \
+            --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
             --xml coverage-cpp.xml --txt coverage-cpp.txt --print-summary build-cov \
             | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
