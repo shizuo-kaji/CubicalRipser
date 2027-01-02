@@ -84,7 +84,9 @@ def _reference_cycles(arr, filtration, periodic, threshold, maxdim):
 @pytest.mark.parametrize("filtration", ["V", "T"])
 @pytest.mark.parametrize("shape", [(17,), (1, 9), (9, 1), (5, 6), (2, 3), (4, 3, 5), (2, 3, 2), (2, 2, 24),
                                    (3, 2, 3, 3)], ids=lambda shape: "x".join(map(str, shape)))
-def test_representatives_are_those_of_the_full_reduction(filtration, shape):
+def test_representatives_are_those_of_the_full_reduction(filtration, shape, monkeypatch):
+    if len(shape) == 4 and filtration == "V":
+        monkeypatch.setenv("CRIPSER_4D_SPLIT", "1")
     rng = np.random.default_rng(sum(shape))
     d = len(shape)
     settings = {tuple(p and n > 1 for p, n in zip(periodic, shape)) for periodic in

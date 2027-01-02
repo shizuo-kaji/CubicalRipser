@@ -610,6 +610,12 @@ inline void store_coefs(uint32_t *at, const std::vector<uint32_t> &coefs, size_t
   }
 }
 
+template <typename Coef>
+inline void store_coef_at(uint32_t *at, uint32_t k, uint32_t val) {
+  const Coef c = static_cast<Coef>(val);
+  std::memcpy(reinterpret_cast<unsigned char *>(at) + sizeof(Coef) * k, &c, sizeof(Coef));
+}
+
 template <typename Field, typename Coef>
 inline const typename LazyColumn<Field>::Stored *block_tail(const uint32_t *block) {
   if ((block[0] & kTailFlag) == 0u)
@@ -1025,6 +1031,13 @@ struct CriticalPairs::Impl {
   std::unique_ptr<std::atomic<uint32_t>[]> owner;
   size_t owner_size = 0;
 
+  // Stashed H_2 pivots computed alongside H_1 by reduce_4d_split(): for each
+  // critical square s, its paired critical 3-facet rank, kNoCell if essential
+  // in H_2, or kClearedByH1 if paired with an edge in H_1.
+  static constexpr uint32_t kClearedByH1 = kNoCell - 1u;
+  std::vector<uint32_t> h2_low;
+  bool h2_ready = false;
+
   std::vector<Cube> *const creators_dim2;
 
   Impl(DenseCubicalGrids &grid, std::vector<WritePairs> *out, std::vector<CellPair> *cells,
@@ -1117,6 +1130,10 @@ struct CriticalPairs::Impl {
   template <bool T> void top_dimension();
   template <bool T> void torus_class();
   template <bool T, typename Field, typename Coef> void reduce(uint8_t dim);
+  template <bool T, typename Field, typename Coef> void reduce_4d_split();
+  void emit_pairs_from_low(uint8_t dim, const std::vector<Cube> &ctr,
+                           const std::vector<Cube> &rows, const std::vector<uint32_t> &low);
+  void emit_stashed_h2();
   void assemble(uint8_t dim);
   template <bool T> void dimension(uint8_t dim);
 
@@ -2830,6 +2847,1367 @@ void CriticalPairs::Impl::reduce(uint8_t dim) {
   lap("pairs");
 }
 
+void CriticalPairs::Impl::emit_pairs_from_low(uint8_t dim, const std::vector<Cube> &ctr,
+                                              const std::vector<Cube> &rows,
+                                              const std::vector<uint32_t> &low) {
+  const size_t ctl_size = ctr.size();
+  const double threshold = g.threshold;
+  const unsigned workers =
+      cubicalripser::worker_count(config.num_threads, ctl_size, 1024);
+  if (ctl_size >= kTwoPassMinCols) {
+    const size_t n_words = (ctl_size + 63) / 64;
+    std::vector<uint64_t> emit_bits(n_words, 0);
+    std::vector<size_t> counts(workers, 0);
+    std::vector<size_t> owned_counts(workers, 0);
+    cubicalripser::parallel_blocks(
+        n_words, workers,
+        [&](unsigned worker, size_t w_begin, size_t w_end) {
+          size_t cnt = 0, owned = 0;
+          for (size_t w_idx = w_begin; w_idx < w_end; ++w_idx) {
+            if ((w_idx & 0xfffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const size_t base_i = w_idx << 6;
+            const size_t lim = std::min<size_t>(64, ctl_size - base_i);
+            uint64_t mask = 0;
+            for (size_t b = 0; b < lim; ++b) {
+              const size_t i = base_i + b;
+              const uint32_t r = low[i];
+              if (r == kClearedByH1)
+                continue;
+              owned += (r != kNoCell);
+              const bool keep =
+                  (r == kNoCell) ? (ctr[i].birth != threshold) : (ctr[i].birth != rows[r].birth);
+              if (keep)
+                mask |= uint64_t{1} << b;
+            }
+            emit_bits[w_idx] = mask;
+            if (mask != 0) {
+              for (uint64_t tmp = mask; tmp != 0; tmp &= tmp - 1)
+                ++cnt;
+            }
+          }
+          counts[worker] = cnt;
+          owned_counts[worker] = owned;
+        },
+        config.interrupt);
+    std::vector<size_t> offsets(workers + 1, 0);
+    size_t owned_next = 0;
+    for (unsigned w = 0; w < workers; ++w) {
+      offsets[w + 1] = offsets[w] + counts[w];
+      owned_next += owned_counts[w];
+    }
+    const bool is_final = (dim == maxdim);
+    const size_t base_idx = reserve_and_extend_output(
+        offsets[workers], is_final, is_final ? size_t{0} : max_future_pairs(dim, owned_next));
+    if (offsets[workers] != 0) {
+      cubicalripser::parallel_blocks(
+          n_words, workers,
+          [&](unsigned worker, size_t w_begin, size_t w_end) {
+            size_t cursor = base_idx + offsets[worker];
+            for (size_t w_idx = w_begin; w_idx < w_end; ++w_idx) {
+              if ((w_idx & 0xfffu) == 0u)
+                cubicalripser::check_interrupt(config.interrupt);
+              uint64_t mask = emit_bits[w_idx];
+              const size_t base_i = w_idx << 6;
+              while (mask != 0) {
+                const unsigned b = lowest_bit(mask);
+                mask &= mask - 1;
+                const size_t i = base_i + b;
+                const Cube &s = ctr[i];
+                const uint32_t r = low[i];
+                if (r == kNoCell) {
+                  write_pair_at(cursor++, dim, s, nullptr);
+                } else {
+                  write_pair_at(cursor++, dim, s, &rows[r]);
+                }
+              }
+            }
+          },
+          config.interrupt);
+    }
+  } else {
+    std::vector<Found> found(workers);
+    cubicalripser::parallel_blocks(
+        ctl_size, workers, [&](unsigned worker, size_t begin, size_t end) {
+          Found &out = found[worker];
+          for (size_t i = begin; i < end; ++i) {
+            const uint32_t r = low[i];
+            if (r == kClearedByH1)
+              continue;
+            const Cube &s = ctr[i];
+            if (r == kNoCell) {
+              if (s.birth != threshold)
+                add(out, dim, s, nullptr);
+            } else if (s.birth != rows[r].birth) {
+              add(out, dim, s, &rows[r]);
+            }
+          }
+        });
+    append(found, dim == maxdim ? 0 : -1);
+  }
+}
+
+void CriticalPairs::Impl::emit_stashed_h2() {
+  Lap lap(config.verbose);
+  h2_ready = false;
+  if (creators_dim2 != nullptr) {
+    creators_dim2->clear();
+    const std::vector<Cube> &squares = critical[2];
+    size_t kept = 0;
+    for (size_t s = 0; s < squares.size(); ++s) {
+      if ((s & 0x3ffffu) == 0u)
+        cubicalripser::check_interrupt(config.interrupt);
+      kept += (h2_low[s] != kClearedByH1);
+    }
+    creators_dim2->reserve(kept);
+    for (size_t s = 0; s < squares.size(); ++s) {
+      if ((s & 0x3ffffu) == 0u)
+        cubicalripser::check_interrupt(config.interrupt);
+      if (h2_low[s] != kClearedByH1)
+        creators_dim2->push_back(plain(squares[s]));
+    }
+  }
+  if (maxdim == 2)
+    owner.reset();
+  emit_pairs_from_low(2, critical[2], critical[3], h2_low);
+  std::vector<uint32_t>().swap(h2_low);
+  std::vector<Cube>().swap(critical[2]);
+  if (maxdim == 2)
+    std::vector<Cube>().swap(critical[3]);
+  lap("pairs");
+}
+
+// Joint 4D H_1 + H_2 reduction of critical squares in opposite filtration
+// directions with cross-clearing and first-incidence certificates:
+//   - B = J_E (D^1)^T J_S reduces critical squares oldest -> youngest against
+//     surviving critical edges (pivot = youngest edge).
+//   - D^2 reduces critical squares youngest -> oldest against eligible
+//     critical 3-facets (pivot = oldest 3-facet).
+// Because D^2 * D^1 = 0, any square whose column is nonzero in one reduction
+// lies in the span of earlier columns of the opposite reduction and clears
+// there.  Splitting near the cheap prefixes of both directions avoids the
+// dense tail fill-in of full single-direction 4D H_1 cohomology reduction.
+template <bool T, typename Field, typename Coef>
+void CriticalPairs::Impl::reduce_4d_split() {
+  const size_t E = columns.size();
+  const size_t S = critical[2].size();
+  const size_t F = critical[3].size();
+  if (E == 0 || S == 0 || F == 0) {
+    reduce<T, Field, Coef>(1);
+    return;
+  }
+  if (E >= kNoCell || S >= kTailFlag || F >= kTailFlag) {
+    throw std::length_error("too many cells to reduce (at most 2^31 - 1 per dimension)");
+  }
+
+  const Cells<T> cells(g, tables.data());
+  Lap lap(config.verbose);
+  const double threshold = g.threshold;
+  const double *const origin = base;
+
+  static const uint32_t kZeroColumn[1] = {0};
+  typedef typename Field::Entry Entry;
+  typedef typename LazyColumn<Field>::Stored Stored;
+
+  struct SplitReducer {
+    WorkRows<Field, Coef> work;
+    LazyColumn<Field> lazy;
+    bool lazy_active = false;
+    bool lazy_used = false;
+    WordArena arena;
+    std::deque<Stored> tails;
+    CachedColumn batch;
+    Stored runs, runs_tmp;
+    std::vector<size_t> run_ends, run_ends_tmp;
+    std::vector<uint32_t> scratch, scratch_coefs;
+    uint64_t replaced = 0, cells_cnt = 0, cut = 0, direct = 0, additions = 0, taken = 0;
+  };
+
+  // --- Phase 1: Expand D^1 (surviving critical edges -> critical squares) ---
+  const std::vector<Cube> &edges = columns;
+  const std::vector<Cube> &squares = critical[2];
+  const unsigned e_workers = cubicalripser::worker_count(config.num_threads, E, 1024);
+  const unsigned s_workers = cubicalripser::worker_count(config.num_threads, S, 1024);
+  const unsigned s_row_workers =
+      cubicalripser::worker_count(config.num_threads, S, size_t{1} << 14);
+  const uint32_t modulus = config.modulus;
+
+  // Shared lock-free reduction engine over [col_begin, col_end).  When UseLazy
+  // is std::false_type, all lazy-tail branches are eliminated at compile time.
+  auto run_matrix_reduce = [&](auto use_lazy_tag, size_t col_begin, size_t col_end,
+                               unsigned workers, std::atomic<uint32_t> *owners_arr,
+                               std::atomic<const uint32_t *> *stored_arr,
+                               std::vector<SplitReducer> &reds, auto &&skip_col,
+                               auto &&resolve_lazy_lead) {
+    if (col_begin >= col_end)
+      return;
+    constexpr bool UseLazy = decltype(use_lazy_tag)::value;
+    constexpr size_t kReduceChunk = 128;
+    std::atomic<size_t> next{col_begin};
+    cubicalripser::parallel_blocks(
+        workers, workers,
+        [&, col_end, owners_arr, stored_arr, modulus](unsigned worker, size_t, size_t) {
+          SplitReducer &w = reds[worker];
+          uint64_t direct = 0, additions = 0, taken = 0;
+          auto add = [&w, modulus](const uint32_t *block, uint32_t factor) {
+            const uint32_t count = block_size(block);
+            if constexpr (Field::has_coefficients) {
+              const uint32_t *coefs = block + 1 + count;
+              if (factor == 1u) {
+                for (uint32_t k = 1; k <= count; ++k)
+                  w.work.add(block[k], load_coef<Coef>(coefs, k - 1));
+              } else if (factor == modulus - 1u) {
+                for (uint32_t k = 1; k <= count; ++k) {
+                  const uint32_t c = load_coef<Coef>(coefs, k - 1);
+                  w.work.add(block[k], c == 0u ? 0u : modulus - c);
+                }
+              } else {
+                const PrimeMultiplier mul_by(factor, modulus);
+                for (uint32_t k = 1; k <= count; ++k)
+                  w.work.add(block[k], mul_by(load_coef<Coef>(coefs, k - 1)));
+              }
+            } else {
+              for (uint32_t k = 1; k <= count; ++k)
+                w.work.toggle(block[k]);
+            }
+            if constexpr (UseLazy) {
+              if (const Stored *tail = block_tail<Field, Coef>(block)) {
+                w.lazy.set_factor(factor);
+                w.lazy.add_run(tail->data(), tail->data() + tail->size());
+                w.lazy_active = w.lazy_used = true;
+              }
+            }
+          };
+          auto cancelling = [&w](const uint32_t *block) {
+            return w.work.cancel_factor(block[1], pivot_coef<Field, Coef>(block));
+          };
+          auto publish = [&w]() -> const uint32_t * {
+            std::vector<uint32_t> &ranks = w.scratch;
+            std::vector<uint32_t> &coefs = w.scratch_coefs;
+            ranks.clear();
+            if constexpr (Field::has_coefficients)
+              coefs.clear();
+            w.work.drain(ranks, coefs);
+            const Stored *tail = nullptr;
+            if constexpr (UseLazy) {
+              if (w.lazy_used) {
+                if (w.lazy_active) {
+                  Stored rest =
+                      w.lazy.reduced(w.runs, w.runs_tmp, w.run_ends, w.run_ends_tmp);
+                  if (!rest.empty()) {
+                    w.tails.push_back(std::move(rest));
+                    tail = &w.tails.back();
+                  }
+                }
+                w.lazy.clear();
+                w.lazy_active = w.lazy_used = false;
+              }
+            }
+            const uint32_t count = static_cast<uint32_t>(ranks.size());
+            const size_t words = size_t{count} + coef_words<Field, Coef>(count);
+            uint32_t *block = w.arena.allocate(1 + words + (tail != nullptr ? kTailWords : 0));
+            block[0] = count | (tail != nullptr ? kTailFlag : 0u);
+            std::copy(ranks.begin(), ranks.end(), block + 1);
+            if constexpr (Field::has_coefficients)
+              store_coefs<Coef>(block + 1 + count, coefs, 0, count);
+            if constexpr (UseLazy) {
+              if (tail != nullptr)
+                std::memcpy(block + 1 + words, &tail, sizeof(tail));
+            }
+            return block;
+          };
+
+          for (;;) {
+            const size_t begin = next.fetch_add(kReduceChunk);
+            if (begin >= col_end)
+              break;
+            const size_t end = std::min(col_end, begin + kReduceChunk);
+            for (size_t i = begin; i < end; ++i) {
+              cubicalripser::check_interrupt(config.interrupt);
+              if (skip_col(i))
+                continue;
+              uint32_t cur = static_cast<uint32_t>(i);
+              const uint32_t *block = stored_arr[cur].load();
+              bool loaded = false, added = false;
+              for (;;) {
+                uint32_t p;
+                if (!loaded) {
+                  if (block_size(block) == 0)
+                    break;
+                  p = block[1];
+                } else {
+                  if constexpr (UseLazy)
+                    p = resolve_lazy_lead(w);
+                  else
+                    p = w.work.max();
+                  if (p == kNoCell) {
+                    if constexpr (UseLazy) {
+                      if (w.lazy_used) {
+                        w.lazy.clear();
+                        w.lazy_used = false;
+                      }
+                    }
+                    w.work.forget();
+                    stored_arr[cur].store(kZeroColumn);
+                    break;
+                  }
+                }
+                uint32_t j = owners_arr[p].load();
+                if (j == kNoCell || j > cur) {
+                  if (loaded) {
+                    block = publish();
+                    stored_arr[cur].store(block);
+                    loaded = false;
+                  }
+                  if (!owners_arr[p].compare_exchange_strong(j, cur))
+                    continue;
+                  if (j == kNoCell) {
+                    direct += added ? 0 : 1;
+                    break;
+                  }
+                  add(stored_arr[j].load(), 1u);
+                  add(block, cancelling(block));
+                  loaded = added = true;
+                  cur = j;
+                  ++taken;
+                  ++additions;
+                  continue;
+                }
+                const uint32_t *other = stored_arr[j].load();
+                if (block_size(other) == 0 || other[1] != p)
+                  continue;
+                if (!loaded) {
+                  add(block, 1u);
+                  loaded = true;
+                }
+                add(other, cancelling(other));
+                added = true;
+                ++additions;
+              }
+            }
+          }
+          w.direct += direct;
+          w.additions += additions;
+          w.taken += taken;
+        },
+        config.interrupt);
+  };
+
+  std::vector<SplitReducer> reducers_M(e_workers);
+  std::unique_ptr<std::atomic<const uint32_t *>[]> stored_M(
+      new std::atomic<const uint32_t *>[E]);
+  {
+    const uint8_t *const sq_up = up[2].data();
+    const uint8_t *const sq_down = down[2].data();
+    auto coboundary_1 = [&, sq_up, sq_down, origin](const Cube &cell, CachedColumn &out,
+                                                    bool &has_apparent) {
+      out.clear();
+      has_apparent = false;
+      const Cube at = plain(cell);
+      const uint8_t m = at.m();
+      const double *p = g.cell_ptr(at.x(), at.y(), at.z(), at.w());
+      const CellTables &around = tables[first_of(at)];
+      const Neighbor *c = around.coface[1][m];
+      const uint64_t *step = around.coface_step[1][m];
+      const int count = around.coface_count[1][m];
+      for (int idx = 0; idx < count; ++idx) {
+        const double *pc = p + c[idx].delta;
+        const size_t off = static_cast<size_t>(pc - origin);
+        const uint8_t bit = static_cast<uint8_t>(1u << c[idx].type);
+        if (sq_up[off] & bit)
+          continue;
+        const double b = cells.birth(pc, 2, c[idx].type);
+        if (b < threshold) {
+          out.emplace_back(b, cell.index + step[idx]);
+          if (sq_down[off] & bit)
+            has_apparent = true;
+        }
+      }
+    };
+    auto apparent_2 = [&, sq_down, origin](const Cube &row) {
+      const Cube at = plain(row);
+      return ((sq_down[g.cell_ptr(at.x(), at.y(), at.z(), at.w()) - origin] >> at.m()) & 1u) !=
+             0u;
+    };
+    auto owner_of_2 = [&](const Cube &row) {
+      const Cube at = plain(row);
+      const uint8_t m = at.m();
+      const uint8_t last = last_of(at);
+      const double *p = g.cell_ptr(at.x(), at.y(), at.z(), at.w());
+      const CellTables &around = tables[last];
+      const Neighbor *f = around.facet[2][m];
+      const int count = around.facet_count[2][m];
+      for (int idx = 0; idx < count; ++idx) {
+        const double fb = cells.birth(p + f[idx].delta, 1, f[idx].type);
+        if (fb == row.birth)
+          return Cube(fb, row.index + around.facet_step[2][m][idx]);
+      }
+      return Cube();
+    };
+
+    RankMap rank2(squares, s_row_workers, [&, sq_up](const Cube &c) {
+      return ((sq_up[position(c)] >> plain(c).m()) & 1u) == 0u;
+    });
+    lap("H1 rows");
+
+    const uint32_t budget = expansion_budget();
+    std::atomic<size_t> next{0};
+    constexpr size_t kChunk = 256;
+    cubicalripser::parallel_blocks(
+        e_workers, e_workers,
+        [&](unsigned worker, size_t, size_t) {
+          SplitReducer &w = reducers_M[worker];
+          Field field;
+          field.set_up(g, 1, 0);
+          typename Field::Heap heap;
+          CachedColumn batch;
+          std::vector<uint64_t> keys;
+          std::vector<uint32_t> key_coefs;
+          std::vector<uint32_t> found;
+          struct Pending {
+            size_t end;
+            const Stored *tail;
+          };
+          std::vector<Pending> pending;
+          uint64_t replaced = 0, cells_cnt = 0, cut = 0;
+          auto pop = [&heap, &field](Entry &row) {
+            row = heap.top();
+            heap.pop();
+            typename Field::Sum sum = field.accumulate(typename Field::Sum(0), row);
+            while (!heap.empty() && Field::cube(heap.top()).index == Field::cube(row).index) {
+              sum = field.accumulate(sum, heap.top());
+              heap.pop();
+            }
+            row = field.entry(Field::cube(row), sum);
+            return field.nonzero(sum);
+          };
+          for (;;) {
+            cubicalripser::check_interrupt(config.interrupt);
+            const size_t begin = next.fetch_add(kChunk);
+            if (begin >= E)
+              break;
+            const size_t end = std::min(E, begin + kChunk);
+            keys.clear();
+            key_coefs.clear();
+            pending.clear();
+            for (size_t i = begin; i < end; ++i) {
+              bool has_apparent = false;
+              coboundary_1(edges[i], batch, has_apparent);
+              if (!has_apparent) {
+                field.reset();
+                for (size_t a = 1; a < batch.size(); ++a) {
+                  const Cube cur = batch[a];
+                  size_t b = a;
+                  while (b > 0 && cur.birth < batch[b - 1].birth) {
+                    batch[b] = batch[b - 1];
+                    --b;
+                  }
+                  batch[b] = cur;
+                }
+                for (const Cube &c : batch) {
+                  keys.push_back(c.index);
+                  if constexpr (Field::has_coefficients)
+                    key_coefs.push_back(Field::coef(field.term(edges[i], c)));
+                }
+                pending.push_back({keys.size(), nullptr});
+                continue;
+              }
+              heap.clear();
+              field.reset();
+              for (const Cube &c : batch)
+                heap.push(field.term(edges[i], c));
+              const size_t first = keys.size();
+              const Stored *tail = nullptr;
+              uint32_t passed = 0;
+              Entry lead;
+              while (!heap.empty()) {
+                if (!pop(lead))
+                  continue;
+                const Cube &cell = Field::cube(lead);
+                if (!apparent_2(cell)) {
+                  keys.push_back(cell.index);
+                  if constexpr (Field::has_coefficients)
+                    key_coefs.push_back(Field::coef(lead));
+                  continue;
+                }
+                if (passed >= budget && keys.size() != first) {
+                  Stored rest(1, lead);
+                  Entry row;
+                  while (!heap.empty()) {
+                    if (pop(row))
+                      rest.push_back(row);
+                  }
+                  w.tails.push_back(std::move(rest));
+                  tail = &w.tails.back();
+                  ++cut;
+                  break;
+                }
+                ++passed;
+                const Cube face = owner_of_2(cell);
+                bool ignored = false;
+                coboundary_1(face, batch, ignored);
+                field.cancel_by_face(lead, face);
+                for (const Cube &c : batch) {
+                  if (c.index != cell.index)
+                    heap.push(field.term(face, c));
+                }
+              }
+              replaced += passed;
+              pending.push_back({keys.size(), tail});
+            }
+            found.resize(keys.size());
+            for (const uint64_t key : keys)
+              rank2.prefetch_slot(key);
+            for (const uint64_t key : keys)
+              rank2.prefetch_cell(key);
+            for (size_t k = 0; k < keys.size(); ++k)
+              found[k] = rank2.find(keys[k]);
+            size_t at = 0;
+            for (size_t i = begin; i < end; ++i) {
+              const Pending &pd = pending[i - begin];
+              const uint32_t count = static_cast<uint32_t>(pd.end - at);
+              const uint32_t *block = kZeroColumn;
+              if (count != 0) {
+                const size_t words = size_t{count} + coef_words<Field, Coef>(count);
+                uint32_t *b =
+                    w.arena.allocate(1 + words + (pd.tail != nullptr ? kTailWords : 0));
+                b[0] = count | (pd.tail != nullptr ? kTailFlag : 0u);
+                std::copy(found.begin() + at, found.begin() + pd.end, b + 1);
+                if constexpr (Field::has_coefficients)
+                  store_coefs<Coef>(b + 1 + count, key_coefs, at, pd.end);
+                if (pd.tail != nullptr)
+                  std::memcpy(b + 1 + words, &pd.tail, sizeof(pd.tail));
+                block = b;
+              }
+              std::atomic_init(&stored_M[i], block);
+              at = pd.end;
+            }
+            cells_cnt += keys.size();
+          }
+          w.replaced = replaced;
+          w.cells_cnt = cells_cnt;
+          w.cut = cut;
+        },
+        config.interrupt);
+
+    uint64_t total_cut_M = 0;
+    for (const SplitReducer &w : reducers_M)
+      total_cut_M += w.cut;
+    const size_t anchors = static_cast<size_t>(g.ax) * g.ay * g.az * g.aw;
+    int split_override = -1;
+    if (const char *raw_ov = std::getenv("CRIPSER_4D_SPLIT")) {
+      if (raw_ov[0] == '0' || raw_ov[0] == 'f' || raw_ov[0] == 'F')
+        split_override = 0;
+      else if (raw_ov[0] == '1' || raw_ov[0] == 't' || raw_ov[0] == 'T')
+        split_override = 1;
+    }
+    bool should_split = false;
+    if (total_cut_M == 0) {
+      if (split_override >= 0) {
+        should_split = (split_override == 1);
+      } else {
+        const uint32_t axes[4] = {g.ax, g.ay, g.az, g.aw};
+        bool thin_open_axis = false;
+        for (int a = 0; a < 4; ++a) {
+          if (((periodic >> a) & 1u) == 0u && axes[a] < 4u)
+            thin_open_axis = true;
+        }
+        const bool sparse_smooth = (anchors >= (size_t{1} << 16) && E * 4 < anchors);
+        const bool binary_plateau =
+            (S >= 16 && squares[S / 8].birth == squares[(7 * S) / 8].birth);
+        const size_t min_edges =
+            (periodic != 0) ? (e_workers > 1 ? size_t{12000} : size_t{4096}) : size_t{90000};
+        should_split =
+            !thin_open_axis && !sparse_smooth && !binary_plateau && (E >= min_edges);
+      }
+    }
+    if (!should_split) {
+      // Smooth, thin, small, binary-plateau or cut-tail D^1 inputs: finish
+      // reducing the already-expanded D^1 columns in place without
+      // re-expanding, leaving dimension(2) to run assemble(2) + reduce(2).
+      lap("H1 expand");
+      if (total_cut_M == 0) {
+        rank2.release();
+        up[2].release();
+        down[2].release();
+      }
+      owner_size = S;
+      owner.reset(new std::atomic<uint32_t>[S]);
+      std::atomic<uint32_t> *const owners_M = owner.get();
+      cubicalripser::parallel_blocks(
+          S, s_row_workers,
+          [this, owners_M](unsigned, size_t begin, size_t end) {
+            for (size_t r = begin; r < end; ++r) {
+              if ((r & 0x3ffffu) == 0u)
+                cubicalripser::check_interrupt(config.interrupt);
+              std::atomic_init(&owners_M[r], kNoCell);
+            }
+          },
+          config.interrupt);
+      cubicalripser::parallel_blocks(
+          e_workers, e_workers, [&](unsigned worker, size_t, size_t) {
+            Field field;
+            field.set_up(g, 1, 0);
+            reducers_M[worker].work.set_up(S, field);
+            if (total_cut_M > 0)
+              reducers_M[worker].lazy.set_up(g, 1, 0);
+          });
+      auto lead_M = [&](SplitReducer &w) -> uint32_t {
+        const CubeComparator earlier_column;
+        for (;;) {
+          const uint32_t r = w.work.max();
+          if (!w.lazy_active)
+            return r;
+          const Cube h = w.lazy.pop_pivot();
+          if (h.index == NONE) {
+            w.lazy_active = false;
+            return r;
+          }
+          if (apparent_2(h)) {
+            if (r != kNoCell && earlier_column(h, squares[r])) {
+              w.lazy.unpop();
+              return r;
+            }
+            const Cube face = owner_of_2(h);
+            bool ignored = false;
+            coboundary_1(face, w.batch, ignored);
+            w.lazy.cancel_held_by(face);
+            w.lazy.add_fresh(face, w.batch);
+            continue;
+          }
+          const uint32_t rh = rank2.find(h.index);
+          if (r != kNoCell && rh < r) {
+            w.lazy.unpop();
+            return r;
+          }
+          if constexpr (Field::has_coefficients) {
+            const uint32_t c = w.lazy.held_coef();
+            w.lazy.drop();
+            w.work.add(rh, c);
+          } else {
+            w.lazy.drop();
+            w.work.toggle(rh);
+          }
+        }
+      };
+      auto no_skip = [](size_t) { return false; };
+      if (total_cut_M > 0) {
+        run_matrix_reduce(std::true_type{}, 0, E, e_workers, owners_M, stored_M.get(),
+                          reducers_M, no_skip, lead_M);
+      } else {
+        run_matrix_reduce(std::false_type{}, 0, E, e_workers, owners_M, stored_M.get(),
+                          reducers_M, no_skip, lead_M);
+      }
+      stored_M.reset();
+      std::vector<SplitReducer>().swap(reducers_M);
+      rank2.release();
+      up[2].release();
+      down[2].release();
+      lap("H1 reduce");
+
+      std::vector<uint32_t> low(E, kNoCell);
+      {
+        uint32_t *const l = low.data();
+        cubicalripser::parallel_blocks(
+            S, s_row_workers,
+            [this, l, owners_M](unsigned, size_t begin, size_t end) {
+              for (size_t r = begin; r < end; ++r) {
+                if ((r & 0x3ffffu) == 0u)
+                  cubicalripser::check_interrupt(config.interrupt);
+                const uint32_t j = owners_M[r].load(std::memory_order_relaxed);
+                if (j != kNoCell)
+                  l[j] = static_cast<uint32_t>(r);
+              }
+            },
+            config.interrupt);
+      }
+      emit_pairs_from_low(1, columns, squares, low);
+      std::vector<uint32_t>().swap(low);
+      std::vector<Cube>().swap(columns);
+      lap("H1 pairs");
+      return;
+    }
+    rank2.release();
+  }
+  up[2].release();
+  down[2].release();
+  lap("H1 expand");
+
+  // --- Phase 2: Certify H_1 destroyers and transpose D^1 -> B ---
+  constexpr uint8_t kCertH1 = 1u;
+  constexpr uint8_t kCertH2 = 2u;
+  constexpr uint8_t kPairedH1 = 4u;
+  constexpr uint8_t kPairedH2 = 8u;
+
+  std::unique_ptr<std::atomic<uint8_t>[]> sq_state_buf(new std::atomic<uint8_t>[S]);
+  std::atomic<uint8_t> *const sq_state = sq_state_buf.get();
+  std::unique_ptr<std::atomic<const uint32_t *>[]> stored_B(
+      new std::atomic<const uint32_t *>[S]);
+  std::vector<uint32_t> init_B_words;
+  {
+    std::unique_ptr<std::atomic<uint32_t>[]> deg_buf(new std::atomic<uint32_t>[S]);
+    std::atomic<uint32_t> *const deg_B = deg_buf.get();
+    cubicalripser::parallel_blocks(
+        S, s_row_workers,
+        [this, sq_state, deg_B](unsigned, size_t begin, size_t end) {
+          for (size_t s = begin; s < end; ++s) {
+            if ((s & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            std::atomic_init(&sq_state[s], uint8_t{0});
+            std::atomic_init(&deg_B[s], uint32_t{0});
+          }
+        },
+        config.interrupt);
+    const std::atomic<const uint32_t *> *const sm = stored_M.get();
+    cubicalripser::parallel_blocks(
+        E, e_workers,
+        [&, sm, sq_state, deg_B](unsigned, size_t begin, size_t end) {
+          for (size_t i = begin; i < end; ++i) {
+            if ((i & 0x3fffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const uint32_t *blk = sm[i].load(std::memory_order_relaxed);
+            const uint32_t cnt = block_size(blk);
+            if (cnt == 0)
+              continue;
+            sq_state[blk[1]].fetch_or(kCertH1, std::memory_order_relaxed);
+            for (uint32_t k = 1; k <= cnt; ++k) {
+              const uint32_t s_prime = static_cast<uint32_t>((S - 1) - blk[k]);
+              deg_B[s_prime].fetch_add(1u, std::memory_order_relaxed);
+            }
+          }
+        },
+        config.interrupt);
+
+    std::vector<size_t> block_words(s_row_workers, 0);
+    cubicalripser::parallel_blocks(
+        S, s_row_workers,
+        [&](unsigned worker, size_t begin, size_t end) {
+          size_t words = 0;
+          for (size_t sp = begin; sp < end; ++sp) {
+            if ((sp & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const uint32_t d = deg_B[sp].load(std::memory_order_relaxed);
+            if (d != 0)
+              words += 1 + size_t{d} + coef_words<Field, Coef>(d);
+          }
+          block_words[worker] = words;
+        },
+        config.interrupt);
+    std::vector<size_t> word_offsets(s_row_workers + 1, 0);
+    for (unsigned w = 0; w < s_row_workers; ++w)
+      word_offsets[w + 1] = word_offsets[w] + block_words[w];
+    init_B_words.resize(word_offsets[s_row_workers]);
+    uint32_t *const b_arena = init_B_words.data();
+    std::atomic<const uint32_t *> *const sb = stored_B.get();
+    cubicalripser::parallel_blocks(
+        S, s_row_workers,
+        [&, b_arena, sb, deg_B](unsigned worker, size_t begin, size_t end) {
+          size_t cur_off = word_offsets[worker];
+          for (size_t sp = begin; sp < end; ++sp) {
+            if ((sp & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const uint32_t d = deg_B[sp].load(std::memory_order_relaxed);
+            if (d == 0) {
+              std::atomic_init(&sb[sp], static_cast<const uint32_t *>(kZeroColumn));
+            } else {
+              uint32_t *b = b_arena + cur_off;
+              b[0] = d;
+              std::atomic_init(&sb[sp], static_cast<const uint32_t *>(b));
+              deg_B[sp].store(0u, std::memory_order_relaxed);
+              cur_off += 1 + size_t{d} + coef_words<Field, Coef>(d);
+            }
+          }
+        },
+        config.interrupt);
+
+    cubicalripser::parallel_blocks(
+        E, e_workers,
+        [&, sm, sb, deg_B](unsigned, size_t begin, size_t end) {
+          for (size_t i = begin; i < end; ++i) {
+            if ((i & 0x3fffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const uint32_t *blk = sm[i].load(std::memory_order_relaxed);
+            const uint32_t m_cnt = block_size(blk);
+            if (m_cnt == 0)
+              continue;
+            const uint32_t e_prime = static_cast<uint32_t>((E - 1) - i);
+            const uint32_t *m_coefs = blk + 1 + m_cnt;
+            for (uint32_t k = 1; k <= m_cnt; ++k) {
+              const uint32_t s_prime = static_cast<uint32_t>((S - 1) - blk[k]);
+              uint32_t *b = const_cast<uint32_t *>(sb[s_prime].load(std::memory_order_relaxed));
+              const uint32_t pos = deg_B[s_prime].fetch_add(1u, std::memory_order_relaxed);
+              b[1 + pos] = e_prime;
+              if constexpr (Field::has_coefficients) {
+                store_coef_at<Coef>(b + 1 + b[0], pos, load_coef<Coef>(m_coefs, k - 1));
+              }
+            }
+          }
+        },
+        config.interrupt);
+
+    deg_buf.reset();
+    stored_M.reset();
+    std::vector<SplitReducer>().swap(reducers_M);
+
+    cubicalripser::parallel_blocks(
+        S, s_workers,
+        [&, sb](unsigned, size_t begin, size_t end) {
+          std::vector<std::pair<uint32_t, uint32_t>> big_buf;
+          for (size_t sp = begin; sp < end; ++sp) {
+            if ((sp & 0x3fffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            uint32_t *b = const_cast<uint32_t *>(sb[sp].load(std::memory_order_relaxed));
+            const uint32_t cnt = b[0];
+            if (cnt < 2)
+              continue;
+            if constexpr (!Field::has_coefficients) {
+              if (cnt <= 32) {
+                for (uint32_t a = 2; a <= cnt; ++a) {
+                  const uint32_t cur = b[a];
+                  uint32_t j = a;
+                  while (j > 1 && b[j - 1] < cur) {
+                    b[j] = b[j - 1];
+                    --j;
+                  }
+                  b[j] = cur;
+                }
+              } else {
+                std::sort(b + 1, b + 1 + cnt,
+                          [](uint32_t x, uint32_t y) { return x > y; });
+              }
+            } else {
+              uint32_t *c_ptr = b + 1 + cnt;
+              if (cnt <= 32) {
+                uint32_t r_buf[32], c_buf[32];
+                for (uint32_t k = 0; k < cnt; ++k) {
+                  r_buf[k] = b[1 + k];
+                  c_buf[k] = load_coef<Coef>(c_ptr, k);
+                }
+                for (uint32_t a = 1; a < cnt; ++a) {
+                  const uint32_t cr = r_buf[a], cc = c_buf[a];
+                  uint32_t j = a;
+                  while (j > 0 && r_buf[j - 1] < cr) {
+                    r_buf[j] = r_buf[j - 1];
+                    c_buf[j] = c_buf[j - 1];
+                    --j;
+                  }
+                  r_buf[j] = cr;
+                  c_buf[j] = cc;
+                }
+                for (uint32_t k = 0; k < cnt; ++k) {
+                  b[1 + k] = r_buf[k];
+                  store_coef_at<Coef>(c_ptr, k, c_buf[k]);
+                }
+              } else {
+                big_buf.resize(cnt);
+                for (uint32_t k = 0; k < cnt; ++k)
+                  big_buf[k] = {b[1 + k], load_coef<Coef>(c_ptr, k)};
+                std::sort(big_buf.begin(), big_buf.end(),
+                          [](const auto &x, const auto &y) { return x.first > y.first; });
+                for (uint32_t k = 0; k < cnt; ++k) {
+                  b[1 + k] = big_buf[k].first;
+                  store_coef_at<Coef>(c_ptr, k, big_buf[k].second);
+                }
+              }
+            }
+          }
+        },
+        config.interrupt);
+  }
+  lap("B transpose");
+
+  // --- Phase 3: Build top forest and expand D^2 on non-CertH1 squares ---
+  build_forest<T>();
+  const std::vector<Cube> &facets = critical[3];
+  const unsigned f_row_workers =
+      cubicalripser::worker_count(config.num_threads, F, size_t{1} << 14);
+  const uint8_t *const fac_mask = up[3].data(); // packed: low=up(merging), high=down
+
+  auto coboundary_2 = [&, fac_mask, origin](const Cube &cell, CachedColumn &out,
+                                            bool &has_apparent) {
+    out.clear();
+    has_apparent = false;
+    const Cube at = plain(cell);
+    const uint8_t m = at.m();
+    const double *p = g.cell_ptr(at.x(), at.y(), at.z(), at.w());
+    const CellTables &around = tables[first_of(at)];
+    const Neighbor *c = around.coface[2][m];
+    const uint64_t *step = around.coface_step[2][m];
+    const int count = around.coface_count[2][m];
+    for (int idx = 0; idx < count; ++idx) {
+      const double *pc = p + c[idx].delta;
+      const size_t off = static_cast<size_t>(pc - origin);
+      const uint8_t bit = static_cast<uint8_t>(1u << c[idx].type);
+      const uint8_t mbyte = fac_mask[off];
+      if (mbyte & bit)
+        continue;
+      const double b = cells.birth(pc, 3, c[idx].type);
+      if (b < threshold) {
+        out.emplace_back(b, cell.index + step[idx]);
+        if (mbyte & static_cast<uint8_t>(bit << 4))
+          has_apparent = true;
+      }
+    }
+  };
+  auto apparent_3 = [&, fac_mask, origin](const Cube &row) {
+    const Cube at = plain(row);
+    return ((fac_mask[g.cell_ptr(at.x(), at.y(), at.z(), at.w()) - origin] >> (at.m() + 4u)) &
+            1u) != 0u;
+  };
+  auto owner_of_3 = [&](const Cube &row) {
+    const Cube at = plain(row);
+    const uint8_t m = at.m();
+    const uint8_t last = last_of(at);
+    const double *p = g.cell_ptr(at.x(), at.y(), at.z(), at.w());
+    const CellTables &around = tables[last];
+    const Neighbor *f = around.facet[3][m];
+    const int count = around.facet_count[3][m];
+    for (int idx = 0; idx < count; ++idx) {
+      const double fb = cells.birth(p + f[idx].delta, 2, f[idx].type);
+      if (fb == row.birth)
+        return Cube(fb, row.index + around.facet_step[3][m][idx]);
+    }
+    return Cube();
+  };
+
+  RankMap rank3(facets, f_row_workers, [&, fac_mask](const Cube &c) {
+    return ((fac_mask[position(c)] >> plain(c).m()) & 1u) == 0u;
+  });
+  lap("H2 rows");
+
+  std::vector<SplitReducer> reducers_N(s_workers);
+  std::unique_ptr<std::atomic<const uint32_t *>[]> stored_N(
+      new std::atomic<const uint32_t *>[S]);
+  uint64_t total_cut_N = 0;
+  {
+    std::unique_ptr<std::atomic<uint32_t>[]> first_sq_buf(new std::atomic<uint32_t>[F]);
+    std::atomic<uint32_t> *const first_sq = first_sq_buf.get();
+    cubicalripser::parallel_blocks(
+        F, f_row_workers,
+        [this, first_sq](unsigned, size_t begin, size_t end) {
+          for (size_t f = begin; f < end; ++f) {
+            if ((f & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            std::atomic_init(&first_sq[f], kNoCell);
+          }
+        },
+        config.interrupt);
+
+    const uint32_t budget = expansion_budget();
+    std::atomic<size_t> next{0};
+    constexpr size_t kChunk = 256;
+    cubicalripser::parallel_blocks(
+        s_workers, s_workers,
+        [&](unsigned worker, size_t, size_t) {
+          SplitReducer &w = reducers_N[worker];
+          Field field;
+          field.set_up(g, 2, 0);
+          typename Field::Heap heap;
+          CachedColumn batch;
+          std::vector<uint64_t> keys;
+          std::vector<uint32_t> key_coefs;
+          std::vector<uint32_t> found;
+          struct Pending {
+            size_t end;
+            const Stored *tail;
+          };
+          std::vector<Pending> pending;
+          uint64_t replaced = 0, cells_cnt = 0, cut = 0;
+          auto pop = [&heap, &field](Entry &row) {
+            row = heap.top();
+            heap.pop();
+            typename Field::Sum sum = field.accumulate(typename Field::Sum(0), row);
+            while (!heap.empty() && Field::cube(heap.top()).index == Field::cube(row).index) {
+              sum = field.accumulate(sum, heap.top());
+              heap.pop();
+            }
+            row = field.entry(Field::cube(row), sum);
+            return field.nonzero(sum);
+          };
+          for (;;) {
+            cubicalripser::check_interrupt(config.interrupt);
+            const size_t begin = next.fetch_add(kChunk);
+            if (begin >= S)
+              break;
+            const size_t end = std::min(S, begin + kChunk);
+            keys.clear();
+            key_coefs.clear();
+            pending.clear();
+            for (size_t s = begin; s < end; ++s) {
+              if ((sq_state[s].load(std::memory_order_relaxed) & kCertH1) != 0u) {
+                pending.push_back({keys.size(), nullptr});
+                continue;
+              }
+              bool has_apparent = false;
+              coboundary_2(squares[s], batch, has_apparent);
+              if (!has_apparent) {
+                field.reset();
+                for (size_t a = 1; a < batch.size(); ++a) {
+                  const Cube cur = batch[a];
+                  size_t b = a;
+                  while (b > 0 && cur.birth < batch[b - 1].birth) {
+                    batch[b] = batch[b - 1];
+                    --b;
+                  }
+                  batch[b] = cur;
+                }
+                for (const Cube &c : batch) {
+                  keys.push_back(c.index);
+                  if constexpr (Field::has_coefficients)
+                    key_coefs.push_back(Field::coef(field.term(squares[s], c)));
+                }
+                pending.push_back({keys.size(), nullptr});
+                continue;
+              }
+              heap.clear();
+              field.reset();
+              for (const Cube &c : batch)
+                heap.push(field.term(squares[s], c));
+              const size_t first = keys.size();
+              const Stored *tail = nullptr;
+              uint32_t passed = 0;
+              Entry lead;
+              while (!heap.empty()) {
+                if (!pop(lead))
+                  continue;
+                const Cube &cell = Field::cube(lead);
+                if (!apparent_3(cell)) {
+                  keys.push_back(cell.index);
+                  if constexpr (Field::has_coefficients)
+                    key_coefs.push_back(Field::coef(lead));
+                  continue;
+                }
+                if (passed >= budget && keys.size() != first) {
+                  Stored rest(1, lead);
+                  Entry row;
+                  while (!heap.empty()) {
+                    if (pop(row))
+                      rest.push_back(row);
+                  }
+                  w.tails.push_back(std::move(rest));
+                  tail = &w.tails.back();
+                  ++cut;
+                  break;
+                }
+                ++passed;
+                const Cube face = owner_of_3(cell);
+                bool ignored = false;
+                coboundary_2(face, batch, ignored);
+                field.cancel_by_face(lead, face);
+                for (const Cube &c : batch) {
+                  if (c.index != cell.index)
+                    heap.push(field.term(face, c));
+                }
+              }
+              replaced += passed;
+              pending.push_back({keys.size(), tail});
+            }
+            found.resize(keys.size());
+            for (const uint64_t key : keys)
+              rank3.prefetch_slot(key);
+            for (const uint64_t key : keys)
+              rank3.prefetch_cell(key);
+            for (size_t k = 0; k < keys.size(); ++k)
+              found[k] = rank3.find(keys[k]);
+            size_t at = 0;
+            for (size_t s = begin; s < end; ++s) {
+              const Pending &pd = pending[s - begin];
+              const uint32_t count = static_cast<uint32_t>(pd.end - at);
+              const uint32_t *block = kZeroColumn;
+              if (count != 0) {
+                const uint32_t s_u32 = static_cast<uint32_t>(s);
+                for (size_t k = at; k < pd.end; ++k) {
+                  const uint32_t fr = found[k];
+                  uint32_t cur = first_sq[fr].load(std::memory_order_relaxed);
+                  while (s_u32 < cur &&
+                         !first_sq[fr].compare_exchange_weak(cur, s_u32,
+                                                             std::memory_order_relaxed)) {
+                  }
+                }
+                const size_t words = size_t{count} + coef_words<Field, Coef>(count);
+                uint32_t *b =
+                    w.arena.allocate(1 + words + (pd.tail != nullptr ? kTailWords : 0));
+                b[0] = count | (pd.tail != nullptr ? kTailFlag : 0u);
+                std::copy(found.begin() + at, found.begin() + pd.end, b + 1);
+                if constexpr (Field::has_coefficients)
+                  store_coefs<Coef>(b + 1 + count, key_coefs, at, pd.end);
+                if (pd.tail != nullptr)
+                  std::memcpy(b + 1 + words, &pd.tail, sizeof(pd.tail));
+                block = b;
+              }
+              std::atomic_init(&stored_N[s], block);
+              at = pd.end;
+            }
+            cells_cnt += keys.size();
+          }
+          w.replaced = replaced;
+          w.cells_cnt = cells_cnt;
+          w.cut = cut;
+        },
+        config.interrupt);
+
+    for (const SplitReducer &w : reducers_N)
+      total_cut_N += w.cut;
+    if (total_cut_N == 0) {
+      rank3.release();
+      up[3].release();
+      down[3].release();
+      cubicalripser::parallel_blocks(
+          F, f_row_workers,
+          [this, first_sq, sq_state](unsigned, size_t begin, size_t end) {
+            for (size_t f = begin; f < end; ++f) {
+              if ((f & 0x3ffffu) == 0u)
+                cubicalripser::check_interrupt(config.interrupt);
+              const uint32_t s = first_sq[f].load(std::memory_order_relaxed);
+              if (s != kNoCell)
+                sq_state[s].fetch_or(kCertH2, std::memory_order_relaxed);
+            }
+          },
+          config.interrupt);
+    }
+  }
+  lap("H2 expand");
+
+  // --- Phase 4: Four-step split lock-free parallel square reduction ---
+  const unsigned e_row_workers =
+      cubicalripser::worker_count(config.num_threads, E, size_t{1} << 14);
+  std::unique_ptr<std::atomic<uint32_t>[]> owners_B_buf(new std::atomic<uint32_t>[E]);
+  std::atomic<uint32_t> *const owners_B = owners_B_buf.get();
+  cubicalripser::parallel_blocks(
+      E, e_row_workers,
+      [this, owners_B](unsigned, size_t begin, size_t end) {
+        for (size_t e = begin; e < end; ++e) {
+          if ((e & 0x3ffffu) == 0u)
+            cubicalripser::check_interrupt(config.interrupt);
+          std::atomic_init(&owners_B[e], kNoCell);
+        }
+      },
+      config.interrupt);
+
+  owner_size = F;
+  owner.reset(new std::atomic<uint32_t>[F]);
+  std::atomic<uint32_t> *const owners_N = owner.get();
+  cubicalripser::parallel_blocks(
+      F, f_row_workers,
+      [this, owners_N](unsigned, size_t begin, size_t end) {
+        for (size_t f = begin; f < end; ++f) {
+          if ((f & 0x3ffffu) == 0u)
+            cubicalripser::check_interrupt(config.interrupt);
+          std::atomic_init(&owners_N[f], kNoCell);
+        }
+      },
+      config.interrupt);
+
+  std::vector<SplitReducer> reducers_B(s_workers);
+  cubicalripser::parallel_blocks(
+      s_workers, s_workers, [&](unsigned worker, size_t, size_t) {
+        Field field_B;
+        field_B.set_up(g, 1, 0);
+        reducers_B[worker].work.set_up(E, field_B);
+        Field field_N;
+        field_N.set_up(g, 2, 0);
+        reducers_N[worker].work.set_up(F, field_N);
+        if (total_cut_N > 0)
+          reducers_N[worker].lazy.set_up(g, 2, 0);
+      });
+
+  auto unused_lazy = [](SplitReducer &w) -> uint32_t { return w.work.max(); };
+  auto reduce_B_range = [&](size_t col_begin, size_t col_end, uint8_t skip_mask) {
+    run_matrix_reduce(
+        std::false_type{}, col_begin, col_end, s_workers, owners_B, stored_B.get(), reducers_B,
+        [sq_state, S, skip_mask](size_t sp) {
+          return (sq_state[(S - 1) - sp].load(std::memory_order_relaxed) & skip_mask) != 0u;
+        },
+        unused_lazy);
+  };
+
+  auto lead_N = [&](SplitReducer &w) -> uint32_t {
+    const CubeComparator earlier_column;
+    for (;;) {
+      const uint32_t r = w.work.max();
+      if (!w.lazy_active)
+        return r;
+      const Cube h = w.lazy.pop_pivot();
+      if (h.index == NONE) {
+        w.lazy_active = false;
+        return r;
+      }
+      if (apparent_3(h)) {
+        if (r != kNoCell && earlier_column(h, facets[r])) {
+          w.lazy.unpop();
+          return r;
+        }
+        const Cube face = owner_of_3(h);
+        bool ignored = false;
+        coboundary_2(face, w.batch, ignored);
+        w.lazy.cancel_held_by(face);
+        w.lazy.add_fresh(face, w.batch);
+        continue;
+      }
+      const uint32_t rh = rank3.find(h.index);
+      if (r != kNoCell && rh < r) {
+        w.lazy.unpop();
+        return r;
+      }
+      if constexpr (Field::has_coefficients) {
+        const uint32_t c = w.lazy.held_coef();
+        w.lazy.drop();
+        w.work.add(rh, c);
+      } else {
+        w.lazy.drop();
+        w.work.toggle(rh);
+      }
+    }
+  };
+  auto reduce_N_range = [&](size_t col_begin, size_t col_end, uint8_t skip_mask) {
+    auto skip_fn = [sq_state, skip_mask](size_t s) {
+      return (sq_state[s].load(std::memory_order_relaxed) & skip_mask) != 0u;
+    };
+    if (total_cut_N > 0) {
+      run_matrix_reduce(std::true_type{}, col_begin, col_end, s_workers, owners_N,
+                        stored_N.get(), reducers_N, skip_fn, lead_N);
+    } else {
+      run_matrix_reduce(std::false_type{}, col_begin, col_end, s_workers, owners_N,
+                        stored_N.get(), reducers_N, skip_fn, unused_lazy);
+    }
+  };
+
+  // Choose the split point in B order (oldest -> youngest square).  Continuous
+  // and finely quantized filtrations favor S / 3; coarsely quantized filtrations
+  // (detected in O(S / 32) by a broad equal-birth plateau around E) favor
+  // max(E, S / 2) so Step 2 (D^2) does not reduce a large uncleared plateau.
+  size_t raw_cut = S / 3;
+  if (S >= 64) {
+    const size_t target = std::min(E, S - 1);
+    const double b_at = squares[(S - 1) - target].birth;
+    const size_t cap = S / 32;
+    size_t span = 1;
+    for (size_t hi = target + 1; hi < S && span < cap && squares[(S - 1) - hi].birth == b_at; ++hi)
+      ++span;
+    for (size_t lo = target; lo > 0 && span < cap && squares[(S - 1) - (lo - 1)].birth == b_at;
+         --lo)
+      ++span;
+    if (span >= cap)
+      raw_cut = std::max(E, S / 2);
+  }
+  const size_t cut_B =
+      S < 2 ? S : std::clamp<size_t>(raw_cut, size_t{1}, S - 1);
+  const size_t cut_N = S - cut_B;
+
+  // Step 1: B prefix [0, cut_B) (oldest squares), skipping certified H_2 columns.
+  // Its owners have jp < cut_B, i.e. s >= cut_N, outside Step 2's [0, cut_N) range.
+  reduce_B_range(0, cut_B, kCertH2);
+
+  // Step 2: D^2 prefix [0, cut_N) (complementary youngest squares), skipping H_1 destroyers.
+  reduce_N_range(0, cut_N, kCertH1);
+  cubicalripser::parallel_blocks(
+      F, f_row_workers,
+      [this, owners_N, sq_state](unsigned, size_t begin, size_t end) {
+        for (size_t f = begin; f < end; ++f) {
+          if ((f & 0x3ffffu) == 0u)
+            cubicalripser::check_interrupt(config.interrupt);
+          const uint32_t s = owners_N[f].load(std::memory_order_relaxed);
+          if (s != kNoCell)
+            sq_state[s].fetch_or(kPairedH2, std::memory_order_relaxed);
+        }
+      },
+      config.interrupt);
+
+  // Step 3: Finish B suffix [cut_B, S), cleared by all finalized Step 2 H_2 pivots.
+  reduce_B_range(cut_B, S, static_cast<uint8_t>(kCertH2 | kPairedH2));
+
+  uint64_t b_additions = 0, b_taken = 0, b_direct = 0;
+  for (const SplitReducer &w : reducers_B) {
+    b_direct += w.direct;
+    b_additions += w.additions;
+    b_taken += w.taken;
+  }
+  // Free B's reduced-column arenas and transpose buffer before allocating h1_low.
+  std::vector<SplitReducer>().swap(reducers_B);
+  stored_B.reset();
+  std::vector<uint32_t>().swap(init_B_words);
+
+  std::vector<uint32_t> h1_low(E, kNoCell);
+  {
+    uint32_t *const h1_ptr = h1_low.data();
+    cubicalripser::parallel_blocks(
+        E, e_row_workers,
+        [this, owners_B, sq_state, h1_ptr, E, S](unsigned, size_t begin, size_t end) {
+          for (size_t ep = begin; ep < end; ++ep) {
+            if ((ep & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const uint32_t jp = owners_B[ep].load(std::memory_order_relaxed);
+            if (jp != kNoCell) {
+              const uint32_t s = static_cast<uint32_t>((S - 1) - jp);
+              h1_ptr[(E - 1) - ep] = s;
+              sq_state[s].fetch_or(kPairedH1, std::memory_order_relaxed);
+            }
+          }
+        },
+        config.interrupt);
+  }
+  owners_B_buf.reset();
+
+  // Step 4: Finish D^2 suffix [cut_N, S), cleared by all finalized H_1 pivots.
+  reduce_N_range(cut_N, S, static_cast<uint8_t>(kCertH1 | kPairedH1));
+
+  uint64_t n_additions = 0, n_taken = 0, n_direct = 0;
+  for (const SplitReducer &w : reducers_N) {
+    n_direct += w.direct;
+    n_additions += w.additions;
+    n_taken += w.taken;
+  }
+  if (config.verbose) {
+    std::cout << "# 4D split D1 cuts: 0, D2 cuts: " << total_cut_N << std::endl;
+    std::cout << "# 4D split B+N direct: " << (b_direct + n_direct)
+              << ", additions: " << (b_additions + n_additions) << " ("
+              << (b_taken + n_taken) << " taken)" << std::endl;
+  }
+  std::vector<SplitReducer>().swap(reducers_N);
+  stored_N.reset();
+  rank3.release();
+  up[3].release();
+  down[3].release();
+
+  h2_low.assign(S, kNoCell);
+  {
+    uint32_t *const h2_ptr = h2_low.data();
+    cubicalripser::parallel_blocks(
+        S, s_row_workers,
+        [this, sq_state, h2_ptr](unsigned, size_t begin, size_t end) {
+          for (size_t s = begin; s < end; ++s) {
+            if ((s & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            if ((sq_state[s].load(std::memory_order_relaxed) & kPairedH1) != 0u)
+              h2_ptr[s] = kClearedByH1;
+          }
+        },
+        config.interrupt);
+    cubicalripser::parallel_blocks(
+        F, f_row_workers,
+        [this, owners_N, h2_ptr](unsigned, size_t begin, size_t end) {
+          for (size_t f = begin; f < end; ++f) {
+            if ((f & 0x3ffffu) == 0u)
+              cubicalripser::check_interrupt(config.interrupt);
+            const uint32_t s = owners_N[f].load(std::memory_order_relaxed);
+            if (s != kNoCell)
+              h2_ptr[s] = static_cast<uint32_t>(f);
+          }
+        },
+        config.interrupt);
+  }
+  if (maxdim == 2)
+    owner.reset();
+  sq_state_buf.reset();
+  h2_ready = true;
+  lap("4D split reduce");
+
+  emit_pairs_from_low(1, columns, squares, h1_low);
+  std::vector<uint32_t>().swap(h1_low);
+  std::vector<Cube>().swap(columns);
+  lap("H1 pairs");
+}
+
 template <bool T> void CriticalPairs::Impl::dimension(uint8_t dim) {
   if (dim == top) {
     torus_class<T>();
@@ -2839,8 +4217,26 @@ template <bool T> void CriticalPairs::Impl::dimension(uint8_t dim) {
     top_dimension<T>();
     return;
   }
+  if (top == 4 && dim == 2 && h2_ready) {
+    emit_stashed_h2();
+    return;
+  }
   if (dim > 1)
     assemble(dim);
+  if constexpr (!T) {
+    if (top == 4 && dim == 1 && maxdim >= 2) {
+      if (config.modulus == 2)
+        reduce_4d_split<T, F2, void>();
+      else if (config.modulus < (1u << 8))
+        reduce_4d_split<T, Fp, uint8_t>();
+      else if (config.modulus < (1u << 16))
+        reduce_4d_split<T, Fp, uint16_t>();
+      else
+        reduce_4d_split<T, Fp, uint32_t>();
+      std::vector<Cube>().swap(columns);
+      return;
+    }
+  }
   if (dim + 2 == top)
     build_forest<T>(); // its merging cells are rows this reduction drops
   if (config.modulus == 2)

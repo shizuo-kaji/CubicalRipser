@@ -49,6 +49,8 @@ VOLUMES = {
     # several threads.
     "long_lists": lambda: datasets.uniform_noise((48, 50, 52), seed=14),
     "small": lambda: datasets.uniform_noise((10, 11, 12), levels=4, seed=16),
+    "small4d": lambda: datasets.uniform_noise((6, 5, 6, 5), levels=4, seed=19),
+    "smooth4d": lambda: datasets.gaussian_random_field((18, 17, 16, 15), sigma=2.2, seed=18),
     "checkerboard4d": checkerboard4d,
     "field": lambda: np.random.default_rng(22).random((20, 20, 20)),
     "field4d": lambda: np.random.default_rng(11).random((12, 12, 12, 12)),
@@ -62,6 +64,8 @@ OPTIONS = {
     "levels4d": [{}, {"maxdim": 1}, {"maxdim": 2}, {"embedded": True}, {"threshold": 1.0}, *FIELDS],
     "smooth": [{}, {"maxdim": 1}, {"embedded": True}, {"threshold": 1.0}],
     "small": [{}, {"representatives": True}, {"representatives": True, "periodic": True}],
+    "small4d": [{"representatives": True}, {"representatives": True, "periodic": True}],
+    "smooth4d": [{}, {"periodic": True, "maxdim": 4}],
     "checkerboard4d": [{"maxdim": 1}],
     "field": FIELDS,
     "field4d": FIELDS,
@@ -110,20 +114,29 @@ def test_critical_matches_default_with_periodic_axes(filtration, shape):
 
 
 @pytest.mark.parametrize("filtration", ["V", "T"])
-def test_critical_on_small_input(filtration):
-    for arr, options in [
-        (np.zeros((1, 1, 1)), {}),
-        (np.zeros((5, 4, 3)), {}),
-        (np.zeros((3, 3, 2, 2)), {}),
-        (np.ones((4, 4, 4)), {"threshold": 1.0}),  # no cell enters
-        (np.arange(24.0).reshape(1, 1, 24) % 5, {}),
-        (np.arange(160.0).reshape(1, 1, 2, 80) % 7, {"maxdim": 0}),
-        ((np.indices((13, 15, 15)).sum(axis=0) % 3 == 2).astype(np.float64), {"threshold": 1.0}),
-        (np.arange(64.0).reshape(4, 4, 4) % 3, {"embedded": True}),
-        (np.zeros((2, 3, 2)), {"periodic": True}),
-        (np.zeros((2, 2, 2, 2)), {"periodic": True}),
-    ]:
-        _compare(arr, (1, 0), filtration=filtration, **options)
+def test_critical_on_small_input(filtration, monkeypatch):
+    for force_split in (None, "1"):
+        if force_split is None:
+            monkeypatch.delenv("CRIPSER_4D_SPLIT", raising=False)
+        else:
+            monkeypatch.setenv("CRIPSER_4D_SPLIT", force_split)
+        for arr, options in [
+            (np.zeros((1, 1, 1)), {}),
+            (np.zeros((5, 4, 3)), {}),
+            (np.zeros((3, 3, 2, 2)), {}),
+            (np.ones((4, 4, 4)), {"threshold": 1.0}),  # no cell enters
+            (np.arange(24.0).reshape(1, 1, 24) % 5, {}),
+            (np.arange(160.0).reshape(1, 1, 2, 80) % 7, {"maxdim": 0}),
+            ((np.indices((13, 15, 15)).sum(axis=0) % 3 == 2).astype(np.float64), {"threshold": 1.0}),
+            (np.arange(64.0).reshape(4, 4, 4) % 3, {"embedded": True}),
+            (np.zeros((2, 3, 2)), {"periodic": True}),
+            (np.zeros((2, 2, 2, 2)), {"periodic": True}),
+            (np.where(datasets.uniform_noise((5, 5, 5, 5), levels=3, seed=21) == 0,
+                      -0.0,
+                      datasets.uniform_noise((5, 5, 5, 5), levels=3, seed=22) - 1.0),
+             {"periodic": True, "coeff": 3, "maxdim": 4}),
+        ]:
+            _compare(arr, (1, 0), filtration=filtration, **options)
 
 
 # The budget is read once per process, so this runs the CLI.
@@ -141,6 +154,15 @@ def test_critical_with_columns_cut_short(run_cli, monkeypatch, filtration, name,
         for threads in ("1", "0"):
             got = run_cli(arr, filtration, "--coeff", coeff, "--critical", "--threads", threads)
             np.testing.assert_array_equal(got, expected, err_msg=f"budget {budget}, --threads {threads}")
+    if filtration == "V" and name == "field4d":
+        # Exercise the 4D split path when D^1 has 0 cuts while D^2 has lazy tails (D2 cuts > 0).
+        tiny = np.random.default_rng(49).random((2, 2, 2, 3))
+        monkeypatch.setenv("CRIPSER_EXPAND", "2")
+        monkeypatch.setenv("CRIPSER_4D_SPLIT", "1")
+        ref_tiny = run_cli(tiny, "V", "--coeff", coeff, REFERENCE)
+        for threads in ("1", "0"):
+            got_tiny = run_cli(tiny, "V", "--coeff", coeff, "--critical", "--threads", threads)
+            np.testing.assert_array_equal(got_tiny, ref_tiny, err_msg=f"4D split D2-cut, --threads {threads}")
 
 
 def test_critical_selection(run_cli_process, monkeypatch):

@@ -23,8 +23,9 @@
   [`top_dim=True`](concepts.md#top-dimensional-shortcut), and 1D and 2D input
   with [`embedded=True`](concepts.md#alexander-duality-and-embedding) take less
   time and memory.
-- Large 2D, 3D and 4D computations release intermediate buffers earlier and
-  build the output table in parallel.
+- Large 2D, 3D and 4D computations take less memory and build the output table
+  in parallel, and 4D [V-construction](concepts.md#v-and-t-constructions)
+  computations take less time and memory.
 - [`betti_numbers`](python-api.md#betti-numbers-of-a-mask) and target counting in
   [`TopologicalLoss`](torch.md#a-target-for-each-image) take less time and memory.
 - [`wasserstein_distance`](torch.md#wasserstein-distance) and
