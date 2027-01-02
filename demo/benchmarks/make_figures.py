@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # This file is part of CubicalRipser. See LICENSE and COPYING for details.
-"""Generate vector PDF summary figures from benchmark JSON outputs.
+"""Generate the two figures and the LaTeX tables from six benchmark files.
 
-Usage:
-  python -X utf8 demo/benchmarks/make_figures.py \
-    --core-json benchmark_results/core_benchmarks.json \
-    --ml-json benchmark_results/ml_benchmarks.json \
-    --out-dir benchmark_results/figures
+See README.md for commands and optional dependencies.
 """
 
 from __future__ import annotations
@@ -27,7 +23,6 @@ OI_BLUE = "#0072B2"
 OI_ORANGE = "#D55E00"
 OI_GREEN = "#009E73"
 OI_SKY = "#56B4E9"
-OI_PURPLE = "#CC79A7"
 OI_GRAY = "#666666"
 
 plt.rcParams.update({
@@ -60,6 +55,7 @@ def make_fig1(out_dir: Path) -> None:
     b_val, d_val = float(h1_row[1]), float(h1_row[2])
     bx, by = int(h1_row[3]), int(h1_row[4])
     dx, dy = int(h1_row[6]), int(h1_row[7])
+    np.testing.assert_allclose([b_val, d_val], [2, 9])
     h1_cycle = cycles_t[h1_idx[0]]
 
     fig = plt.figure(figsize=(6.0, 1.72))
@@ -123,6 +119,7 @@ def make_fig1(out_dir: Path) -> None:
         ax.imshow(p, cmap="Greys_r", vmin=0.0, vmax=1.0, interpolation="nearest")
         ph = cripser.compute_ph((1.0 - p).round(2), filtration="T", maxdim=1)
         h1 = ph[(ph[:, 0] == 1) & np.isfinite(ph[:, 2])]
+        np.testing.assert_allclose(h1[:, 2] - h1[:, 1], [] if py == 1 else [.95 - pval])
         if len(h1):
             di, dj = int(h1[0, 6]), int(h1[0, 7])
             ax.scatter([dj], [di], s=32, color=OI_ORANGE, marker="s",
@@ -134,103 +131,168 @@ def make_fig1(out_dir: Path) -> None:
         ax.set_title(title, fontsize=6.1, pad=3)
 
     out_path = out_dir / "fig1_pipeline.pdf"
-    fig.savefig(out_path, format="pdf")
+    fig.savefig(out_path, format="pdf", metadata={"CreationDate": None})
     plt.close(fig)
     print(f"Wrote {out_path}")
 
 
-def make_fig2(core_data: dict, ml_data: dict, out_dir: Path) -> None:
-    fig = plt.figure(figsize=(6.0, 2.18))
-    gs = fig.add_gridspec(1, 2, width_ratios=[1.02, 1.0], wspace=0.35,
-                          left=0.088, right=0.985, top=0.83, bottom=0.22)
-
-    ax0 = fig.add_subplot(gs[0, 0])
-    series = [
-        ("bonsai_256_3d_V", "Bonsai $256^3$ (V)", OI_BLUE, "o"),
-        ("bonsai_256_3d_T", "Bonsai $256^3$ (T)", OI_SKY, "^"),
-        ("noise_128_3d", "Noise $128^3$ (V)", OI_ORANGE, "s"),
-        ("noise_36_4d", "Noise $36^4$ (V)", OI_GREEN, "D"),
-        ("noise_4096_2d", "Noise $4096^2$ (V)", OI_PURPLE, "v"),
-    ]
-    scaling = core_data["thread_scaling"]
-    sample_key = next(iter(scaling))
-    ts = sorted(int(k) for k in scaling[sample_key]["median_ms"].keys())
-    max_speedup = 1.0
-    for key, label, color, marker in series:
-        if key not in scaling:
-            continue
-        meds = scaling[key]["median_ms"]
-        t1 = float(meds["1"])
-        speedups = [t1 / float(meds[str(t)]) for t in ts]
-        max_speedup = max(max_speedup, max(speedups))
-        ax0.plot(ts, speedups, color=color, marker=marker, label=label, lw=1.4, ms=4.2)
-
-    ax0.set_ylim(0.5, max(13.5, max_speedup * 1.55))
-    ax0.set_xticks(ts)
-    ax0.tick_params(labelsize=7.8)
-    ax0.set_xlabel("Worker threads ($n_{\\mathrm{threads}}$)", fontsize=8.6)
-    ax0.set_ylabel("Speedup vs. 1 thread", fontsize=8.6)
-    ax0.grid(True, axis="y", lw=0.4, color="#CCCCCC")
-    ax0.spines["top"].set_visible(False)
-    ax0.spines["right"].set_visible(False)
-    ax0.legend(loc="upper left", frameon=False, ncol=2, fontsize=7.2,
-               handletextpad=0.3, columnspacing=0.5, labelspacing=0.22,
-               bbox_to_anchor=(-0.02, 1.03))
-    ax0.set_title("(a) Multi-core scaling", pad=7, fontsize=9.0)
-
-    ax1 = fig.add_subplot(gs[0, 1])
-    rows = ml_data["step_throughput"]
-    labels_x = ["2D\n8$\\times$128$^2$", "2D\n8$\\times$256$^2$", "3D\n4$\\times$48$^3$", "3D\n2$\\times$64$^3$"]
-    x = np.arange(len(rows))
-    bar_specs = [
-        ("pixel_only", "Pixel-only", "#999999"),
-        ("cripser_topo_pool", "cripser Topo", OI_BLUE),
-        ("cripser_land_pool", "cripser Land.", OI_GREEN),
-        ("gudhi_topo_pool", "GUDHI Topo", OI_ORANGE),
-    ]
-    width = 0.19
-    for bi, (mkey, mlabel, color) in enumerate(bar_specs):
-        vals = [r["timings_ms"].get(mkey, np.nan) for r in rows]
-        pos = x + (bi - 1.5) * width
-        bars = ax1.bar(pos, vals, width=width, color=color, label=mlabel, edgecolor="white", lw=0.35)
-        for rect, v in zip(bars, vals):
-            if np.isfinite(v) and mkey in {"cripser_topo_pool", "gudhi_topo_pool"}:
-                txt = f"{v:.0f}" if v < 1000 else f"{v/1000:.1f}s"
-                ax1.text(rect.get_x() + rect.get_width() / 2.0, v * 1.15, txt,
-                         ha="center", va="bottom", fontsize=7.1, color=color)
-
-    ax1.set_yscale("log")
-    ax1.set_ylim(2.0, 1.3e5)
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(labels_x, fontsize=7.8)
-    ax1.tick_params(axis="y", labelsize=7.8)
-    ax1.set_ylabel("Step time (ms, log)", fontsize=8.6)
-    ax1.grid(True, axis="y", lw=0.4, color="#CCCCCC")
-    ax1.spines["top"].set_visible(False)
-    ax1.spines["right"].set_visible(False)
-    ax1.legend(loc="upper left", frameon=False, ncol=2, fontsize=7.2,
-               handletextpad=0.3, columnspacing=0.6, labelspacing=0.22,
-               bbox_to_anchor=(-0.02, 1.03))
-    ax1.set_title("(b) GPU U-Net step latency (batch)", pad=7, fontsize=9.0)
-
-    out_path = out_dir / "fig2_performance.pdf"
-    fig.savefig(out_path, format="pdf")
+def make_fig2(steps, ct, out_dir):
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(6.45, 2.02),
+                                 gridspec_kw={"width_ratios": [1.3, 1]})
+    fig.subplots_adjust(left=.075, right=.985, bottom=.17, top=.74, wspace=.26)
+    rows = steps["step_throughput"]
+    positions = np.arange(len(rows))
+    for key, label, color, marker, shift in [
+        ("pixel_only", "Pixel only", OI_GRAY, "s", -.17),
+        ("cripser_topo_pool_cached", "+ CR", OI_BLUE, "o", 0),
+        ("gudhi_topo_pool_cached", "+ GUDHI", OI_ORANGE, "^", .17),
+    ]:
+        samples = np.array([row["samples_ms"][key] for row in rows])
+        lo, mid, hi = np.percentile(samples, [25, 50, 75], axis=1)
+        ax.errorbar(positions + shift, mid, [mid-lo, hi-mid], label=label, color=color,
+                    fmt=marker, ms=4.5, capsize=2, lw=1)
+    ax.set_xticks(positions, [_batch(r["shape"]) for r in rows])
+    ax.set_xlim(-.48, len(rows)-.52)
+    ax.set_title("(a) Training step with cached counts", fontsize=9.3, pad=18)
+    ax.set_ylabel("Time (ms, log scale)", fontsize=8.4)
+    for i, stage in enumerate(("initial", "midpoint", "validation_best")):
+        cases = ct["checkpoints"][stage]["cases"]
+        for key, label, color, marker, shift in [
+            ("cripser", "CR", OI_BLUE, "o", -.13),
+            ("gudhi", "GUDHI", OI_ORANGE, "^", .13),
+        ]:
+            y = [r["median_ms"][key] for r in cases]
+            x = i + shift + np.linspace(-.078, .078, len(y))
+            bx.scatter(x, y, s=14, marker=marker, color=color, lw=0,
+                       label=label if i == 0 else None)
+            bx.hlines(np.median(y), i+shift-.11, i+shift+.11, color="black", lw=.7)
+    bx.set_title("(b) Fixed CT prediction", fontsize=9.3, pad=18)
+    bx.set_xticks(range(3), ["Initial", "Epoch 15", "Val. best"])
+    bx.set_xlim(-.43, 2.43)
+    for axis, columns in [(ax, 3), (bx, 2)]:
+        axis.legend(ncol=columns, loc="lower center", bbox_to_anchor=(.5, .99),
+                    frameon=False, columnspacing=.65, handletextpad=.2, borderpad=.1)
+        axis.set_yscale("log")
+        axis.set_axisbelow(True)
+        axis.grid(axis="y", lw=.4, color="#CCCCCC")
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.tick_params(labelsize=8)
+        axis.margins(y=.14)
+    fig.savefig(out_dir / "fig2_performance.pdf", metadata={"CreationDate": None})
     plt.close(fig)
-    print(f"Wrote {out_path}")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate summary figures from benchmark JSON.")
-    parser.add_argument("--core-json", type=Path, required=True)
-    parser.add_argument("--ml-json", type=Path, required=True)
+def _batch(shape):
+    return r"$%d\times %d^{%d}$" % (shape[0], shape[2], len(shape)-2)
+
+
+def _time(value):
+    return str(round(value)) if value >= 100 else f"{value:.1f}"
+
+
+def write_tables(core, large, steps, ct, seg, layer, out_dir):
+    """Typeset the same numerical estimates used by the figures."""
+    def rows(data):
+        return "\n" + "\n".join(" & ".join(row) + r" \\" for row in data) + "\n"
+
+    def cell(r):
+        return _time(r["median_ms"]) + " (" + _time(r["iqr_ms"]) + ")"
+
+    def pm(r, scale=1, digits=1):
+        return "$" + rf'{scale*r["mean"]:.{digits}f}\pm{scale*r["std"]:.{digits}f}$'
+
+    def diff(x):
+        return f"{x:.2g}" if x else "0"
+
+    core_rows, full_rows = [], []
+    labels = {"noise_1d": r"Noise $10^6$", "noise_2d": r"Noise $1024^2$",
+              "bonsai128": r"Bonsai $128^3$", "noise_4d": r"Noise $20^4$"}
+    for r in core["head_to_head"]:
+        c, d = r["construction"], r["dataset"]
+        m = r["methods"]
+        label = labels[d] + " $" + c + "$"
+        best = min((m["gudhi_cc"], m["gudhi_sk"]), key=lambda v: v["median_ms"])
+        if (d, c) not in (("noise_1d", "T"), ("noise_2d", "V")):
+            core_rows.append([label, f'{r["rows"]:,}', cell(m["0"]), cell(m["1"]),
+                              cell(best), cell(m["flash"]) if "flash" in m else "--"])
+        full_rows.append([label] + [cell(m[k]) if k in m else "--"
+                                    for k in ("0", "1", "full", "gudhi_cc", "gudhi_sk")])
+    vol = {r["construction"]: r for r in large["head_to_head"]}
+
+    def memory(c, k):
+        return f'{vol[c]["methods"][k]["peak_rss_mib"]:,.0f}'
+
+    ct_rows = []
+    for name, key in [("Initial", "initial"), ("Midpoint", "midpoint"), ("Selected", "validation_best")]:
+        r = ct["checkpoints"][key]
+        ct_rows.append([name, str(r["epoch"]), f'{r["mean_dice"]:.3f}', f'{r["mean_betti_l1"]:.2f}',
+                        f'{100*r["mean_duplicate_fraction"]:.2f}',
+                        *[_time(r["median_case_ms"][k]) for k in ("cripser", "cripser_one", "gudhi")],
+                        diff(r["max_gradient_abs_diff"])])
+    selected = ct["checkpoints"]["validation_best"]["median_case_ms"]
+    max_loss = max(r["max_loss_abs_diff"] for r in ct["checkpoints"].values())
+    max_grad = max(r["max_gradient_abs_diff"] for r in ct["checkpoints"].values())
+    different = sum(case["gradient_max_abs_diff"] > 1e-6 for r in ct["checkpoints"].values()
+                    for case in r["cases"])
+
+    step_rows = []
+    for r in steps["step_throughput"]:
+        keys = ("pixel_only", "cripser_topo_pool", "gudhi_topo_pool",
+                "cripser_topo_pool_cached", "cripser_topo_pool_one", "gudhi_topo_pool_cached")
+        step_rows.append([_batch(r["shape"])] + [_time(r["timings_ms"][k]) + " (" +
+                                                _time(r["iqr_ms"][k]) + ")" for k in keys])
+    last = steps["step_throughput"][-1]["timings_ms"]
+    seg_rows = []
+    methods = {"bce_dice": "Pixel only", "cripser_topo": "+ Counts", "cripser_landscape": "+ Landscape",
+               "cripser_wasserstein": "+ Wasserstein"}
+    for d in (2, 3):
+        result = seg[f"segmentation_{d}d"]
+        for name, r in result["summary"].items():
+            per_seed = result["per_seed"][name]
+            if [case["seed"] for case in per_seed] != list(range(5)):
+                raise ValueError("Expected the five seeds in order")
+            seg_rows.append([f"{d}D {methods[name]}", pm(r["dice"], digits=3),
+                             pm(r["exact_betti_match"], 100), pm(r["betti_l1_error"], digits=2)]
+                            + [f'{100*case["exact_betti_match"]:.1f}' for case in per_seed])
+    layer_rows = [[r"$%d^%d$" % (r["shape"][0], len(r["shape"])), f'{sum(r["finite_counts"]):,}',
+                   *[_time(r["median_ms"][k]) for k in ("cripser", "torch_topological")],
+                   diff(r["loss_abs_diff"]), diff(r["gradient_max_abs_diff"])] for r in layer["cases"]]
+
+    macros = {
+        "CoreRows": rows(core_rows), "FullRows": rows(full_rows), "StepRows": rows(step_rows),
+        "CTrows": rows(ct_rows), "SegRows": rows(seg_rows), "LayerRows": rows(layer_rows),
+        "LargeV": f'{vol["V"]["rows"]:,}', "LargeT": f'{vol["T"]["rows"]:,}',
+        "MemCR": memory("V", "0"), "MemFlash": memory("V", "flash"), "MemGH": memory("V", "gudhi_cc"),
+        "MemCRT": memory("T", "0"), "MemGHT": memory("T", "gudhi_cc"),
+        "StepCR": _time(last["cripser_topo_pool_cached"]), "StepGH": _time(last["gudhi_topo_pool_cached"]),
+        "OnlineCR": _time(last["cripser_topo_pool"]), "OnlineGH": _time(last["gudhi_topo_pool"]),
+        "StepOne": _time(last["cripser_topo_pool_one"]),
+        "StepPixel": _time(last["pixel_only"]),
+        "CTone": _time(selected["cripser_one"]), "CTCR": _time(selected["cripser"]), "CTGH": _time(selected["gudhi"]),
+        "CTloss": diff(max_loss), "CTgrad": diff(max_grad), "CTdifferent": str(different),
+    }
+    text = "".join(r"\newcommand{\%s}{%s}" % (k, v) + "\n" for k, v in macros.items())
+    (out_dir / "measurements.tex").write_text(text, encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, required=True)
+    inputs = ["core", "large", "ml", "spleen", "segmentation", "layer"]
+    for name in inputs:
+        parser.add_argument(f"--{name}-json", type=Path, required=True)
     args = parser.parse_args()
-
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    core_data = json.loads(args.core_json.read_text(encoding="utf-8"))
-    ml_data = json.loads(args.ml_json.read_text(encoding="utf-8"))
+    data = [json.loads(getattr(args, name + "_json").read_text(encoding="utf-8")) for name in inputs]
+    if len({obj["system"]["source_digest"] for obj in data}) != 1:
+        parser.error("Use results from a single native build")
+    core, large, steps, ct, seg, layer = data
+    if len(core["head_to_head"]) != 8 or len(large["head_to_head"]) != 2 or any(
+            obj.get("quick") or obj.get("settings", {}).get("quick") for obj in data):
+        parser.error("Use complete results without --quick")
     make_fig1(args.out_dir)
-    make_fig2(core_data, ml_data, args.out_dir)
+    make_fig2(steps, ct, args.out_dir)
+    write_tables(core, large, steps, ct, seg, layer, args.out_dir)
 
 
 if __name__ == "__main__":

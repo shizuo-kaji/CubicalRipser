@@ -432,6 +432,7 @@ def benchmark_step_throughput(device: torch.device, *, quick: bool = False) -> l
         native_threads = 1 if sdims == 2 else max(1, n_cpus // pool_workers)
         c_topo_seq = TopologicalLoss(spatial_dims=sdims, filtration="T")
         c_topo_pool = TopologicalLoss(spatial_dims=sdims, filtration="T", n_threads=native_threads)
+        c_single = TopologicalLoss(spatial_dims=sdims, filtration="T", n_threads=1)
         c_land_pool = LandscapeLoss(spatial_dims=sdims, filtration="T", superlevel=True, value_range=(0.0, 1.0), n_threads=native_threads)
         c_wass_pool = WassersteinLoss(spatial_dims=sdims, filtration="T", superlevel=True, value_range=(0.0, 1.0), n_threads=native_threads)
         g_topo = GudhiTopologicalLoss(spatial_dims=sdims)
@@ -442,6 +443,7 @@ def benchmark_step_throughput(device: torch.device, *, quick: bool = False) -> l
             ("cripser_topo_seq", lambda p: c_topo_seq(p, masks)),
             ("cripser_topo_pool", lambda p: c_topo_pool(p, masks, executor=pool)),
             ("cripser_topo_pool_cached", lambda p: c_topo_pool(p, target_betti=counts, executor=pool)),
+            ("cripser_topo_pool_one", lambda p: c_single(p, target_betti=counts, executor=pool)),
             ("cripser_land_pool", lambda p: c_land_pool(p, masks, executor=pool)),
         ]
         if sdims == 2:
@@ -465,14 +467,21 @@ def benchmark_step_throughput(device: torch.device, *, quick: bool = False) -> l
         }
         learners = []
         for mname, extra_fn in methods:
-            # Start at the same weights. Tied endpoints can change later updates.
+            # Keep independent Adam states for the timed updates.
             model = model_cls(base=base).to(device)
             model.load_state_dict({k: v.to(device) for k, v in init_state.items()})
             opt = torch.optim.Adam(model.parameters(), lr=1e-3)
 
             learners.append((mname, extra_fn, model, opt))
             entry["samples_ms"][mname] = []
+        # Use the pixel-only trajectory as the source of common weights and
+        # batch-normalization buffers. State copies fall outside the timer.
+        entry["weight_source"] = "pixel_only"
+        entry["topo_losses"] = {}
         for i in range(n_warm + n_runs):
+            pixel_model = learners[0][2]
+            for _, _, model, _ in learners[1:]:
+                model.load_state_dict(pixel_model.state_dict())
             start = i % len(learners)
             for mname, extra_fn, model, opt in learners[start:] + learners[:start]:
                 _sync(device)
@@ -488,6 +497,8 @@ def benchmark_step_throughput(device: torch.device, *, quick: bool = False) -> l
                 dt = (time.perf_counter() - t0) * 1000.0
                 if i == 0:
                     entry["initial_loss"][mname] = loss.item()
+                if "_topo_" in mname:
+                    entry["topo_losses"].setdefault(mname, []).append(loss.item())
                 if i >= n_warm:
                     entry["samples_ms"][mname].append(dt)
         for mname, times in entry["samples_ms"].items():
@@ -498,10 +509,9 @@ def benchmark_step_throughput(device: torch.device, *, quick: bool = False) -> l
             entry["protocol"][mname] = {"warmup": n_warm, "runs": n_runs}
             print(f"  {label:10s} {mname:20s}: {med:8.2f} ms/step (w={n_warm}, r={n_runs})")
         pool.shutdown()
-        initial = entry["initial_loss"]
-        for key, value in initial.items():
-            if "_topo_" in key:
-                np.testing.assert_allclose(value, initial["cripser_topo_pool"], rtol=1e-5, atol=1e-6)
+        for losses in entry["topo_losses"].values():
+            np.testing.assert_allclose(losses, entry["topo_losses"]["cripser_topo_pool"],
+                                       rtol=1e-5, atol=1e-6)
         rows.append(entry)
     return rows
 
@@ -839,7 +849,8 @@ def main() -> None:
     if args.section in ("all", "verify"):
         payload["verification"] = verify_gudhi_baseline(device)
     if args.section in ("all", "step"):
-        payload["step_throughput"] = benchmark_step_throughput(device, quick=args.quick)
+        with torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True):
+            payload["step_throughput"] = benchmark_step_throughput(device, quick=args.quick)
     if args.section in ("all", "segmentation"):
         payload["segmentation_2d"] = run_2d(device, seeds, quick=args.quick)
         payload["segmentation_3d"] = run_3d(device, seeds, quick=args.quick)

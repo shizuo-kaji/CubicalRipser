@@ -142,7 +142,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install "nanobind>=2.0" numpy pytest gcovr gudhi matplotlib \
+          python -m pip install "nanobind>=2.0" numpy pytest "gcovr>=8.4" gudhi matplotlib \
             Pillow POT pydicom pynrrd scikit-fmm scikit-image scipy
 
       - name: Build with coverage flags
@@ -166,7 +166,7 @@ jobs:
           CRIPSER_CRITICAL=0 python -m pytest -q -rs
           echo '### C++ coverage (both computations, excluding third-party `npy.hpp`)' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          gcovr --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
+          gcovr --merge-lines --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
             --xml coverage-cpp.xml --txt coverage-cpp.txt --print-summary build-cov \
             | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"

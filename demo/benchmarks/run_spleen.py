@@ -152,13 +152,15 @@ def _measure(fn, prediction, target):
 def replay_case(prediction, target, start_order):
     methods = [
         ("cripser", TopologicalLoss(spatial_dims=3, filtration="T")),
+        ("cripser_one", TopologicalLoss(spatial_dims=3, filtration="T", n_threads=1)),
         ("gudhi", GudhiTopologicalLoss(spatial_dims=3)),
     ]
     timings = {name: [] for name, _ in methods}
     peaks = {name: [] for name, _ in methods}
     values, gradients = {}, {}
     for r in range(REPEATS + 1):
-        order = methods if (r + start_order) % 2 == 0 else methods[::-1]
+        first = (r + start_order) % len(methods)
+        order = methods[first:] + methods[:first]
         for name, fn in order:
             elapsed, extra, value, grad = _measure(fn, prediction, target)
             if r:  # Discard one warm-up per implementation.
@@ -166,6 +168,8 @@ def replay_case(prediction, target, start_order):
                 if extra is not None:
                     peaks[name].append(extra)
             values[name], gradients[name] = value, grad
+    torch.testing.assert_close(gradients["cripser"], gradients["cripser_one"])
+    np.testing.assert_equal(values["cripser"], values["cripser_one"])
     np.testing.assert_allclose(values["cripser"], values["gudhi"], rtol=1e-5, atol=1e-6)
     diff = (gradients["cripser"] - gradients["gudhi"]).abs()
     if not torch.isfinite(diff).all():
@@ -192,7 +196,7 @@ def evaluate(probabilities, labels, ids, targets):
                    predicted_betti=predicted[i, 0].tolist(),
                    betti_l1=int((predicted[i] - targets[i]).abs().sum()))
         cases.append(row)
-    medians = {k: median(r["median_ms"][k] for r in cases) for k in ("cripser", "gudhi")}
+    medians = {k: median(r["median_ms"][k] for r in cases) for k in ("cripser", "cripser_one", "gudhi")}
     return {
         "cases": cases, "mean_dice": dice.mean().item(),
         "mean_betti_l1": mean(r["betti_l1"] for r in cases),
@@ -225,6 +229,7 @@ def main():
         "splits": splits, "seed": SEED, "shape": SHAPE, "window_hu": [-125, 275],
         "resampling": ["trilinear", "nearest-exact"], "optimizer": "Adam",
         "epochs": EPOCHS, "batch_size": BATCH, "lr": LR, "training": history,
+        "native_threads": {"cripser": 0, "cripser_one": 1}, "maps_per_call": 1,
         "targets_verified": True, "warmup": 1, "paired_runs": REPEATS, "checkpoints": {},
     }
     for name, (epoch, state) in checkpoints.items():
