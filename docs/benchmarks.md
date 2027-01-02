@@ -2,9 +2,9 @@
 
 [Manual](README.md) · [Comparison tools](related-software.md) · [Thread settings](python-api.md#parallelism)
 
-## Development comparison
+## Performance comparison
 
-These measurements use the **development build for 0.2.0**. Record the
+These measurements use the computation code in **0.2.0**. Record the
 Git commit when comparing builds. Start with the [offline checks](../demo/benchmarks/README.md#offline-checks)
 or [run the full comparison](../demo/benchmarks/README.md#intervals-and-memory).
 Times and peak memory depend on the input and the system. Compare methods

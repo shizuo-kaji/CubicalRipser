@@ -1,10 +1,10 @@
 # Reproducing the persistence and learning experiments
 
-[Benchmark results](../../docs/benchmarks.md#development-comparison) ·
+[Benchmark results](../../docs/benchmarks.md#performance-comparison) ·
 [Installation](../../docs/installation.md#build-from-source) ·
 [PyTorch losses](../../docs/torch.md)
 
-The results use the development code for 0.2.0. Run the commands from
+Check out the [0.2.0 sources](https://github.com/shizuo-kaji/CubicalRipser/tree/v0.2.0) and run the commands from
 the repository root with a Release build. Record `git rev-parse HEAD`
 alongside the results to identify the checkout.
 

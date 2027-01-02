@@ -23,7 +23,7 @@ If pip finds no compatible wheel, it tries to build the published source
 distribution. To request that build explicitly, use
 `python -m pip install --no-binary cripser cripser` in a fresh environment.
 
-To reproduce the benchmarks or try the [changes planned for 0.2.0](release-notes.md#unreleased),
+To reproduce the [0.2.0 benchmarks](benchmarks.md),
 [install the checkout](#build-from-source). The [command-line programs](#build-the-command-line-programs)
 and [C library](c-api.md) are separate builds.
 

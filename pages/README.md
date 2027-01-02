@@ -41,7 +41,7 @@ Run `python pages/figure.py` to regenerate the wide and narrow SVGs in
   and their multiplicities. The CT scan comes from volvis.org and
   S. Roettger, University of Stuttgart, via [Open SciVis Datasets](../docs/python-api.md#downloaded-volumes).
   Filtering uses the same minimum lifetime for V and T. Each count includes
-  repeated pairs. The [benchmarks](../docs/benchmarks.md#development-comparison)
+  repeated pairs. The [benchmarks](../docs/benchmarks.md#performance-comparison)
   cover all three degrees.
 
 ### Segmentation example

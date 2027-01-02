@@ -31,10 +31,9 @@ or later. NumPy is the only required runtime dependency.
 python -m pip install cripser
 ```
 
-This README and the manual cover development toward **0.2.0**.
-[Build from source](docs/installation.md#build-from-source) to reproduce
-the benchmarks or try [unreleased features](docs/release-notes.md#unreleased)
-such as NumPy arrays for representative cycles.
+[Version 0.2.0](docs/release-notes.md#v020) adds NumPy array views for
+representative cycles. To reproduce the benchmarks, [build from source](docs/installation.md#build-from-source)
+using the matching tag.
 
 Find the two pixels that create and fill a single loop in an 11 × 11 image.
 
@@ -139,7 +138,7 @@ cmake --build build-native --config Release --parallel
 
 On the full 256³ Bonsai CT volume, CubicalRipser and both GUDHI interfaces
 agreed on all **92,828 intervals in V** and **109,008 in T**, including
-repetitions and infinite deaths. The [benchmarks](docs/benchmarks.md#development-comparison)
+repetitions and infinite deaths. The [benchmarks](docs/benchmarks.md#performance-comparison)
 compare time and peak memory, show where specialized algorithms are faster
 and measure the cost of a training step with precomputed targets.
 

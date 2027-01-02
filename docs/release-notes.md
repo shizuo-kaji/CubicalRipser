@@ -2,9 +2,7 @@
 
 [Manual](README.md) · [Installation](installation.md) · [Benchmarks](benchmarks.md)
 
-## Unreleased
-
-The following changes are planned for 0.2.0.
+## v0.2.0
 
 **New**
 
@@ -27,7 +25,7 @@ The following changes are planned for 0.2.0.
 - [Building from source](installation.md#build-from-source) on MSVC now enables
   conforming lambda support (`/Zc:lambda`) to avoid compilation errors.
 
-**Faster**, with the same output ([benchmarks](benchmarks.md#development-comparison))
+**Faster**, with the same output ([benchmarks](benchmarks.md#performance-comparison))
 
 - 1D input without periodic axes, 2D input with
   [`top_dim=True`](concepts.md#top-dimensional-shortcut), and 1D and 2D input

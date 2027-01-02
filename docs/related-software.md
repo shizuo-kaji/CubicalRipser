@@ -7,7 +7,7 @@
 For [comparisons in Python](../demo/benchmarks/README.md), start with the
 offline checks. The full experiments compare both GUDHI interfaces on
 1D–4D grids and [Flash Cubical](https://github.com/T-prog123/FlashCubical)
-on 3D vertex data. The [results](benchmarks.md#development-comparison)
+on 3D vertex data. The [results](benchmarks.md#performance-comparison)
 separate computation time from peak memory.
 
 For differentiable persistence, the
