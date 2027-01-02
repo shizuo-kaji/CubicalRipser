@@ -363,7 +363,7 @@ def test_autograd_saves_only_selected_matches_and_preserves_tie_and_capped_gradi
     w.backward()
     assert torch.isfinite(x.grad).all() and torch.isfinite(y.grad).all()
 
-    # Tied infinity-norm coordinates keep full [-1, -1] / [1, 1] cdist subgradients.
+    # At a tie, cdist backpropagates the full weight to both coordinates.
     xt = torch.tensor([[0.0, 3.0]], dtype=torch.float64, requires_grad=True)
     yt = torch.tensor([[1.0, 4.0]], dtype=torch.float64, requires_grad=True)
     wt = wasserstein_distance(xt, yt, p=1.0, q=float("inf"))
@@ -384,7 +384,9 @@ def test_autograd_saves_only_selected_matches_and_preserves_tie_and_capped_gradi
     # Replay path (n*m > 16384, min(n,m) > 2) preserves finite values near float32
     # power overflow (no inf - inf = NaN), float16 power derivative rounding,
     # tied q=inf gradients, capped corner plans, and forward-AD rejection.
-    d = 5.662051091349504e16
+    # Stay clear of the platform-dependent rounding of pow at FLT_MAX.
+    power_limit = float(np.finfo(np.float32).max) ** (1 / 2.3)
+    d = 0.9 * power_limit
     pad_x = np.zeros((130, 2), dtype=np.float32)
     pad_y = np.zeros((130, 2), dtype=np.float32)
     pad_x[0], pad_x[1] = [0.0, 2.0], [-d / 2.0, d / 2.0]
@@ -398,16 +400,26 @@ def test_autograd_saves_only_selected_matches_and_preserves_tie_and_capped_gradi
     assert torch.isfinite(wf_grad) and wf_grad.item() == wf_nograd.item()
     wf_grad.backward()
     assert torch.isfinite(xf.grad).all() and torch.isfinite(yf.grad).all()
+    for grad in (False, True):
+        overflow = xf.detach().clone()
+        overflow[1] *= 1.1 / 0.9
+        with pytest.raises(FloatingPointError):
+            wasserstein_distance(overflow.requires_grad_(grad), yf.detach(), p=2.3, q=1.0)
 
     xh_np = np.zeros((130, 2), dtype=np.float16)
     yh_np = np.zeros((130, 2), dtype=np.float16)
     xh_np[0], xh_np[1] = [0.0, 40.0], [60.0, 100.0]
-    yh_np[0], yh_np[1] = [16.0, 40.0], [61.0, 100.0]
+    # At 16 the analytic derivative rounds to the half-precision overflow
+    # boundary (65520). Use a large, representable derivative instead.
+    yh_np[0], yh_np[1] = [15.75, 40.0], [61.0, 100.0]
     xh = torch.tensor(xh_np, dtype=torch.float16, requires_grad=True)
     yh = torch.tensor(yh_np, dtype=torch.float16, requires_grad=True)
     wh = wasserstein_distance(xh, yh, p=4.4606023, q=1.0, return_pth_power=True)
     wh.backward()
     assert torch.isfinite(xh.grad).all() and torch.isfinite(yh.grad).all()
+    expected = 4.4606023 * 15.75 ** 3.4606023
+    assert xh.grad[0, 0].item() == pytest.approx(-expected, rel=1e-3)
+    assert yh.grad[0, 0].item() == pytest.approx(expected, rel=1e-3)
 
     from torch.autograd import forward_ad as fad
     with fad.dual_level():

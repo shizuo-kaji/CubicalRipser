@@ -213,9 +213,9 @@ def compute_ph(
       32760, ``coeff=2``, and ``top_dim=False``.
     - n_threads: worker count. ``0`` (default) uses every core (limited by
       ``CRIPSER_NUM_THREADS``, read once per process; small inputs use
-      fewer); a positive count is an upper bound, and ``1``, one thread, is
-      the choice when several inputs are processed in parallel. The 2D path
-      computes H0 and H1 on two threads even with ``1``.
+      fewer). A positive count limits the worker pool. Use ``1`` when processing
+      several inputs in parallel. The separate 2D sweeps for H0 and H1
+      can run on two threads even with ``1``.
     - threshold: compute only the subcomplex of cells whose filtration value is
       below ``threshold``, as the CLI ``--threshold`` does. Classes born below
       it are reported; those still alive at it have death ``threshold`` and

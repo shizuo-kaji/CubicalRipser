@@ -522,10 +522,20 @@ def test_fast_landscape_and_grid_lookup_match_reference(monkeypatch):
     base_dual = torch.tensor([[0.0, 0.0, 2.0]], dtype=torch.float64).repeat(4097, 1)
     base_dual[-1, 2] = 3.0
     tang = torch.zeros_like(base_dual)
-    tang[-1, 1] = 1.0
-    with torch.autograd.forward_ad.dual_level():
-        dual_ph = torch.autograd.forward_ad.make_dual(base_dual, tang)
-        _, jvp_val = torch.autograd.forward_ad.unpack_dual(
-            cripser.persistence_landscape(dual_ph, n_bins=1, n_layers=1, value_range=(0.0, 1.0))
-        )
-    assert float(jvp_val.item()) == -1.0
+    tang[:, 1] = torch.arange(1, 4098, dtype=torch.float64) / 4097
+    opts = dict(n_bins=1, n_layers=1, value_range=(0.0, 1.0))
+    for last_birth in (0.0, -0.25):
+        # At x=0.5 a later death alone does not break the tie. The selected
+        # index may depend on the partition implementation.
+        base_dual[-1, 1] = last_birth
+        leaf = base_dual.clone().requires_grad_()
+        grad, = torch.autograd.grad(cripser.persistence_landscape(leaf, **opts).sum(), leaf)
+        with torch.autograd.forward_ad.dual_level():
+            dual_ph = torch.autograd.forward_ad.make_dual(base_dual, tang)
+            _, jvp_val = torch.autograd.forward_ad.unpack_dual(
+                cripser.persistence_landscape(dual_ph, **opts)
+            )
+        assert jvp_val.item() == (grad * tang).sum().item()
+        assert -1.0 <= jvp_val.item() < 0
+        if last_birth < 0:
+            assert jvp_val.item() == -1.0

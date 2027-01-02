@@ -37,7 +37,8 @@ function(cripser_add_source_digest target)
     target_include_directories(${target} PRIVATE "${CRIPSER_GENERATED_DIR}")
     add_dependencies(${target} source_digest)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /FIsource_digest.h)
+        # Use the conforming lambda processor for C++17 constexpr captures.
+        target_compile_options(${target} PRIVATE /FIsource_digest.h /Zc:lambda /utf-8)
     else()
         target_compile_options(${target} PRIVATE "SHELL:-include source_digest.h")
     endif()
@@ -122,7 +123,7 @@ cripser_add_source_digest(tcubicalripser)
 
 include(GNUInstallDirs)
 install(TARGETS cubicalripser tcubicalripser RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES LICENSE COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/cripser)
+install(FILES LICENSE COPYING LICENSES/npy.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/cripser)
 
 if(BUILD_C_API)
     add_library(cripser_c SHARED src/cripser_c.cpp)

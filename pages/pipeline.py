@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
 """Draw the README pipeline. Both layouts use the same sample and artwork."""
 
 from math import exp

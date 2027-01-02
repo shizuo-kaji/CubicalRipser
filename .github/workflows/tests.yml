@@ -55,7 +55,7 @@ jobs:
       - name: Test the default computation
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            python -m pytest -q -rs --cov=cripser --cov-report=term-missing
+            python -m pytest -q -rs --cov=cripser --cov-report=
           else
             python -m pytest -q -rs
           fi
@@ -63,7 +63,44 @@ jobs:
       - name: Test the reduction of every cell
         env:
           CRIPSER_CRITICAL: "0"
-        run: python -m pytest -q -rs
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            python -m pytest -q -rs --cov=cripser --cov-append \
+              --cov-report=term-missing --cov-report=xml:coverage-python.xml
+            echo "### Python line coverage (both computations)" >> "$GITHUB_STEP_SUMMARY"
+            python -m coverage report --format=markdown --precision=2 >> "$GITHUB_STEP_SUMMARY"
+          else
+            python -m pytest -q -rs
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: coverage-python
+          path: coverage-python.xml
+          if-no-files-found: error
+
+  source-install:
+    name: Source distribution (Python 3.9, NumPy 1.x)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.9"
+      - name: Install from the source archive and test the installed package
+        run: |
+          python -m pip install build
+          python -m build --sdist
+          tar -tf dist/*.tar.gz | grep '/LICENSES/npy.txt$'
+          python -m pip install "numpy<2" dist/*.tar.gz
+          python -I tests/test_wheel_smoke.py
+          python -I - <<'PY'
+          from importlib.metadata import files
+          assert any(str(p).endswith("/licenses/LICENSES/nanobind.txt") for p in files("cripser"))
+          PY
 
   data-races:
     name: Data races (ThreadSanitizer)
@@ -114,6 +151,7 @@ jobs:
             -DCMAKE_CXX_FLAGS="--coverage -O1 -fprofile-update=atomic" \
             -DCMAKE_C_FLAGS="--coverage -O1 -fprofile-update=atomic" \
             -DCMAKE_EXE_LINKER_FLAGS="--coverage" -DCMAKE_SHARED_LINKER_FLAGS="--coverage" \
+            -DCMAKE_MODULE_LINKER_FLAGS="--coverage" \
             "-DPython_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')"
           cmake --build build-cov --parallel
           extension=$(cat build-cov/CMakeFiles/_cripser-Debug.path)
@@ -122,8 +160,22 @@ jobs:
           echo "CRIPSER_C_API_LIB=$PWD/build-cov/libcripser.so" >> "$GITHUB_ENV"
 
       - name: Run tests and report C++ coverage
+        shell: bash
         run: |
           python -m pytest -q -rs
           CRIPSER_CRITICAL=0 python -m pytest -q -rs
+          echo '### C++ coverage (both computations, excluding third-party `npy.hpp`)' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
           gcovr --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
-            --object-directory build-cov --print-summary
+            --xml coverage-cpp.xml --txt coverage-cpp.txt --print-summary build-cov \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat coverage-cpp.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-cpp
+          path: |
+            coverage-cpp.xml
+            coverage-cpp.txt
+          if-no-files-found: error

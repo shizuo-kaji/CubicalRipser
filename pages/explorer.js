@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 // Render the same fixed 11 × 11 example as the README. A tile belongs
 // to the sublevel set exactly when the threshold reaches its pixel value.
 (() => {

@@ -93,8 +93,9 @@ def compute_ph_batch(
 
     PH options apply to each map as in ``compute_ph``. Without an executor,
     maps run sequentially with native auto scheduling. A caller-provided
-    ThreadPoolExecutor processes CPU maps concurrently with one native
-    worker per map by default. Set ``n_threads`` to override either default.
+    ThreadPoolExecutor processes CPU maps concurrently with ``n_threads=1``
+    per map by default. Even then, the two planar sweeps can run concurrently.
+    Set ``n_threads`` to override either default.
     """
     if not isinstance(arr, torch.Tensor) or not arr.is_floating_point():
         raise TypeError("arr must be a floating point tensor")
@@ -592,7 +593,7 @@ class WassersteinLoss(_TargetLoss):
     """Compare the diagrams of images with those of target images by optimal matching.
 
     Try the faster losses first: ``TopologicalLoss`` for masks, ``LandscapeLoss`` for
-    other targets. In our segmentation test all three were equally accurate. This loss
+    other targets. The losses measure different aspects of the diagrams. This loss
     matches every interval with one of the target or with the diagonal. Its memory
     grows with the product of the numbers of intervals, and its time at least so:
     two noisy images of 256 x 256 pixels take seconds to minutes.

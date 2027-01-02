@@ -1,4 +1,5 @@
 # Include only the sources needed for sdist; avoid egg-info
+include LICENSES/npy.txt
 recursive-include src *.cpp *.cxx *.cc *.c *.hpp *.h *.ipp
 prune src/cripser.egg-info
 exclude *.egg-info

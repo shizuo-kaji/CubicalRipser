@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 // These three T-construction intervals are reproduced by demo/dice.py.
 // Integer hundredths keep the half-open endpoints exact on the slider.
 (() => {

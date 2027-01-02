@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 // A row stores a distinct (birth, death) pair and its multiplicity. Filtering
 // the displayed intervals does not change the original filtration.
 (() => {
