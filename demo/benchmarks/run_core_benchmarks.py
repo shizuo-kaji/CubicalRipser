@@ -417,8 +417,10 @@ def main():
             "h1_bars_f2": int(len(h2)),
             "h1_bars_f3": int(len(h3)),
             "h1_bars_f65521": int(len(hl)),
-            "bars_differing_f2_vs_f3": int(sum((c2 - c3).values())),
-            "bars_differing_f3_vs_f65521": int(sum((c3 - cl).values())),
+            "bars_only_in_f2_vs_f3": sum((c2 - c3).values()),
+            "bars_only_in_f3_vs_f2": sum((c3 - c2).values()),
+            "bars_only_in_f3_vs_f65521": sum((c3 - cl).values()),
+            "bars_only_in_f65521_vs_f3": sum((cl - c3).values()),
         }
         print("  ", results["coeff_diff_64_cubed"])
 

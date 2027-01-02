@@ -14,6 +14,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 import numpy as np
 
 import cripser
@@ -94,8 +95,7 @@ def make_fig1(out_dir: Path) -> None:
                  arrowprops=dict(arrowstyle="->", color=OI_BLUE, lw=1.25))
     ax1.text(3.25, 9.0, r"$H_1\;(2,9)$", fontsize=6.0, color=OI_ORANGE, fontweight="bold")
     ax1.text(3.25, 7.6, r"$-\nabla_{b,d}\mathcal{L}$", fontsize=6.0, color=OI_BLUE)
-    ax1.text(0.4, 6.2, r"$\partial \mathcal{L}/\partial I(x^+)$", fontsize=5.6, color=OI_ORANGE)
-    ax1.text(0.4, 4.8, r"$\partial \mathcal{L}/\partial I(x^-)$", fontsize=5.6, color=OI_BLUE)
+    ax1.text(0.4, 5.8, r"$d-b=7$", fontsize=7, color=OI_GRAY)
     ax1.set_xlim(0, diag_max)
     ax1.set_ylim(0, diag_max)
     ax1.set_xlabel("Birth", labelpad=2, fontsize=7.6)
@@ -173,6 +173,10 @@ def make_fig2(steps, ct, out_dir):
         axis.legend(ncol=columns, loc="lower center", bbox_to_anchor=(.5, .99),
                     frameon=False, columnspacing=.65, handletextpad=.2, borderpad=.1)
         axis.set_yscale("log")
+        subs = (1, 2, 5) if axis is bx else (1,)
+        axis.yaxis.set_major_locator(LogLocator(base=10, subs=subs))
+        axis.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
+        axis.yaxis.set_minor_formatter(NullFormatter())
         axis.set_axisbelow(True)
         axis.grid(axis="y", lw=.4, color="#CCCCCC")
         axis.spines[["top", "right"]].set_visible(False)
@@ -202,7 +206,10 @@ def write_tables(core, large, steps, ct, seg, layer, out_dir):
         return "$" + rf'{scale*r["mean"]:.{digits}f}\pm{scale*r["std"]:.{digits}f}$'
 
     def diff(x):
-        return f"{x:.2g}" if x else "0"
+        if not x:
+            return "0"
+        mantissa, exponent = f"{x:.1e}".split("e")
+        return r"$%s\times10^{%d}$" % (mantissa, int(exponent))
 
     core_rows, full_rows = [], []
     labels = {"noise_1d": r"Noise $10^6$", "noise_2d": r"Noise $1024^2$",
