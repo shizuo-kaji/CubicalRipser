@@ -46,7 +46,7 @@ cripser.compute_ph(
 | `periodic` | `True` identifies the two ends of every axis, so the array is computed on a torus; a sequence of booleans, one per axis, does so for the selected axes. See [periodic boundaries](concepts.md#periodic-boundaries). |
 | `location` | Compatibility argument. The current Python binding always returns coordinate columns, even with `"none"`. |
 | `representatives` | If `True` or `"array"`, return `(pairs, cycles)` (as nested lists or `int32` NumPy array views); incompatible with `top_dim=True`. |
-| `n_threads` | Worker count: 0 (default) uses every core, 1 one thread. See [parallelism](#parallelism). |
+| `n_threads` | Requested worker count. The default 0 selects it automatically. In 2D the H₀ and H₁ sweeps can run concurrently even at 1. See [parallelism](#parallelism). |
 | `threshold` | Compute only the subcomplex of cells with filtration value below `threshold`, as the CLI [`--threshold`](cli.md#options) does. Classes still alive at `threshold` have death `threshold` and no destroyer. `None` (default) or `np.inf` means no threshold. |
 | `inf_cutoff` | Boolean switch: convert deaths ≥ `np.finfo(np.float64).max / 2` to `np.inf`. Set false to keep raw values. |
 | `critical` | If true (default), compute 3D/4D input [from its critical cells](cli.md#computation-from-critical-cells); if false, reduce every cell, with the matrix reduction on one thread. The output is the same. |
@@ -190,15 +190,19 @@ death column would also keep the essential component.
 
 ## Parallelism
 
-Each call uses every core by default (`n_threads=0`); small inputs use fewer
-workers. A positive `n_threads` is an upper bound. `CRIPSER_NUM_THREADS` limits
-the default; it is read once per process, so set it before the first
-computation. The result does not depend on the worker count.
+By default (`n_threads=0`) the computation can use every core. Set
+`CRIPSER_NUM_THREADS` before the first computation to limit the automatic
+worker count. A positive `n_threads` overrides that setting. Small inputs
+can use fewer workers. The result does not depend on the worker count.
+
+**Allow for two threads per image when computing both H₀ and H₁ in 2D.**
+The two sweeps can run concurrently even with `n_threads=1` or
+`CRIPSER_NUM_THREADS=1`. Computing only H₀ (`maxdim=0`) or only H₁
+(`top_dim=True`) avoids that split.
 
 The native computation releases the Python GIL, so independent images can
 also be processed concurrently. In the main thread, Ctrl-C stops it with
-`KeyboardInterrupt`. For concurrent calls, give each call `n_threads=1`, so that the
-workers do not outnumber the cores:
+`KeyboardInterrupt`. This example schedules up to four images at once.
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -211,11 +215,12 @@ with ThreadPoolExecutor(max_workers=4) as pool:
     results = list(pool.map(lambda a: cripser.compute_ph(a, maxdim=1, n_threads=1), images))
 ```
 
-What runs in parallel:
+The following table shows which steps can run in parallel.
 
-| Computation | On `n_threads` workers | On one thread |
+| Computation | Parallel work | Sequential work |
 | --- | --- | --- |
-| 1D and 2D input (not periodic 1D) | Copy into the grid, scans, sorts and, for large input with much detail, the union-find sweeps | Other union-find sweeps; 2D H₀ and H₁ run on two threads even with `n_threads=1` |
+| Nonperiodic 1D | Scan each block of the signal using stack contraction, sort only the emitted finite pairs and write the output | Merge the remaining stacks |
+| 2D | Grid copy, scans and sorts. Large, detailed images can use tiled union-find sweeps. Otherwise H₀ and H₁ can run concurrently. | Each individual sweep without tiling |
 | 3D and 4D input, [from critical cells](cli.md#computation-from-critical-cells) | Copy into the grid, scans, sorts and the matrix reduction | H₀ and top-dimension union-finds |
 | Reduction of every cell: `critical=False`, periodic 1D input | Copy into the grid, scan and sort of the edges for H₀ | Union-find and matrix reduction |
 | `top_dim=True` [shortcut](concepts.md#top-dimensional-shortcut) (3D and 4D) | Copy into the grid, scans and sorts | Union-find (2D `top_dim=True` takes the 2D path above) |

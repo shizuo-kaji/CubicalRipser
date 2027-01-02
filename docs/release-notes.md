@@ -17,6 +17,11 @@
   than 32760; [`betti_numbers`](python-api.md#betti-numbers-of-a-mask) accepts
   3D masks with axes longer than 32760.
 
+**Fixed**
+
+- [Building from source](installation.md#build-from-source) on MSVC now enables
+  conforming lambda support (`/Zc:lambda`) to avoid compilation errors.
+
 **Faster**, with the same output ([benchmarks](benchmarks.md))
 
 - 1D input without periodic axes, 2D input with

@@ -9,15 +9,20 @@ assigns them to pixels or voxels as top-dimensional cells. Diagonal contact
 can therefore give different barcodes for the same array.
 [Construction conventions](concepts.md#v-and-t-constructions)
 
+The table describes the [comparison adapters](../demo/compare/batch.py).
+Each row gives the construction used for the CubicalRipser reference and
+the cases the adapter runs. The upstream programs may support other inputs
+and options.
+
 | Program | Reference | What the comparison runs | Upstream |
 | --- | --- | --- | --- |
-| cuCube | T | CUDA computation of finite H₀ and H₁ on 2D images, using PyTorch and a compiled CUDA extension. The project also provides a 1D notebook. | [Source](https://github.com/mglisse/cucube) · [Algorithm](https://doi.org/10.4230/LIPIcs.ESA.2026.5) |
-| Cubicle | T | Streams raw grayscale data in chunks, simplifies slices with discrete Morse theory, and reduces the remaining boundary matrix. The adapter runs one worker on 2D and 3D uint8 inputs. Cubicle outputs finite intervals. | [Source](https://bitbucket.org/hubwag/cubicle/) · [Algorithm](https://doi.org/10.4230/LIPIcs.SoCG.2023.60) |
-| diamorse | V | Builds a discrete vector field for a 3D image in classic NetCDF format and extracts its persistence pairs. The adapter runs both native programs with simplification disabled. | [Source and usage](https://github.com/AppliedMathematicsANU/diamorse) |
-| DIPHA | V | Computes lower-star persistence of grayscale images and can distribute reduction across MPI ranks. The adapter uses one rank and DIPHA binary image and diagram files. | [Source and file formats](https://github.com/DIPHA/dipha#file-formats) |
-| GUDHI | V and T | Builds a `CubicalComplex` from vertex values (V) or top-dimensional cell values (T). The adapter runs both constructions on 2D and 3D arrays over F₂ and reads the intervals by degree. | [Source](https://github.com/GUDHI/gudhi-devel) · [Cubical complex reference](https://gudhi.inria.fr/python/latest/cubical_complex_ref.html) |
-| HomCCube | V | Computes cubical persistence for bitmap filtrations using selectable caching strategies. The adapter uses the `requested` strategy and DIPHA binary files for 2D and 3D inputs. | [Source](https://bitbucket.org/tda-homcloud/homccube/) · [Author’s software page](https://i-obayashi.info/software.html) |
-| Perseus | T | Perseus 6 reads NumPy arrays as top-cell intensities. It uses a planar algorithm for images and a discrete-gradient algorithm for volumes. The adapter selects F₂ and nonperiodic boundaries and reads both finite and essential intervals. | [Source](https://github.com/viditnanda/perseus) · [Manual and file formats](https://people.maths.ox.ac.uk/nanda/perseus/) |
+| cuCube | T | 2D images of at least 2 × 2 pixels, PyTorch CUDA extension, finite H₀ and H₁ intervals | [Source](https://github.com/mglisse/cucube) · [Algorithm](https://doi.org/10.4230/LIPIcs.ESA.2026.5) |
+| Cubicle | T | 3D volumes and 2D images one voxel thick, one worker, finite intervals | [Source](https://bitbucket.org/hubwag/cubicle/) · [Algorithm](https://doi.org/10.4230/LIPIcs.SoCG.2023.60) |
+| diamorse | V | 3D NetCDF input, `VectorField` followed by `PersistencePairs` without simplification | [Source and usage](https://github.com/AppliedMathematicsANU/diamorse) |
+| DIPHA | V | 2D and 3D, one MPI rank, DIPHA binary input and output | [Source and file formats](https://github.com/DIPHA/dipha#file-formats) |
+| GUDHI | V and T | 2D and 3D `CubicalComplex` over F₂ with `vertices` (V) or `top_dimensional_cells` (T) | [Source](https://github.com/GUDHI/gudhi-devel) · [Cubical complex reference](https://gudhi.inria.fr/python/latest/cubical_complex_ref.html) |
+| HomCCube | V | 2D and 3D, `requested` caching strategy, DIPHA binary input and output | [Source](https://bitbucket.org/tda-homcloud/homccube/) · [Author’s software page](https://i-obayashi.info/software.html) |
+| Perseus | T | 2D and 3D NumPy input, Perseus 6 with `--coeff 2` | [Source](https://github.com/viditnanda/perseus) · [Manual and file formats](https://people.maths.ox.ac.uk/nanda/perseus/) |
 
 ## Run the comparison
 
@@ -26,8 +31,11 @@ package from the same checkout. NumPy is required, and the diamorse input
 writer uses SciPy. [Build and installation instructions](installation.md#build-from-source)
 
 Use `python -m demo.compare software` for the multi-program Markdown report.
-The `gudhi` subcommand runs the detailed correctness and timing suite, including
-creator/destroyer checks, in-process timings and comparisons against a reference CSV.
+The `gudhi` subcommand adds creator/destroyer checks, in-process timings
+and comparisons against a reference CSV. The separate
+[Python benchmarks](../demo/benchmarks/README.md) cover 1D–4D arrays and
+compare both GUDHI interfaces, `CubicalComplex` and
+`gudhi.sklearn.CubicalPersistence`.
 
 ```bash
 python -m demo.compare software
@@ -42,7 +50,7 @@ with `cripser.datasets.fetch("bonsai")`, taking every second voxel along each
 axis for the 128³ sample or keeping the full 256³ volume. Later runs reuse the
 saved NumPy file. Downloading and preparing the sample happen before timing.
 
-The default run compares all seven programs on a seeded 2D image and 3D volume and writes
+The default run tries all applicable programs on a seeded 2D image and 3D volume and writes
 `demo/logs/software-comparison.md`. Repeat `--input` to supply several NumPy
 arrays. Inputs must have integral intensities in [0, 255] so all programs see
 the same filtration. `--tools gudhi` runs both V and T. Use `gudhi-v` or

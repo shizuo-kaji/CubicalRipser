@@ -5,8 +5,8 @@
 ## Differentiable persistent homology
 
 Install PyTorch alongside CubicalRipser. Importing `cripser` alone leaves
-PyTorch unloaded. Only the [Wasserstein distance](#wasserstein-distance) and
-[loss](#wasserstein-loss) need POT.
+PyTorch unloaded. The [Wasserstein distance](#wasserstein-distance) and
+[loss](#wasserstein-loss) also use POT and SciPy.
 
 ```python
 import torch
@@ -30,7 +30,7 @@ exposes `compute_ph_torch`, `finite_lifetimes`, the
 | [`TopologicalLoss`](#topological-loss-for-segmentation) | Foreground probabilities with known Betti numbers, or a mask for each image |
 | [`LandscapeLoss`](#landscape-loss) | Images with any values, compared with target images |
 | [`TotalPersistenceLoss`](#total-persistence) | Removal of small features, without a target |
-| [`WassersteinLoss`](#wasserstein-loss) | As `LandscapeLoss`, by optimal matching. Slower; needs POT |
+| [`WassersteinLoss`](#wasserstein-loss) | Images compared by matching persistence intervals, using POT and SciPy |
 
 `cripser.wasserstein_distance` gives the [distance of two diagrams](#wasserstein-distance).
 
@@ -58,9 +58,11 @@ still apply. PH runs on the CPU even when the input is on a GPU.
 
 The backward pass routes birth/death gradients to creator/destroyer voxel
 locations, treating the pairing as fixed. Coordinates and dimension columns
-are not differentiable. Pairings change discretely, so gradients are
-piecewise-defined rather than smooth everywhere. Nonfinite endpoints and
-out-of-bounds locations do not receive gradient contributions.
+are not differentiable. Away from ties and changes in pairing, the selected
+locations give the endpoint derivatives. At a tie, the backward pass follows
+the selected locations. Two implementations can agree on all intervals and
+still send gradients to different pixels. Nonfinite endpoints and out-of-bounds
+locations do not receive gradient contributions.
 
 With `embedded=True` the input enters with a minus sign. Backward
 therefore negates the endpoint gradients, including when `top_dim=True`.
@@ -103,7 +105,8 @@ The options of `compute_ph` apply to each map. A sequence passed as
 `periodic` describes only the spatial axes. By default maps run one at a
 time and the native code chooses its worker count. Pass a reusable
 `ThreadPoolExecutor` as `executor=pool` to process maps concurrently.
-The default `n_threads=None` then selects one native worker per map. See
+The default `n_threads=None` then requests `n_threads=1` per map. In 2D,
+the H₀ and H₁ sweeps can still run concurrently. See
 [worker settings](#choosing-the-number-of-workers) for explicit overrides.
 PH always runs on the CPU. With a pool, a GPU batch is copied to host
 memory in full and several grids can be in use at once. The calling thread
@@ -184,21 +187,11 @@ saves counting again for masks that do not change. `betti_numbers` uses the same
 connectivity as the loss (`filtration="T"` by default), and its difference
 between a predicted and a true mask is the Betti error of a segmentation.
 
-We trained a small U-Net on 96 noisy 64 × 64 images of one to three rings with
-gaps. After 40 epochs with cross-entropy and Dice, 30 more followed with one of
-these terms added, with weight 0.3. Means over six runs, on 300 test images:
-
-| Added term | Images with the right numbers of components and holes | Dice |
-| --- | --- | --- |
-| None | 40% | 0.879 |
-| `TopologicalLoss` with the masks | 56% | 0.887 |
-| `LandscapeLoss` with the masks | 57% | 0.888 |
-| `WassersteinLoss` with the masks, weight 0.6 | 56% | 0.887 |
-| `TopologicalLoss((2, 2))` for every image | 30% | 0.865 |
-
-A wrong common target did harm. `TopologicalLoss` takes the
-[least time](benchmarks.md#pytorch-losses). The weight matters: in a separate sweep,
-`TopologicalLoss` had little effect up to 0.1 and reduced Dice at 3.
+The [segmentation benchmarks](../demo/benchmarks/README.md) compare U-Net
+training with and without a topological loss on synthetic 2D and 3D data.
+For each seed the methods share a starting checkpoint and minibatch order.
+Compare Dice with the fraction of test masks whose Betti numbers all match
+the target. A prediction can score well on one measure and poorly on the other.
 
 The loss computes sublevel persistence on `-p`, so high foreground
 probabilities enter first. T (default) connects diagonally touching pixels.
@@ -240,12 +233,11 @@ with ThreadPoolExecutor(max_workers=2) as pool:
 ```
 
 - `n_threads=None` (default) selects native auto scheduling without a pool
-  and one native worker per map with a pool. Explicit `n_threads=0` uses
+  and requests `n_threads=1` per map with a pool. Explicit `n_threads=0` uses
   native auto scheduling even with a pool. This can oversubscribe the CPU.
 - For 2D H₀ and H₁, two sweeps can run concurrently even with
-  `n_threads=1`. On a budget of eight CPU cores, try two or four pool
-  workers with one native worker per map. Use fewer when several training
-  processes share the machine.
+  `n_threads=1`. Start with at most half as many pool workers as available
+  cores. Use fewer when several training processes share the machine.
 - For 3D, try automatic native scheduling first. For a batch of volumes,
   also try dividing the available cores between the active maps. Avoid
   running a full set of native workers for each volume.
@@ -284,10 +276,9 @@ The loss does not see where features are. Add a pixelwise loss if that matters.
 
 ## Wasserstein loss
 
-**Try the losses above first.** `WassersteinLoss` was not more accurate in our
-[segmentation test](#a-target-for-each-image), and it can take much longer. It
-matches each interval of the output with one of the target or with the diagonal,
-and pulls it there. The other options are those of `LandscapeLoss`:
+`WassersteinLoss` matches intervals between the prediction and target in
+each homology degree. Unmatched intervals pay the cost of moving to the
+diagonal. Use the same filtration and direction as for `LandscapeLoss`.
 
 ```python
 import torch
@@ -302,16 +293,16 @@ loss = criterion(probabilities, masks)
 loss.backward()
 ```
 
-The time depends on the number of intervals in both images. With masks as
-targets it is a few times that of `LandscapeLoss` at most. With two noisy images it
-grows quickly, to [over a thousand times as long](benchmarks.md#pytorch-losses) for
-256² pixels.
+The dense cost matrix grows with the product of the two interval counts.
+Matching two noisy images can therefore cost much more than matching an
+image to a binary mask. See [timings by input](benchmarks.md#pytorch-losses).
 
 The loss sums `W_p ** p` over the dimensions, with values in units of
-`value_range`. `p=2` and `q=2` (default) are the order and the ground norm of
-[`wasserstein_distance`](#wasserstein-distance). An interval as long as the range
-adds 0.5 if only one of the two images has it, half as much as in
-`LandscapeLoss`, so the weight should be about twice as large.
+`value_range`. The loss requires finite `p >= 1` and `q >= 1`, including
+`q=float("inf")`. Both default to 2. See the
+[`wasserstein_distance` conventions](#wasserstein-distance). At these defaults, matching
+an interval as long as the range to the diagonal adds 0.5. Choose the loss
+weight on validation data.
 
 ## Total persistence
 
@@ -375,24 +366,10 @@ each diagram and carry no gradient. Use the known range of the values, or
 `euler_curve` takes the image itself, not a table. Where several values are
 equal, a gradient is one of several possible choices.
 
-The functions differ much as a loss. We optimized a 48 × 48 image towards the
-vectorization (H₀ and H₁) of an image of two separate rings, with the mean
-squared difference as the loss and 400 steps of Adam at a learning rate of 0.02.
-Six runs started from one noisy ring and six from noise:
-
-| Loss | Runs that ended with two rings |
-| --- | --- |
-| `persistence_landscape`, 10 layers (default) | 12 of 12 |
-| `persistence_image` | 3 of 12, with about 50 components |
-| `persistence_landscape`, 1 layer | 2 of 12, with 9 and 12 components |
-| `betti_curve` | 0 of 12 |
-| `persistence_statistics` | 0 of 12 |
-| `euler_curve` | 0 of 12 |
-
-A ring counts if its H₁ interval is longer than half the range. All of these
-losses fell by 90% or more, so a small loss alone does not show that the
-topology is right: check the diagram. This is one small task. In training, combine
-such a term with a pixelwise loss, and use
+Different diagrams can have the same vectorization. For example, a
+single landscape layer misses any tent that lies entirely under another.
+Check the full diagram when evaluating a trained model. In training,
+combine the vectorization loss with a pixelwise loss, and use
 [`TopologicalLoss`](#topological-loss-for-segmentation) for known Betti numbers.
 
 When experimenting with multiple backward passes, recompute `ph` for each
@@ -400,7 +377,7 @@ forward/backward cycle as usual in PyTorch.
 
 ## Wasserstein distance
 
-Install `POT` in addition to PyTorch. `wasserstein_distance` accepts either
+Install `POT` and `scipy` in addition to PyTorch. `wasserstein_distance` accepts either
 full PH tables or `(n, 2)` birth/death tensors:
 
 ```python
@@ -416,9 +393,18 @@ distance.backward()
 The finite positive order `p` controls how matching costs are summed. For
 the usual ground norms (`q >= 1`, including infinity), the distance from
 a bar to the diagonal is `abs(death - birth) * 2**(1/q - 1)`. The supported
-`0 < q < 1` convention uses the same midpoint projection. If one diagram is
-empty, all bars in the other diagram match the diagonal. At an exact match
+`0 < q < 1` convention uses the same midpoint projection. Use `p >= 1` and
+`q >= 1` for the usual Wasserstein metric. If one diagram is empty, all
+bars in the other diagram match the diagonal. At an exact match
 the backward pass returns a zero gradient.
+
+Backward treats the selected matching as fixed. With `q=float("inf")`,
+when the birth and death differences have equal nonzero magnitude,
+PyTorch's `cdist` convention assigns the full gradient contribution to
+**each** tied coordinate.
+For example, matching `(0, 3)` to `(1, 4)` with `p=1` gives a gradient of
+`(-1, -1)` for the first point. This vector lies outside the Clarke
+generalized gradient, the line segment from `(-1, 0)` to `(0, -1)`.
 
 Nonfinite pairs are dropped. With full PH tables, use `dim=k` to compare
 one homology dimension. By default all dimensions are pooled.
@@ -437,11 +423,15 @@ empty diagram. The result and gradients are returned on the input device.
 A powered result may round to zero or infinity even when its coordinate
 gradients are representable.
 
-For two nonempty diagrams, POT finds the matching in units chosen by a power of
-two. POT ignores cost differences below a tolerance. If this could change the
-transport cost by more than one part in a million, the matching is computed again
-with SciPy's `linear_sum_assignment`. This happens for diagrams with many nearly
-equal long bars, for example, and takes a few times longer than POT.
+For two nonempty diagrams the usual solver is POT's `ot.emd`, with the
+costs scaled by a power of two. **If POT warns that it reached the iteration
+limit, discard the result and its gradients.** An incomplete plan can give
+zero even for different diagrams. Retry `wasserstein_distance` with a higher
+`num_iter_max` (default 10,000). `WassersteinLoss` uses a limit of 10,000,000.
+
+After convergence, a tolerance check can trigger a second solve with SciPy's
+`linear_sum_assignment` when the estimated error exceeds one part in a million
+of the transport cost. This check does not recover an unconverged POT plan.
 
 At extreme scales, the function can also verify a matching directly when very
 large and very small bars occur together. Some mixed-scale

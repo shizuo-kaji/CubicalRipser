@@ -4,8 +4,9 @@ CubicalRipser computes persistent homology of scalar arrays in one to four
 spatial dimensions, with coefficients in F₂ or F_p. This manual describes the Python
 package, command-line programs, C interface, and tools shipped in this repository.
 
-This manual describes version 0.1.1. The [release notes](release-notes.md) list the
-changes. For another version, open `docs` at its
+This manual follows the development version. The [release notes](release-notes.md#unreleased)
+list changes since [v0.1.1](https://github.com/shizuo-kaji/CubicalRipser/tree/v0.1.1/docs).
+For a released package, open `docs` at the matching
 [tag](https://github.com/shizuo-kaji/CubicalRipser/tags).
 
 ## Start here
@@ -58,6 +59,7 @@ directories are not provided by a normal wheel installation.
 ## Tutorials and applications
 
 - [Main notebook](../demo/cubicalripser.ipynb): short examples by theme, each of which runs on its own after the setup cell. Also available in [Google Colab](https://colab.research.google.com/github/shizuo-kaji/CubicalRipser/blob/main/demo/cubicalripser.ipynb).
+- [Reproducible benchmarks](../demo/benchmarks/README.md) include 2D and 3D segmentation experiments, training step timings and comparisons with GUDHI.
 - [Hands-on TDA tutorial](https://colab.research.google.com/github/shizuo-kaji/TutorialTopologicalDataAnalysis/blob/master/TopologicalDataAnalysisWithPython.ipynb), including a time-series frequency-regression example.
 
 [Project overview, citation, and license](../README.md) · [Contributing](../CONTRIBUTING.md)

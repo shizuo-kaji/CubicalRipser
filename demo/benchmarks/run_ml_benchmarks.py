@@ -8,14 +8,16 @@ Measures:
      (tie-free) 2D/3D tensors (forward loss, gradients, and `gradcheck`), plus
      a tied constant 3x3 check documenting identical loss with distinct
      tie-broken endpoint subgradients.
-  2. Controlled GPU U-Net training step latency (2D and 3D): every method
+  2. Controlled U-Net training step latency (2D and 3D). Every method
      reloads the exact same initial model state and uses a fresh Adam
-     optimizer on identical inputs and masks.
+     optimizer on identical inputs and masks. Pooled TopologicalLoss timings
+     include either online mask processing or shared, precomputed Betti targets.
   3. Controlled 5-seed 2D (64^2) and 3D (32^3) variable-topology segmentation
      fine-tuning using identical precomputed minibatch permutations per seed.
 
 Usage:
-  python -X utf8 demo/benchmarks/run_ml_benchmarks.py --out results/ml.json
+  python -X utf8 -m demo.benchmarks.run_ml_benchmarks --out results/ml.json
+  python -X utf8 -m demo.benchmarks.run_ml_benchmarks --section step --quick
 """
 
 from __future__ import annotations
@@ -23,10 +25,12 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import datetime
+import hashlib
+from importlib import metadata
 import json
 import os
-import platform
 from statistics import mean, median, stdev
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -44,6 +48,43 @@ from cripser.torch import (
     WassersteinLoss,
     betti_numbers,
 )
+
+
+def benchmark_provenance() -> dict:
+    """Record source identity and library versions without local paths."""
+    root = Path(__file__).resolve().parents[2]
+    info = {
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "python": sys.version.split()[0],
+        "torch": str(torch.__version__),
+        "numpy": np.__version__,
+        "cripser": cripser.__version__,
+        "gudhi": gudhi.__version__,
+        "source_digest": cripser._cripser._source_digest,
+        "ml_script_sha256": hashlib.sha256(Path(__file__).read_text(encoding="utf-8").encode("utf-8")).hexdigest(),
+    }
+    for name in ("POT", "scipy"):
+        try:
+            info[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            info[name] = None
+    if (root / ".git").exists():
+        try:
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", *args], cwd=root, stderr=subprocess.DEVNULL, encoding="utf-8"
+                ).strip()
+
+            info["git_commit"] = git("rev-parse", "HEAD")
+            info["git_dirty"] = bool(git("status", "--porcelain", "--untracked-files=no"))
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return info
+
+
+def cached_mask_betti(masks: torch.Tensor, spatial_dims: int) -> torch.Tensor:
+    """Shared CPU targets for comparisons with fixed binary labels."""
+    return betti_numbers(masks.cpu(), filtration="T", spatial_dims=spatial_dims)
 
 
 def _f_to_c(idx_arr: np.ndarray, spatial: tuple[int, ...]) -> np.ndarray:
@@ -105,37 +146,43 @@ class GudhiTopologicalLoss(nn.Module):
     def forward(
         self,
         probs: torch.Tensor,
-        masks: torch.Tensor,
+        masks: torch.Tensor | None = None,
         executor: ThreadPoolExecutor | None = None,
+        *,
+        target_betti: torch.Tensor | None = None,
     ) -> torch.Tensor:
         spatial = probs.shape[-self.spatial_dims:]
         leading = probs.shape[:-self.spatial_dims]
-        probs_2d = probs.reshape(-1, int(np.prod(spatial)))
-        masks_cpu = masks.detach().cpu().numpy().reshape(-1, *spatial) > 0.5
-        probs_cpu = probs.detach().cpu().numpy().reshape(-1, *spatial)
-        if executor is not None:
-            futs = [executor.submit(_gudhi_pair_indices_for_map, -probs_cpu[i]) for i in range(probs_cpu.shape[0])]
-            all_pairs = [f.result() for f in futs]
-            betti_futs = [executor.submit(_gudhi_mask_betti, masks_cpu[i]) for i in range(masks_cpu.shape[0])]
-            all_targets = [f.result() for f in betti_futs]
+        # Both implementations score the intervals in float64 on the CPU
+        # and return the loss to the training device.
+        cpu = probs.cpu()
+        probs_2d = cpu.reshape(-1, int(np.prod(spatial)))
+        if (masks is None) == (target_betti is None):
+            raise ValueError("Give either masks or target_betti")
+        probs_cpu = cpu.detach().numpy().reshape(-1, *spatial)
+        apply = map if executor is None else executor.map
+        all_pairs = list(apply(_gudhi_pair_indices_for_map, -probs_cpu))
+        if target_betti is None:
+            masks_cpu = masks.detach().cpu().numpy().reshape(-1, *spatial) > 0.5
+            all_targets = list(apply(_gudhi_mask_betti, masks_cpu))
         else:
-            all_pairs = [_gudhi_pair_indices_for_map(-probs_cpu[i]) for i in range(probs_cpu.shape[0])]
-            all_targets = [_gudhi_mask_betti(masks_cpu[i]) for i in range(masks_cpu.shape[0])]
+            if target_betti.shape != (*leading, self.spatial_dims):
+                raise ValueError("Expected one Betti count per map and degree")
+            all_targets = target_betti.reshape(-1, self.spatial_dims).tolist()
 
-        device = probs.device
+        device = cpu.device
         losses = []
         for i in range(probs_2d.shape[0]):
             p_flat = probs_2d[i]
             by_dim = all_pairs[i]
-            target_betti = all_targets[i]
             val = p_flat.new_zeros(())
-            for k, target_k in enumerate(target_betti):
+            for k, target_k in enumerate(all_targets[i]):
                 b_idx, d_idx = by_dim[k]
                 if len(b_idx) == 0:
                     val = val + float(target_k)
                     continue
                 b_t = torch.as_tensor(b_idx, dtype=torch.long, device=device)
-                b_vals = p_flat[b_t]
+                b_vals = p_flat[b_t].double()
                 has_d = d_idx >= 0
                 if np.all(has_d):
                     d_t = torch.as_tensor(d_idx, dtype=torch.long, device=device)
@@ -151,17 +198,18 @@ class GudhiTopologicalLoss(nn.Module):
                     if target_k >= n:
                         val = val + (1.0 - lengths).square().sum() + float(target_k - n)
                     else:
-                        sl, _ = torch.sort(lengths, descending=True)
-                        val = val + (1.0 - sl[:target_k]).square().sum() + sl[target_k:].square().sum()
+                        targets = torch.zeros_like(lengths)
+                        targets[lengths.detach().topk(target_k, sorted=False).indices] = 1
+                        val = val + (lengths - targets).square().sum()
                 else:
                     val = val + lengths.square().sum()
             losses.append(val)
         out = torch.stack(losses).reshape(leading)
         if self.reduction == "mean":
-            return out.mean()
-        if self.reduction == "sum":
-            return out.sum()
-        return out
+            out = out.mean()
+        elif self.reduction == "sum":
+            out = out.sum()
+        return out.to(device=probs.device, dtype=torch.promote_types(probs.dtype, torch.float32))
 
 
 def verify_gudhi_baseline(device: torch.device) -> dict:
@@ -174,9 +222,8 @@ def verify_gudhi_baseline(device: torch.device) -> dict:
         cc_v.compute_persistence()
         cc_v.cofaces_of_persistence_pairs()
         checks["gudhi_v_cofaces_raises"] = False
-    except RuntimeError:
+    except (RuntimeError, AssertionError):
         checks["gudhi_v_cofaces_raises"] = True
-        print("  Confirmed: GUDHI cofaces_of_persistence_pairs() raises RuntimeError on V-construction.")
 
     for name, shape, sdims in [("2d_8x8", (1, 1, 8, 8), 2), ("3d_6x6x6", (1, 1, 6, 6, 6), 3)]:
         p_np = rng.uniform(0.05, 0.95, size=shape).astype(np.float64)
@@ -200,6 +247,12 @@ def verify_gudhi_baseline(device: torch.device) -> dict:
         l1.backward()
         l2.backward()
 
+        counts = cached_mask_betti(m, sdims)
+        for inputs, criterion, online in ((p1, crit_c, l1), (p2, crit_g, l2)):
+            cached = criterion(inputs, target_betti=counts)
+            torch.testing.assert_close(cached, online)
+            torch.testing.assert_close(torch.autograd.grad(cached, inputs)[0], inputs.grad)
+
         loss_diff = float(abs(l1.item() - l2.item()))
         grad_diff = float((p1.grad - p2.grad).abs().max().item())
         assert loss_diff < 1e-12, f"{name} loss diff {loss_diff}"
@@ -210,7 +263,8 @@ def verify_gudhi_baseline(device: torch.device) -> dict:
         gc_ok = bool(torch.autograd.gradcheck(lambda x: crit_c(x, m_gc), (p_gc,), eps=1e-6, atol=1e-5))
         assert gc_ok, f"{name} gradcheck failed"
 
-        checks[name] = {"loss_diff": loss_diff, "max_grad_diff": grad_diff, "gradcheck_ok": gc_ok}
+        checks[name] = {"loss_diff": loss_diff, "max_grad_diff": grad_diff,
+                        "gradcheck_ok": gc_ok, "cached_matches_online": True}
         print(f"  {name} (tie-free): loss_diff={loss_diff:.2e}, max_grad_diff={grad_diff:.2e}, gradcheck={gc_ok}")
 
     # Constant tied 3x3 check: identical forward loss, different tie-broken endpoint choice.
@@ -230,6 +284,25 @@ def verify_gudhi_baseline(device: torch.device) -> dict:
     }
     print(f"  tied_3x3_constant: loss_diff={checks['tied_3x3_constant']['loss_diff']:.2e}, "
           f"max_grad_diff={checks['tied_3x3_constant']['max_grad_diff']:.2f}")
+    for shape in ((17, 19), (8, 9, 10)):
+        dims = len(shape)
+        cr = TopologicalLoss(spatial_dims=dims, filtration="T")
+        gh = GudhiTopologicalLoss(spatial_dims=dims)
+        for quantized in (False, True):
+            diffs = []
+            for _ in range(20):
+                a = rng.random((1, 1, *shape))
+                if quantized:
+                    a = np.floor(a * 8) / 8
+                p = torch.tensor(a, device=device, requires_grad=True)
+                counts = torch.tensor([[[1] + [0] * (dims - 1)]])
+                x, y = (fn(p, target_betti=counts) for fn in (cr, gh))
+                dx, dy = (torch.autograd.grad(value, p)[0] for value in (x, y))
+                torch.testing.assert_close(x, y, rtol=0, atol=1e-11)
+                if not quantized:
+                    torch.testing.assert_close(dx, dy, rtol=0, atol=1e-11)
+                diffs.append([abs(x.item() - y.item()), (dx - dy).abs().max().item()])
+            checks[f"{dims}d_{'quantized' if quantized else 'continuous'}"] = diffs
     return checks
 
 
@@ -322,8 +395,8 @@ def _sync(device: torch.device) -> None:
         torch.cuda.synchronize()
 
 
-def benchmark_step_throughput(device: torch.device) -> list[dict]:
-    print("\n=== 2. Controlled GPU U-Net Training Step Latency ===")
+def benchmark_step_throughput(device: torch.device, *, quick: bool = False) -> list[dict]:
+    print("\n=== 2. Controlled U-Net Training Step Latency ===")
     rows = []
     n_cpus = os.cpu_count() or 8
     configs = [
@@ -333,6 +406,9 @@ def benchmark_step_throughput(device: torch.device) -> list[dict]:
         ("3D_2x64", 3, (2, 1, 64, 64, 64), min(2, n_cpus)),
     ]
 
+    if quick:
+        configs = [("2D_2x32", 2, (2, 1, 32, 32), 2), ("3D_2x12", 3, (2, 1, 12, 12, 12), 2)]
+    n_warm, n_runs = (1, 2) if quick else (2, 10)
     for label, sdims, shape, pool_workers in configs:
         torch.manual_seed(0)
         x = torch.randn(shape, device=device)
@@ -359,11 +435,13 @@ def benchmark_step_throughput(device: torch.device) -> list[dict]:
         c_land_pool = LandscapeLoss(spatial_dims=sdims, filtration="T", superlevel=True, value_range=(0.0, 1.0), n_threads=native_threads)
         c_wass_pool = WassersteinLoss(spatial_dims=sdims, filtration="T", superlevel=True, value_range=(0.0, 1.0), n_threads=native_threads)
         g_topo = GudhiTopologicalLoss(spatial_dims=sdims)
+        counts = cached_mask_betti(masks, sdims)
 
         methods = [
             ("pixel_only", lambda p: 0.0),
             ("cripser_topo_seq", lambda p: c_topo_seq(p, masks)),
             ("cripser_topo_pool", lambda p: c_topo_pool(p, masks, executor=pool)),
+            ("cripser_topo_pool_cached", lambda p: c_topo_pool(p, target_betti=counts, executor=pool)),
             ("cripser_land_pool", lambda p: c_land_pool(p, masks, executor=pool)),
         ]
         if sdims == 2:
@@ -371,6 +449,7 @@ def benchmark_step_throughput(device: torch.device) -> list[dict]:
         methods.extend([
             ("gudhi_topo_seq", lambda p: g_topo(p, masks)),
             ("gudhi_topo_pool", lambda p: g_topo(p, masks, executor=pool)),
+            ("gudhi_topo_pool_cached", lambda p: g_topo(p, target_betti=counts, executor=pool)),
         ])
 
         entry = {
@@ -379,22 +458,23 @@ def benchmark_step_throughput(device: torch.device) -> list[dict]:
             "pool_workers": pool_workers,
             "native_threads_per_worker": native_threads,
             "timings_ms": {},
+            "samples_ms": {},
+            "iqr_ms": {},
+            "initial_loss": {},
             "protocol": {},
         }
+        learners = []
         for mname, extra_fn in methods:
-            # Reset model weights and optimizer state so every method follows an identical trajectory.
+            # Start at the same weights. Tied endpoints can change later updates.
             model = model_cls(base=base).to(device)
             model.load_state_dict({k: v.to(device) for k, v in init_state.items()})
             opt = torch.optim.Adam(model.parameters(), lr=1e-3)
 
-            n_warm, n_runs = 2, 10
-            if mname == "gudhi_topo_seq" and label in {"3D_4x48", "3D_2x64"}:
-                n_warm, n_runs = 1, 5
-            elif mname == "gudhi_topo_pool" and label == "3D_2x64":
-                n_warm, n_runs = 1, 5
-
-            times = []
-            for i in range(n_warm + n_runs):
+            learners.append((mname, extra_fn, model, opt))
+            entry["samples_ms"][mname] = []
+        for i in range(n_warm + n_runs):
+            start = i % len(learners)
+            for mname, extra_fn, model, opt in learners[start:] + learners[:start]:
                 _sync(device)
                 t0 = time.perf_counter()
                 opt.zero_grad(set_to_none=True)
@@ -406,13 +486,22 @@ def benchmark_step_throughput(device: torch.device) -> list[dict]:
                 opt.step()
                 _sync(device)
                 dt = (time.perf_counter() - t0) * 1000.0
+                if i == 0:
+                    entry["initial_loss"][mname] = loss.item()
                 if i >= n_warm:
-                    times.append(dt)
+                    entry["samples_ms"][mname].append(dt)
+        for mname, times in entry["samples_ms"].items():
             med = median(times)
-            entry["timings_ms"][mname] = round(med, 2)
+            entry["timings_ms"][mname] = med
+            q1, q3 = np.percentile(times, [25, 75])
+            entry["iqr_ms"][mname] = float(q3 - q1)
             entry["protocol"][mname] = {"warmup": n_warm, "runs": n_runs}
             print(f"  {label:10s} {mname:20s}: {med:8.2f} ms/step (w={n_warm}, r={n_runs})")
         pool.shutdown()
+        initial = entry["initial_loss"]
+        for key, value in initial.items():
+            if "_topo_" in key:
+                np.testing.assert_allclose(value, initial["cripser_topo_pool"], rtol=1e-5, atol=1e-6)
         rows.append(entry)
     return rows
 
@@ -504,12 +593,16 @@ def make_3d_hard(n_samples: int, seed: int, size: int = 32):
                 vol[torus & (pd < float(rng.uniform(2.8, 3.8)))] *= float(rng.uniform(0.0, 0.12))
             noisy = vol
         else:
-            cz, cy, cx = 15.0, 14.0, 14.0
-            R, r = 6.8, 2.1
+            # Leave a gap along z so the ball cannot touch the torus, even
+            # at a corner under the T-construction.
+            cz, cy, cx = rng.uniform(12.0, 15.5, size=3)
+            R, r = rng.uniform(6.0, 7.8), rng.uniform(2.1, 2.6)
             rad_xy = np.hypot(yy - cy, xx - cx)
             torus = (rad_xy - R) ** 2 + (zz - cz) ** 2 <= r ** 2
-            sd = np.sqrt((zz - 25.0) ** 2 + (yy - 24.0) ** 2 + (xx - 24.0) ** 2)
-            sphere = sd <= 3.1
+            sz = rng.uniform(24.0, 26.0)
+            sy, sx = rng.uniform(5.0, 26.0, size=2)
+            sd = np.sqrt((zz - sz) ** 2 + (yy - sy) ** 2 + (xx - sx) ** 2)
+            sphere = sd <= rng.uniform(2.8, 3.6)
             clean[torus | sphere] = 1.0
             vol = (torus | sphere).astype(np.float32) * 0.72
             for _ in range(2):
@@ -522,8 +615,10 @@ def make_3d_hard(n_samples: int, seed: int, size: int = 32):
         bd = np.sqrt((zz - bz) ** 2 + (yy - by) ** 2 + (xx - bx) ** 2)
         noisy = np.maximum(noisy, (0.38 * np.exp(-(bd ** 2) / 5.0)).astype(np.float32))
         noise = rng.normal(0.0, 0.56, size=(size, size, size)).astype(np.float32)
-        imgs[i, 0] = np.clip(noisy + noise, -1.0, 2.0)
-        masks[i, 0] = clean
+        # Orient the torus axis along any of the three coordinate axes.
+        axes = rng.permutation(3)
+        imgs[i, 0] = np.clip(noisy + noise, -1.0, 2.0).transpose(axes)
+        masks[i, 0] = clean.transpose(axes)
     return torch.from_numpy(imgs), torch.from_numpy(masks)
 
 
@@ -538,122 +633,110 @@ def eval_segmentation(model, x_te, y_te, device: torch.device, sdims: int, batch
     axes = tuple(range(2, pred_bin.ndim))
     inter = (pred_bin * y_te).sum(dim=axes)
     denom = pred_bin.sum(dim=axes) + y_te.sum(dim=axes)
-    dice = ((2.0 * inter + 1e-6) / (denom + 1e-6)).mean().item()
+    dice = ((2.0 * inter + 1e-6) / (denom + 1e-6)).mean(dim=1)
     b_true = betti_numbers(y_te.squeeze(1), filtration="T", spatial_dims=sdims)
     b_pred = betti_numbers(pred_bin.squeeze(1), filtration="T", spatial_dims=sdims)
     diff = (b_pred - b_true).abs()
-    exact_match = (diff.sum(dim=-1) == 0).float().mean().item()
-    l1_err = diff.sum(dim=-1).float().mean().item()
-    return {
-        "dice": round(float(dice), 4),
-        "exact_betti_match": round(float(exact_match), 4),
-        "betti_l1_error": round(float(l1_err), 4),
+    l1_err = diff.sum(dim=-1).float()
+    exact_match = (l1_err == 0).float()
+    metrics = {
+        "dice": dice.mean().item(),
+        "exact_betti_match": exact_match.mean().item(),
+        "betti_l1_error": l1_err.mean().item(),
+        "betti_mae_by_degree": diff.float().mean(0).tolist(),
+        "empty_predictions": int((b_pred[:, 0] == 0).sum()),
     }
+    # Group by true topology, including any additional components.
+    metrics["by_target_betti"] = []
+    for target in torch.unique(b_true, dim=0):
+        subset = (b_true == target).all(-1)
+        metrics["by_target_betti"].append({
+            "target": target.tolist(), "n": int(subset.sum()),
+            "dice": dice[subset].mean().item(),
+            "exact_betti_match": exact_match[subset].mean().item(),
+            "betti_l1_error": l1_err[subset].mean().item(),
+        })
+    return metrics
 
 
-def run_2d(device: torch.device, seeds: list[int]) -> dict:
-    print("\n=== 3. Controlled 2D Segmentation (64x64) ===")
-    results = {"per_seed": {}, "summary": {}, "gudhi_seed0_time_s": None, "gudhi_seed0_metrics": None}
-    methods = ["bce_dice", "cripser_topo", "cripser_landscape", "cripser_wasserstein"]
-    for m in methods:
-        results["per_seed"][m] = []
-
-    for seed in seeds:
-        torch.manual_seed(seed)
-        np.random.seed(seed)
-        x_tr, y_tr = make_2d_hard(96, seed=5000 + seed, size=64)
-        x_te, y_te = make_2d_hard(300, seed=6000 + seed, size=64)
-
-        base_model = SmallUNet2D(base=16).to(device)
-        opt = torch.optim.Adam(base_model.parameters(), lr=2e-3)
-        bs = 16
-        base_model.train()
-        for _ep in range(35):
-            perm = torch.randperm(len(x_tr))
-            for i in range(0, len(x_tr), bs):
-                idx = perm[i:i + bs]
-                xb, yb = x_tr[idx].to(device), y_tr[idx].to(device)
-                opt.zero_grad(set_to_none=True)
-                loss = bce_dice_loss(base_model(xb), yb)
-                loss.backward()
-                opt.step()
-        init_state = {k: v.detach().cpu().clone() for k, v in base_model.state_dict().items()}
-
-        # Precompute identical minibatch permutations for every fine-tuning loss.
-        perm_gen = torch.Generator().manual_seed(10_000 + seed)
-        epoch_perms = [torch.randperm(len(x_tr), generator=perm_gen) for _ in range(30)]
-
-        run_list = list(methods) + (["gudhi_topo"] if seed == 0 else [])
-        pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
-        for m in run_list:
-            model = SmallUNet2D(base=16).to(device)
-            model.load_state_dict({k: v.to(device) for k, v in init_state.items()})
-            opt_ft = torch.optim.Adam(model.parameters(), lr=1e-3)
-            if m == "cripser_topo":
-                crit, weight = TopologicalLoss(spatial_dims=2, filtration="T", n_threads=1), 0.3
-            elif m == "cripser_landscape":
-                crit, weight = LandscapeLoss(spatial_dims=2, filtration="T", superlevel=True, value_range=(0.0, 1.0), n_threads=1), 0.3
-            elif m == "cripser_wasserstein":
-                crit, weight = WassersteinLoss(spatial_dims=2, filtration="T", superlevel=True, value_range=(0.0, 1.0), n_threads=1), 0.6
-            elif m == "gudhi_topo":
-                crit, weight = GudhiTopologicalLoss(spatial_dims=2), 0.3
-            else:
-                crit, weight = None, 0.0
-
-            model.train()
-            _sync(device)
-            t0 = time.perf_counter()
-            for perm in epoch_perms:
-                for i in range(0, len(x_tr), bs):
-                    idx = perm[i:i + bs]
-                    xb, yb = x_tr[idx].to(device), y_tr[idx].to(device)
-                    opt_ft.zero_grad(set_to_none=True)
-                    logits = model(xb)
-                    loss = bce_dice_loss(logits, yb)
-                    if crit is not None:
-                        loss = loss + weight * crit(logits.sigmoid(), yb, executor=pool)
-                    loss.backward()
-                    opt_ft.step()
-            _sync(device)
-            elapsed = time.perf_counter() - t0
-            ev = eval_segmentation(model, x_te, y_te, device, sdims=2)
-            rec = {"seed": seed, **ev, "finetune_s": round(elapsed, 2)}
-            if m == "gudhi_topo":
-                results["gudhi_seed0_time_s"] = rec["finetune_s"]
-                results["gudhi_seed0_metrics"] = rec
-            else:
-                results["per_seed"][m].append(rec)
-            print(f"  [2D s={seed}] {m:20s}: Dice={rec['dice']:.4f}  Betti={rec['exact_betti_match']*100:5.1f}%  L1={rec['betti_l1_error']:.3f}  t={rec['finetune_s']:.2f}s")
-        pool.shutdown()
-
-    if len(seeds) >= 2:
-        for m in methods:
-            recs = results["per_seed"][m]
-            results["summary"][m] = {
-                k: {"mean": round(mean(r[k] for r in recs), 4), "std": round(stdev(r[k] for r in recs), 4)}
-                for k in ["dice", "exact_betti_match", "betti_l1_error", "finetune_s"]
-            }
-    return results
+def _check_split(train: torch.Tensor, test: torch.Tensor, sdims: int) -> dict:
+    """Reject reused targets and verify the intended digital topology."""
+    seen = set()
+    summary = {}
+    for name, masks in (("train", train), ("test", test)):
+        packed = np.packbits(masks.numpy().astype(bool).reshape(len(masks), -1), axis=1)
+        for i, row in enumerate(packed):
+            key = row.tobytes()
+            if key in seen:
+                raise ValueError(f"Repeated {sdims}D target in {name} at index {i}")
+            seen.add(key)
+        counts = cached_mask_betti(masks, sdims).reshape(-1, sdims)
+        if sdims == 3:
+            if any(masks.select(axis, side).any() for axis in range(2, 5) for side in (0, -1)):
+                raise ValueError(f"3D target touches the boundary in {name}")
+            expected = torch.tensor([[1, 0, 1], [1, 1, 0], [2, 1, 0]])
+            torch.testing.assert_close(counts, expected[torch.arange(len(masks)) % 3])
+        else:
+            components, holes = counts.unbind(1)
+            if not ((1 <= components) & (components <= 3) & (holes <= components)).all():
+                raise ValueError(f"Unexpected 2D topology in {name}")
+        summary[name] = {"unique_masks": len(masks), "sha256": hashlib.sha256(packed).hexdigest()}
+    return summary
 
 
-def run_3d(device: torch.device, seeds: list[int]) -> dict:
-    print("\n=== 4. Controlled 3D Segmentation (32^3) ===")
-    results = {"per_seed": {}, "summary": {}, "gudhi_seed0_time_s": None, "gudhi_seed0_metrics": None}
+def _summarize(results: dict) -> None:
+    baseline = results["per_seed"]["bce_dice"]
+    for method, runs in results["per_seed"].items():
+        summary = {}
+        paired = {}
+        for metric in ("dice", "exact_betti_match", "betti_l1_error", "finetune_s"):
+            values = [r[metric] for r in runs]
+            summary[metric] = {"mean": mean(values), "std": stdev(values) if len(values) > 1 else None}
+            if method != "bce_dice":
+                diffs = [r[metric] - b[metric] for r, b in zip(runs, baseline)]
+                paired[metric] = {
+                    "differences": diffs, "mean": mean(diffs),
+                    "std": stdev(diffs) if len(diffs) > 1 else None,
+                }
+        results["summary"][method] = summary
+        if paired:
+            results["paired_vs_bce_dice"][method] = paired
+
+
+def _run_segmentation(device: torch.device, seeds: list[int], sdims: int, quick: bool) -> dict:
+    print(f"\n=== Controlled {sdims}D segmentation ===")
+    if sdims == 2:
+        generate, offset, model_cls = make_2d_hard, 5000, SmallUNet2D
+        ntrain, ntest, bs, warmup, epochs = 96, 300, 16, 35, 30
+        workers = min(8, os.cpu_count() or 4)
+        native_threads = 1
+    else:
+        generate, offset, model_cls = make_3d_hard, 7000, SmallUNet3D
+        ntrain, ntest, bs, warmup, epochs = 48, 120, 8, 30, 25
+        workers = min(4, os.cpu_count() or 4)
+        native_threads = max(1, (os.cpu_count() or 4) // workers)
+    if quick:
+        ntrain, ntest, bs, warmup, epochs = 6, 6, 3, 1, 1
+        workers, native_threads = 2, 1
     methods = ["bce_dice", "cripser_topo", "cripser_landscape"]
-    for m in methods:
-        results["per_seed"][m] = []
-
+    if sdims == 2:
+        methods.append("cripser_wasserstein")
+    results = {
+        "per_seed": {m: [] for m in methods}, "summary": {}, "paired_vs_bce_dice": {},
+        "gudhi_seed0_time_s": None, "gudhi_seed0_metrics": None, "splits": [],
+        "protocol": {"batch_size": bs, "warmup_epochs": warmup, "finetune_epochs": epochs,
+                     "pool_workers": workers, "native_threads_per_worker": native_threads},
+    }
     for seed in seeds:
         torch.manual_seed(seed)
         np.random.seed(seed)
-        x_tr, y_tr = make_3d_hard(48, seed=7000 + seed, size=32)
-        x_te, y_te = make_3d_hard(120, seed=8000 + seed, size=32)
-
-        base_model = SmallUNet3D(base=12).to(device)
+        x_tr, y_tr = generate(ntrain, seed=offset + seed)
+        x_te, y_te = generate(ntest, seed=offset + 1000 + seed)
+        results["splits"].append({"seed": seed, **_check_split(y_tr, y_te, sdims)})
+        base_model = model_cls().to(device)
         opt = torch.optim.Adam(base_model.parameters(), lr=2e-3)
-        bs = 8
         base_model.train()
-        for _ep in range(30):
+        for _ep in range(warmup):
             perm = torch.randperm(len(x_tr))
             for i in range(0, len(x_tr), bs):
                 idx = perm[i:i + bs]
@@ -663,94 +746,105 @@ def run_3d(device: torch.device, seeds: list[int]) -> dict:
                 loss.backward()
                 opt.step()
         init_state = {k: v.detach().cpu().clone() for k, v in base_model.state_dict().items()}
-
-        perm_gen = torch.Generator().manual_seed(20_000 + seed)
-        epoch_perms = [torch.randperm(len(x_tr), generator=perm_gen) for _ in range(25)]
-
-        run_list = list(methods) + (["gudhi_topo"] if seed == 0 else [])
-        pool_workers = min(4, os.cpu_count() or 4)
-        native_threads = max(1, (os.cpu_count() or 4) // pool_workers)
-        pool = ThreadPoolExecutor(max_workers=pool_workers)
-        for m in run_list:
-            model = SmallUNet3D(base=12).to(device)
-            model.load_state_dict({k: v.to(device) for k, v in init_state.items()})
-            opt_ft = torch.optim.Adam(model.parameters(), lr=1e-3)
-            if m == "cripser_topo":
-                crit, weight = TopologicalLoss(spatial_dims=3, filtration="T", n_threads=native_threads), 0.3
-            elif m == "cripser_landscape":
-                crit, weight = LandscapeLoss(spatial_dims=3, filtration="T", superlevel=True, value_range=(0.0, 1.0), n_threads=native_threads), 0.3
-            elif m == "gudhi_topo":
-                crit, weight = GudhiTopologicalLoss(spatial_dims=3), 0.3
-            else:
-                crit, weight = None, 0.0
-
-            model.train()
-            _sync(device)
-            t0 = time.perf_counter()
-            for perm in epoch_perms:
-                for i in range(0, len(x_tr), bs):
-                    idx = perm[i:i + bs]
-                    xb, yb = x_tr[idx].to(device), y_tr[idx].to(device)
-                    opt_ft.zero_grad(set_to_none=True)
-                    logits = model(xb)
-                    loss = bce_dice_loss(logits, yb)
-                    if crit is not None:
-                        loss = loss + weight * crit(logits.sigmoid(), yb, executor=pool)
-                    loss.backward()
-                    opt_ft.step()
-            _sync(device)
-            elapsed = time.perf_counter() - t0
-            ev = eval_segmentation(model, x_te, y_te, device, sdims=3, batch_size=16)
-            rec = {"seed": seed, **ev, "finetune_s": round(elapsed, 2)}
-            if m == "gudhi_topo":
-                results["gudhi_seed0_time_s"] = rec["finetune_s"]
-                results["gudhi_seed0_metrics"] = rec
-            else:
-                results["per_seed"][m].append(rec)
-            print(f"  [3D s={seed}] {m:20s}: Dice={rec['dice']:.4f}  Betti={rec['exact_betti_match']*100:5.1f}%  L1={rec['betti_l1_error']:.3f}  t={rec['finetune_s']:.2f}s")
-        pool.shutdown()
-
-    if len(seeds) >= 2:
-        for m in methods:
-            recs = results["per_seed"][m]
-            results["summary"][m] = {
-                k: {"mean": round(mean(r[k] for r in recs), 4), "std": round(stdev(r[k] for r in recs), 4)}
-                for k in ["dice", "exact_betti_match", "betti_l1_error", "finetune_s"]
-            }
+        perm_gen = torch.Generator().manual_seed(10_000 * (sdims - 1) + seed)
+        epoch_perms = [torch.randperm(len(x_tr), generator=perm_gen) for _ in range(epochs)]
+        # Cached runs share the training targets and minibatches with the
+        # online comparison, including the pixel loss.
+        run_list = list(methods)
+        if seed == 0:
+            run_list.extend(["gudhi_topo", "cripser_topo_cached", "gudhi_topo_cached"])
+            counts = cached_mask_betti(y_tr, sdims)
+        options = dict(spatial_dims=sdims, filtration="T", n_threads=native_threads)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for m in run_list:
+                model = model_cls().to(device)
+                model.load_state_dict(init_state)
+                opt_ft = torch.optim.Adam(model.parameters(), lr=1e-3)
+                if m.startswith("cripser_topo"):
+                    crit, weight = TopologicalLoss(**options), 0.3
+                elif m == "cripser_landscape":
+                    crit, weight = LandscapeLoss(superlevel=True, **options), 0.3
+                elif m == "cripser_wasserstein":
+                    crit, weight = WassersteinLoss(superlevel=True, **options), 0.6
+                elif m.startswith("gudhi_topo"):
+                    crit, weight = GudhiTopologicalLoss(spatial_dims=sdims), 0.3
+                else:
+                    crit, weight = None, 0.0
+                model.train()
+                train_losses, grad_norms = [], []
+                _sync(device)
+                t0 = time.perf_counter()
+                for perm in epoch_perms:
+                    for i in range(0, len(x_tr), bs):
+                        idx = perm[i:i + bs]
+                        xb, yb = x_tr[idx].to(device), y_tr[idx].to(device)
+                        opt_ft.zero_grad(set_to_none=True)
+                        logits = model(xb)
+                        loss = bce_dice_loss(logits, yb)
+                        if crit is not None:
+                            if m.endswith("_cached"):
+                                term = crit(logits.sigmoid(), target_betti=counts[idx], executor=pool)
+                            else:
+                                term = crit(logits.sigmoid(), yb, executor=pool)
+                            loss = loss + weight * term
+                        train_losses.append(loss.detach())
+                        loss.backward()
+                        grad_norms.append(torch.stack([p.grad.norm() for p in model.parameters()
+                                                       if p.grad is not None]).norm())
+                        opt_ft.step()
+                _sync(device)
+                elapsed = time.perf_counter() - t0
+                losses = torch.stack(train_losses).cpu()
+                ev = eval_segmentation(model, x_te, y_te, device, sdims, batch_size=32 if sdims == 2 else 16)
+                rec = {"seed": seed, **ev, "finetune_s": elapsed, "initial_loss": losses[0].item(),
+                       "epoch_mean_loss": losses.reshape(epochs, -1).mean(1).tolist(),
+                       "epoch_mean_grad_norm": torch.stack(grad_norms).reshape(epochs, -1).mean(1).tolist()}
+                if m == "gudhi_topo":
+                    results["gudhi_seed0_time_s"] = elapsed
+                    results["gudhi_seed0_metrics"] = rec
+                elif m.endswith("_cached"):
+                    results[f"{m}_seed0_metrics"] = rec
+                else:
+                    results["per_seed"][m].append(rec)
+                print(f"  [{sdims}D s={seed}] {m:20s}: Dice={rec['dice']:.4f}  "
+                      f"Betti={rec['exact_betti_match']*100:5.1f}%  L1={rec['betti_l1_error']:.3f}  "
+                      f"t={elapsed:.2f}s")
+    _summarize(results)
     return results
+
+
+def run_2d(device: torch.device, seeds: list[int], *, quick: bool = False) -> dict:
+    return _run_segmentation(device, seeds, 2, quick)
+
+
+def run_3d(device: torch.device, seeds: list[int], *, quick: bool = False) -> dict:
+    return _run_segmentation(device, seeds, 3, quick)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run controlled PyTorch benchmarks.")
     parser.add_argument("--out", type=Path, default=Path("benchmark_results/ml_benchmarks.json"))
-    parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4])
+    parser.add_argument("--seeds", type=int, nargs="+", help="Default 0 through 4, or just 0 in quick mode")
+    parser.add_argument("--section", choices=("all", "verify", "step", "segmentation"), default="all")
+    parser.add_argument("--quick", action="store_true", help="Small smoke run, unsuitable for timing")
     args = parser.parse_args()
-
+    seeds = args.seeds or ([0] if args.quick else list(range(5)))
+    if len(set(seeds)) != len(seeds):
+        parser.error("Use distinct seeds")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    sys_info = {
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "platform": platform.platform(),
-        "logical_cpus": os.cpu_count(),
-        "device": str(device),
-        "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else None,
-        "python": sys.version.split()[0],
-        "torch": torch.__version__,
-        "numpy": np.__version__,
-        "cripser": cripser.__version__,
-        "gudhi": gudhi.__version__,
-    }
-    print("System:", sys_info)
-
     payload = {
-        "system": sys_info,
-        "seeds": args.seeds,
-        "verification": verify_gudhi_baseline(device),
-        "step_throughput": benchmark_step_throughput(device),
-        "segmentation_2d": run_2d(device, args.seeds),
-        "segmentation_3d": run_3d(device, args.seeds),
+        "system": {**benchmark_provenance(), "device": device.type},
+        "seeds": seeds, "quick": args.quick, "section": args.section,
     }
+    if args.section in ("all", "verify"):
+        payload["verification"] = verify_gudhi_baseline(device)
+    if args.section in ("all", "step"):
+        payload["step_throughput"] = benchmark_step_throughput(device, quick=args.quick)
+    if args.section in ("all", "segmentation"):
+        payload["segmentation_2d"] = run_2d(device, seeds, quick=args.quick)
+        payload["segmentation_3d"] = run_3d(device, seeds, quick=args.quick)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    args.out.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")
     print(f"\nSaved results to {args.out}")
 
 
