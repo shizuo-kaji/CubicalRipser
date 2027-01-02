@@ -114,13 +114,15 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install "nanobind>=2.0" numpy pytest setuptools
 
-      - name: Build the programs with ThreadSanitizer
+      - name: Build the programs and Python extension with ThreadSanitizer
         run: |
           cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
-            -DBUILD_PYTHON=OFF -DCMAKE_CXX_FLAGS=-fsanitize=thread
-          cmake --build build-tsan --parallel --target cubicalripser tcubicalripser
+            -DCMAKE_CXX_FLAGS=-fsanitize=thread \
+            "-DPython_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')"
+          cmake --build build-tsan --parallel --target cubicalripser tcubicalripser _cripser
+          cp "$(cat build-tsan/CMakeFiles/_cripser-RelWithDebInfo.path)" cripser/
 
-      - name: Run them on several threads
+      - name: Check the CLI programs on several threads
         env:
           CRIPSER_CLI_DIR: ${{ github.workspace }}/build-tsan
           TSAN_OPTIONS: exitcode=66
@@ -129,9 +131,21 @@ jobs:
           sudo sysctl vm.mmap_rnd_bits=28
           python -m pytest -q -rs tests/test_data_races.py
 
-  coverage-cpp:
-    name: C++ coverage (gcovr)
+      - name: Check threaded routines exposed only through Python
+        env:
+          TSAN_OPTIONS: exitcode=66:halt_on_error=1
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          # Load the sanitizer before Python imports the instrumented extension.
+          LD_PRELOAD="$(g++ -print-file-name=libtsan.so)" python tests/check_threaded_python.py
+
+  coverage-runs:
+    name: C++ coverage (${{ matrix.computation }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        computation: [default, all-cells]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -159,17 +173,49 @@ jobs:
           echo "CRIPSER_CLI_DIR=$PWD/build-cov" >> "$GITHUB_ENV"
           echo "CRIPSER_C_API_LIB=$PWD/build-cov/libcripser.so" >> "$GITHUB_ENV"
 
-      - name: Run tests and report C++ coverage
+      - name: Run tests and collect C++ coverage
+        run: |
+          # Leave the variable unset for tests that compare both algorithms.
+          if [ "${{ matrix.computation }}" = all-cells ]; then
+            export CRIPSER_CRITICAL=0
+          fi
+          python -m pytest -q -rs
+          # Radix-sort loops can exceed the default suspicious-hit threshold.
+          gcovr --gcov-suspicious-hits-threshold 100000000000 \
+            --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
+            --json coverage-${{ matrix.computation }}.json build-cov
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-cpp-${{ matrix.computation }}
+          path: coverage-${{ matrix.computation }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage-cpp:
+    name: C++ coverage (gcovr)
+    needs: coverage-runs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "gcovr>=8.4"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-cpp-*
+          merge-multiple: true
+
+      - name: Report C++ coverage for both computations
         shell: bash
         run: |
-          python -m pytest -q -rs
-          CRIPSER_CRITICAL=0 python -m pytest -q -rs
           echo '### C++ coverage (both computations, excluding third-party `npy.hpp`)' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          # The two runs together visit radix-sort loops more than 2^32 times.
-          gcovr --merge-lines --gcov-suspicious-hits-threshold 100000000000 \
-            --root . --filter "src/" --filter "include/" --exclude "src/npy.hpp" \
-            --xml coverage-cpp.xml --txt coverage-cpp.txt --print-summary build-cov \
+          gcovr --merge-lines --add-tracefile coverage-default.json --add-tracefile coverage-all-cells.json \
+            --xml coverage-cpp.xml --txt coverage-cpp.txt --print-summary \
             | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat coverage-cpp.txt

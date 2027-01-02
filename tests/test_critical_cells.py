@@ -96,6 +96,18 @@ def test_critical_matches_default(filtration, name):
         assert len(_compare(arr, filtration=filtration, **options))
 
 
+def test_critical_vertex_directions_on_large_grids():
+    # At 2^20 vertices these grids store one direction byte per vertex.
+    # Critical edges require decoding the directions into union-find parents.
+    noise = datasets.uniform_noise((128, 128, 64), levels=8, seed=107)
+    assert len(_compare(noise, (4,), filtration="V", maxdim=2)) > 1
+
+    # Repeated wells keep the 4D reduction of every cell inexpensive.
+    axes = np.ogrid[:32, :32, :32, :32]
+    wells = sum((axis % 16 - 8) ** 2 for axis in axes) // 8
+    assert len(_compare(wells.astype(np.float64), (4,), filtration="V", maxdim=3)) > 1
+
+
 # Every set of periodic axes, also of length 2, where two cells have the same
 # faces.  On the larger inputs several threads scan and reduce.
 @pytest.mark.parametrize("filtration", ["V", "T"])

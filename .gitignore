@@ -37,6 +37,8 @@ tcubicalripser
 .coverage
 .coverage.*
 /coverage-python.xml
+/coverage-default.json
+/coverage-all-cells.json
 /coverage-cpp.xml
 /coverage-cpp.txt
 __pycache__/

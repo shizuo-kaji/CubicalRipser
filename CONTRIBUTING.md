@@ -107,21 +107,30 @@ CRIPSER_CRITICAL=0 python -m pytest -q -rs --cov=cripser --cov-append \
 
 The [test workflow](.github/workflows/tests.yml) runs both computations on Linux,
 macOS and Windows. Linux produces the `coverage-python` artifact and a
-separate `coverage-cpp` report. To reproduce the latter, follow the
-`coverage-cpp` job in a fresh checkout. It instruments the native targets
-including the Python extension, runs both suites and uses gcovr on `src/`
-and `include/`, excluding the third-party header `src/npy.hpp`.
+separate `coverage-cpp` report. The two `coverage-runs` jobs instrument the
+native targets including the Python extension and run the suites in parallel.
+Each saves a gcovr JSON trace for `src/` and `include/`, excluding the
+third-party header `src/npy.hpp`. The `coverage-cpp` job merges the traces
+and counts each source line once across template instantiations. To reproduce
+the report, download both JSON files to the repository root and run the
+gcovr command from that job.
 
-The Linux ThreadSanitizer check exercises the CLI programs. Python-only
-features such as representative cycles and zigzag persistence fall outside
-that check.
+The Linux ThreadSanitizer check exercises both CLI programs and selected
+threaded routines in the Python extension. It compares one and four threads
+for representative cycles, Euler curves, Betti numbers, persistence images
+and landscapes. Use a separate, clean checkout with GCC for this build so
+the instrumented extension stays separate from the regular one.
 
 ```bash
 cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DBUILD_PYTHON=OFF -DCMAKE_CXX_FLAGS=-fsanitize=thread
-cmake --build build-tsan --parallel --target cubicalripser tcubicalripser
+  -DCMAKE_CXX_FLAGS=-fsanitize=thread \
+  "-DPython_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')"
+cmake --build build-tsan --parallel --target cubicalripser tcubicalripser _cripser
+cp "$(cat build-tsan/CMakeFiles/_cripser-RelWithDebInfo.path)" cripser/
 CRIPSER_CLI_DIR="$PWD/build-tsan" TSAN_OPTIONS=exitcode=66 \
   python -m pytest -q -rs tests/test_data_races.py
+OPENBLAS_NUM_THREADS=1 TSAN_OPTIONS=exitcode=66:halt_on_error=1 \
+  LD_PRELOAD="$(g++ -print-file-name=libtsan.so)" python tests/check_threaded_python.py
 ```
 
 ## Distribution checks

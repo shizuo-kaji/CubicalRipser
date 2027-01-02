@@ -3,6 +3,7 @@
 """The programs: the options, the files they read and write, and the errors."""
 
 import re
+import struct
 
 import numpy as np
 import pytest
@@ -39,6 +40,28 @@ def test_npy_output(run_cli_process, tmp_path):
             pairs = np.load(tmp_path / "output.npy", allow_pickle=False)
             assert pairs.dtype == np.float64
             np.testing.assert_array_equal(pairs, rows)
+
+
+def test_dipha_perseus_csv_input(run_cli, run_cli_process, tmp_path):
+    # Axis 0 varies fastest. The minimum is at (2, 0), and only V sees
+    # a second component, which merges at (1, 0). Perseus -1 excludes a cell.
+    expected = [[0, 1, 3, 1, 1, 0, 1, 0, 0], [0, 0, 7, 2, 0, 0, -1, -1, -1]]
+    short = "fewer values than the header states"
+    for ext, data, cut, message in [
+        ("complex", struct.pack("<6q6d", 8067171840, 1, 6, 2, 3, 2, 5, 3, 0, 6, 1, 4), 8, short),
+        ("txt", b"2\n3\n2\n5\n3\n0\n-1\n1\n4\n", 2, short),
+        ("csv", b"5,3,0\n6,1,4\n", 3, "row 2 has 2 values, not 3"),
+    ]:
+        src = tmp_path / f"input.{ext}"
+        src.write_bytes(data)
+        for filtration, rows in (("V", expected), ("T", expected[1:])):
+            table = run_cli(src, filtration, "--threshold", "7")
+            np.testing.assert_array_equal(table, rows, err_msg=f"{ext}, {filtration}")
+
+        src.write_bytes(data[:-cut])  # Drop the last value.
+        result = run_cli_process(src, "V", output_name="invalid.csv")
+        assert result.returncode == 1 and message in result.stderr, (ext, result.stderr)
+        assert not (tmp_path / "invalid.csv").exists(), ext
 
 
 @pytest.mark.parametrize("version,length_bytes", [((1, 0), 2), ((2, 0), 4)])
