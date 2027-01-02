@@ -198,7 +198,7 @@ def test_volume_registry():
 
 
 @pytest.mark.skipif(
-    not os.environ.get("CRIPSER_TEST_DOWNLOADS"),
+    os.environ.get("CRIPSER_TEST_DOWNLOADS") != "1",
     reason="set CRIPSER_TEST_DOWNLOADS=1 to download the volumes",
 )
 def test_fetch_downloads():

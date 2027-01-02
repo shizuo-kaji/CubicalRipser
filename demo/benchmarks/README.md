@@ -1,63 +1,134 @@
-# Benchmark Suite
+# Reproducing the persistence and learning experiments
 
-Self-contained scripts that reproduce the core persistent homology benchmarks,
-PyTorch training step throughput, variable-topology 2D/3D segmentation
-experiments, and figures for CubicalRipser.
-
-## Requirements
-
-Install CubicalRipser from source (or wheel) together with the optional
-benchmark dependencies:
+Run the commands from the root of a build of this checkout. Use a Release
+build for timings. The package on PyPI can differ from the development
+sources. Install the checkout before running the examples.
 
 ```bash
-python -m pip install gudhi scikit-learn POT scipy matplotlib torch
+python -m pip install -e .
+python -m pip install gudhi scikit-learn torch POT scipy matplotlib
 ```
 
-GPU U-Net step timing uses CUDA-enabled PyTorch (falling back to CPU if CUDA
-is unavailable).
+## Offline checks
 
-The `bonsai` CT volume is downloaded automatically on first use via
-`cripser.datasets.fetch("bonsai")` (cached with SHA-512 verification) and
-saved under `--sample-dir` (default: `sample/`).
-
-## Commands
-
-Run from the repository root:
+After installing dependencies, neither command needs network access or the
+Bonsai files. The first checks all four grid dimensions. The second checks
+the differentiable losses, including cached targets and tied predictions.
+The quick timings are for smoke testing only.
 
 ```bash
-# 1. Core CPU benchmarks (vs. GUDHI CubicalComplex & CubicalPersistence,
-#    critical=False ablation, thread scaling, options, cycles, Euler, zigzag,
-#    and F_2/F_3/F_65521 comparison on 64^3 noise).
-python -X utf8 demo/benchmarks/run_core_benchmarks.py \
-  --out benchmark_results/core_benchmarks.json
-
-# 2. Controlled PyTorch verification (tie-free & tied inputs), GPU U-Net step
-#    latency (per-method model/optimizer reset), and 5-seed 2D/3D segmentation
-#    (identical precomputed minibatch permutations across methods).
-python -X utf8 demo/benchmarks/run_ml_benchmarks.py \
-  --out benchmark_results/ml_benchmarks.json
-
-# 3. Generate Figure 1 and Figure 2 as vector PDFs.
-python -X utf8 demo/benchmarks/make_figures.py \
-  --core-json benchmark_results/core_benchmarks.json \
-  --ml-json benchmark_results/ml_benchmarks.json \
-  --out-dir benchmark_results/figures
+python -X utf8 -m demo.benchmarks.run_core_benchmarks --quick --out results/quick-core.json
+python -X utf8 -m demo.benchmarks.run_ml_benchmarks --quick --out results/quick-ml.json
 ```
 
-Pass `--quick` to `run_core_benchmarks.py` for a shorter smoke run, or
-`--seeds 0` to `run_ml_benchmarks.py` for a quick single-seed check.
+The JSON files include dependency versions, random seeds, a native source
+digest and, in a checkout, the Git revision. The native digest includes
+the source line endings. Use the same build for all experiments. Leave
+`CRIPSER_NUM_THREADS`, `CRIPSER_CRITICAL` and `CRIPSER_4D_SPLIT` unset
+for the default comparisons. Keep the CPU and GPU otherwise idle when
+measuring times. Ratios depend on hardware, input structure and software versions.
 
-## Notes on fairness and determinism
+## Intervals and memory
 
-- Core CPU timings run in isolated subprocesses (median of 5 calls after 1
-  warm-up; single un-warmed call for the slowest large-volume baselines,
-  explicitly marked in the JSON output with `runs` and `warmup`).
-- `gudhi.sklearn.CubicalPersistence` is evaluated on all applicable 1D--4D
-  inputs alongside `gudhi.CubicalComplex`.
-- Single-call peak RSS (working set on Windows, `ru_maxrss` on Linux/macOS) is
-  measured in a dedicated subprocess.
-- GPU U-Net step latency reloads the exact same initial model state and creates
-  a fresh Adam optimizer for every method so all methods start from identical
-  initial weights and a fresh Adam optimizer.
-- Segmentation fine-tuning precomputes one minibatch permutation schedule per
-  seed and shares it across all losses.
+For the additional 3D V comparison, build
+[Flash Cubical](https://github.com/T-prog123/FlashCubical/tree/eaff91f54a126eed48170cdf1d92fef20537bec9)
+using the instructions at that revision. Check that `import flash_cubical` works.
+Omit `--flash` to compare only the two GUDHI interfaces. If the sample files
+are missing, the script obtains Bonsai using [the dataset loader](../../docs/python-api.md#downloaded-volumes).
+Use `--sample-dir` to point to a directory containing both arrays.
+
+```bash
+python -X utf8 -m demo.benchmarks.run_core_benchmarks --flash --out results/core.json
+python -X utf8 -m demo.benchmarks.run_core_benchmarks --flash --large --out results/large.json
+```
+
+The first command uses seeded binary64 noise and every second voxel of
+Bonsai on each axis. All comparisons use open boundaries and the field
+with two elements. They check the multiset of all positive-length and
+essential intervals by degree. They also check the raw CubicalRipser output
+including locations across worker settings and against the full reduction
+where applicable. `0` selects automatic scheduling, `1` requests one worker
+and `full` requests one worker with `critical=False`. In 2D the component
+and hole sweeps may run concurrently even with one requested worker.
+
+* The timing loop uses native outputs, warms each method once and rotates
+  the order over five rounds in the same process. Imports, input generation,
+  diagram normalization and verification are excluded.
+* Each peak is the high-water mark of a fresh process after its first call.
+  The interpreter, imports, input and output contribute to it. Sorting and
+  reference computations follow the measurement.
+* `--large` checks the full 256³ volume and measures peaks only. This
+  comparison requires substantial memory, especially in GUDHI. Check
+  [the measurements](../../docs/benchmarks.md) before running.
+* Use `--extras` in place of `--large` for the slower scaling study,
+  options, representatives, Euler curves, zigzag and coefficient checks.
+
+## Learning experiments
+
+The reference layer in `run_ml_benchmarks.py` is a PyTorch wrapper in this
+repository around GUDHI's top-cell pair indices. It implements the same
+count loss as `TopologicalLoss`. A matching scalar loss can have different
+input gradients at ties. See [the conventions](../../docs/torch.md).
+The learning scripts select CUDA if available and otherwise run on CPU.
+
+```bash
+python -X utf8 -m demo.benchmarks.run_ml_benchmarks --section verify --out results/verify.json
+python -X utf8 -m demo.benchmarks.run_ml_benchmarks --section step --out results/step.json
+python -X utf8 -m demo.benchmarks.run_ml_benchmarks --section segmentation --out results/segmentation.json
+```
+
+* **Step** measures synchronized training updates on fixed inputs. Before
+  each round, all methods receive the weights and buffers of the pixel-only
+  model. Each method has its own Adam state. The state copy is excluded.
+  Two warm-ups precede ten interleaved measurements per method. The pool
+  handles whole map losses in CubicalRipser and the PH calls in the GUDHI
+  wrapper. The latter scores maps sequentially. Compare cached counts with
+  online processing and automatic per-batch worker allocation with one
+  native worker per map.
+* **Segmentation** compares separate fine-tuning trajectories starting
+  from a common checkpoint per seed. Splits, batch orders, loss curves,
+  gradient norms and the fraction with all Betti numbers correct are
+  recorded. Each of five seeds generates a new training and test set.
+  `--seeds 0` restricts this exploratory comparison to one seed.
+* **Replay** uses the 41 labeled training cases of the
+  [Medical Segmentation Decathlon](https://medicaldecathlon.com/),
+  [Task09 Spleen archive](https://msd-for-monai.s3-us-west-2.amazonaws.com/Task09_Spleen.tar)
+  (Memorial Sloan Kettering Cancer Center, CC BY-SA 4.0). Supply the
+  original unmodified archive. The script verifies its SHA-256, reads it
+  without extraction and partitions cases into 29 training, six validation
+  and six internal test cases. It resizes whole images to 48³. Both losses
+  run on the same predictions with cached counts, including device
+  transfers and the input gradient. No patient images or weights are saved.
+
+```bash
+python -m pip install nibabel
+python -X utf8 -m demo.benchmarks.run_spleen --archive Task09_Spleen.tar --out results/spleen.json
+```
+
+## Comparison with an existing layer
+
+Use a separate Python 3.12 environment with the same native extension
+and the following dependencies. The upstream `torch-topological` layer
+passes a tensor to GUDHI. This comparison uses the compatible GUDHI 3.11.0
+interface. For both environments, use compatible interpreters and the same ABI3 build.
+
+```bash
+python -m pip install torch-topological==0.1.9 gudhi==3.11.0 giotto-ph==0.2.4
+python -X utf8 -m demo.benchmarks.run_layer --out results/layer.json
+```
+
+This compares finite top-cell diagrams over the field with 11 elements
+on a square and cube of distinct values. The script checks the appended
+essential component before removing it in the upstream layer, then compares
+the squared-lifetime sum and its gradient. Each timed call includes both
+passes and interface conversions.
+
+## Figures and tables
+
+Return to the first environment. Use the complete runs with Flash Cubical
+and all five training seeds. The script writes two vector PDFs and
+`measurements.tex` containing the numerical table rows and inline estimates.
+
+```bash
+python -X utf8 -m demo.benchmarks.make_figures --core-json results/core.json --large-json results/large.json --ml-json results/step.json --spleen-json results/spleen.json --segmentation-json results/segmentation.json --layer-json results/layer.json --out-dir results/figures
+```
